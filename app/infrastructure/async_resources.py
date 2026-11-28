@@ -47,7 +47,9 @@ class AsyncResources:
         self.ozon_categories = AsyncCategoryReader(self.http)
         self.ozon_related = AsyncRelatedReader(self.http)
         self.ozon_products_cache = OzonProductsCache(
-            settings.ozon_products_cache_seconds, partial(self.spawn, name="ozon-products-cache-refresh")
+            settings.ozon_products_cache_seconds,
+            partial(self.spawn, name="ozon-products-cache-refresh"),
+            timed_refresh=settings.ozon_products_cache_import_marker is None,
         )
         self.ozon_promotions_cache = OzonPromotionsCache()
         self.jobs = AsyncJobRepository(self.database)

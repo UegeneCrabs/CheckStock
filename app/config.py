@@ -204,6 +204,7 @@ class Settings(BaseModel):
     base_dir: Path
     database_path: Path
     ozon_advertising_daily_path: Path | None = None
+    ozon_products_cache_import_marker: Path | None = None
     ozon_advertising_articles_today_only: bool = False
     ozon_advertising_tokens_path: Path | None = None
     ozon_products_cache_seconds: int = Field(
@@ -335,6 +336,9 @@ class Settings(BaseModel):
         return cls(
             base_dir=base_dir,
             database_path=database_path,
+            ozon_products_cache_import_marker=Path(marker)
+            if (marker := os.getenv("CHECKSTOCK_OZON_PRODUCTS_CACHE_IMPORT_MARKER", "").strip())
+            else None,
             ozon_advertising_articles_today_only=_env_bool(
                 "CHECKSTOCK_OZON_ADVERTISING_ARTICLES_TODAY_ONLY", False
             ),

@@ -1,11 +1,11 @@
 import re
-from datetime import datetime, timedelta
+from datetime import datetime
 from decimal import DecimalException
+from functools import partial
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import ValidationError
 
@@ -13,7 +13,6 @@ from app.access.economics_preview import require_preview
 from app.access.resources import accessible_stores
 from app.application.ozon_logistics import with_new_product_volume
 from app.application.ozon_promotion_entry import OzonPromotionEntryService
-from app.config import settings
 from app.container import (
     ozon_cabinet_service,
     ozon_history_service,
@@ -24,7 +23,6 @@ from app.container import (
     ozon_tariff_service,
 )
 from app.core.constants import OZON_PROMOTIONS, TIME, HTTPStatus, Marketplace, WebErrorCode
-from app.core.export_journal import diagnostic
 from app.dto.ozon_cabinet import OzonCabinetRecord, OzonCabinets, OzonCabinetUpdate
 from app.dto.ozon_calculator import (
     OzonCalculatorPriceResult,
@@ -36,10 +34,8 @@ from app.dto.ozon_calculator import (
 )
 from app.dto.ozon_commissions import OzonCommissionCalculation, OzonCommissionRequest
 from app.dto.ozon_economics import (
-    OzonProduct,
     OzonProductDetail,
     OzonProducts,
-    OzonProductsQuery,
     OzonReportRequest,
 )
 from app.dto.ozon_history import OzonHistory, OzonHistoryQuery
@@ -70,8 +66,8 @@ from app.economics.ozon_logistics_volume import tariff_options
 from app.economics.ozon_promotion_calculator import calculate as calculate_promotion
 from app.economics.ozon_roi_calculator import calculate_roi, calculate_target
 from app.infrastructure.ozon_cabinet_repository import OzonCabinetConflict, OzonCabinetRepository
-from app.infrastructure.ozon_economics_repository import OzonEconomicsRepository
 from app.infrastructure.ozon_logistics_tariffs import CATALOG as LOGISTICS_TARIFFS
+from app.infrastructure.ozon_products_report import load_products
 from app.infrastructure.ozon_promotion_entry_repository import OzonPromotionEntryRepository
 from app.ozon.api import OzonApiError
 from app.ozon.tokens import OzonCredentialsNotFoundError
@@ -374,18 +370,7 @@ async def products(
         raise HTTPException(403, WebErrorCode.FORBIDDEN)
     report_query = query.query(stores)
 
-    async def load(selection: OzonProductsQuery) -> OzonProducts:
-        last_complete_day = (
-            datetime.now(TIME.moscow_timezone).date() - timedelta(days=1)
-            if query.date_to
-            else selection.period_to
-        )
-        repository = OzonEconomicsRepository(
-            resources.database, article_daily_path=settings.ozon_advertising_daily_path
-        )
-        report = await repository.products(selection, last_complete_day, bool(query.date_from))
-        await run_in_threadpool(_journal_product_issues, report.products)
-        return report
+    load = partial(load_products, resources, custom=bool(query.date_from))
 
     if query == OzonReportRequest():
         compressed = _accepts_gzip(request)
@@ -413,18 +398,6 @@ async def products(
             product = product.model_copy(update={"new_product_costs": costs})
         return OzonProductDetail(product=product)
     return result
-
-
-def _journal_product_issues(products: tuple[OzonProduct, ...]) -> None:
-    for product in products:
-        if product.data_issues:
-            diagnostic(
-                "product_data_incomplete",
-                marketplace=Marketplace.OZON,
-                store=product.store_slug,
-                article=product.article,
-                detail=[issue.model_dump(exclude_none=True) for issue in product.data_issues],
-            )
 
 
 @router.get("/sales/unit-economics-1c/ozon", response_model=None)

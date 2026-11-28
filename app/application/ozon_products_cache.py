@@ -24,9 +24,14 @@ class CachedOzonProducts:
 
 class OzonProductsCache:
     def __init__(
-        self, ttl_seconds: int, spawn_refresh: Callable[[Coroutine[object, object, None]], asyncio.Task[None]]
+        self,
+        ttl_seconds: int,
+        spawn_refresh: Callable[[Coroutine[object, object, None]], asyncio.Task[None]],
+        *,
+        timed_refresh: bool = True,
     ) -> None:
         self.ttl_seconds = ttl_seconds
+        self._timed_refresh = timed_refresh
         self._spawn_refresh = spawn_refresh
         self._entry: CachedOzonProducts | None = None
         self._refresh_task: asyncio.Task[None] | None = None
@@ -41,7 +46,7 @@ class OzonProductsCache:
             return await self._build(query, load, compress=accepts_gzip)
         entry = self._entry
         if entry is not None and entry.query == query:
-            if monotonic() >= entry.expires_at:
+            if self._timed_refresh and monotonic() >= entry.expires_at:
                 self._start_refresh(entry, load)
             return entry
 
@@ -51,6 +56,10 @@ class OzonProductsCache:
                 entry = await self._build(query, load)
                 self._schedule(entry, load)
             return entry
+
+    async def refresh(self, query: OzonProductsQuery, load: ReportLoader) -> CachedOzonProducts:
+        async with self._lock:
+            return await self._build(query, load)
 
     async def _build(
         self, query: OzonProductsQuery, load: ReportLoader, *, compress: bool = True
@@ -77,7 +86,7 @@ class OzonProductsCache:
     def _schedule(self, entry: CachedOzonProducts, load: ReportLoader) -> None:
         if self._timer is not None:
             self._timer.cancel()
-        if not self._closed:
+        if self._timed_refresh and not self._closed:
             self._timer = asyncio.get_running_loop().call_later(
                 self.ttl_seconds, self._start_refresh, entry, load, context=Context()
             )

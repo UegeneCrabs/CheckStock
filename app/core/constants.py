@@ -1330,6 +1330,7 @@ class AdvertisingError(StrEnum):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OzonAdvertisingConfig:
+    cache_signal_poll_seconds: float = 1.0
     max_bound_report_versions: int = 64
     missing_campaign_message: str = "кампания не найдена"
     optional_campaign_sources: frozenset[tuple[str, AdvertisingSource]] = frozenset(
