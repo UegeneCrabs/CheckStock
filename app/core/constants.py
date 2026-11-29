@@ -166,6 +166,7 @@ WINDOWS_PROCESS: Final = WindowsProcessConfig()
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class WbAnalyzerConstants:
+    first_week: date = date(2000, 1, 3)
     first_hour: int = 8
     hourly_d: tuple[float, ...] = (
         0.18,
@@ -2850,5 +2851,6 @@ class AgentWbRatingConfig:
 AGENT_WB_RATING: Final = AgentWbRatingConfig()
 
 AGENT_YANDEX_PRICE_HISTORY: Final = "yandex-price-history"
+AGENT_ANALYZER_PRO: Final = "analyzer-pro"
 
 YANDEX_PRICE_HISTORY_LOCK: Final = 2026111601

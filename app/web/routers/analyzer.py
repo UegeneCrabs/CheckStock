@@ -12,6 +12,7 @@ from app import db
 from app.access.authentication import is_active_user
 from app.access.resources import accessible_stores
 from app.analytics import analyzer
+from app.core.constants import WB_ANALYZER
 from app.core.domain import MOSCOW_TIMEZONE
 from app.dto.identity import coerce_user
 from app.repositories import analyzer as repository
@@ -49,7 +50,7 @@ async def analyzer_data(request: Request, week: date | None = None):
     today = datetime.now(MOSCOW_TIMEZONE).date()
     start = week or today
     start -= timedelta(days=start.weekday())
-    if start > today or start < date(2000, 1, 3):
+    if start > today or start < WB_ANALYZER.first_week:
         raise HTTPException(422, "Выберите неделю с 2000 года по текущую")
     return await run_in_threadpool(analyzer.load, stores, start, request.state.user)
 

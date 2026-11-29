@@ -1,4 +1,4 @@
-"""Revocable, expiring credentials for private employee GPTs (not browser sessions)."""
+"""Revocable, expiring employee API credentials."""
 
 import hashlib
 import hmac
@@ -23,7 +23,7 @@ class AgentCredential(BaseModel):
     token_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
     user_id: int = Field(gt=0)
     expires_at: AwareDatetime
-    name: str = Field(default="Личный GPT", min_length=1, max_length=80)
+    name: str = Field(default="Личный API-ключ", min_length=1, max_length=80)
 
 
 def save_credentials(path: Path, records: list[AgentCredential]) -> None:
