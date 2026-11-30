@@ -8,10 +8,11 @@ from pydantic import ValidationError
 
 from app.access import auth
 from app.config import settings
-from app.core.constants import UI_AUTH, HTTPMethod, HTTPStatus, UiAuthError
+from app.core.constants import UI_AUTH, UI_ECONOMICS, HTTPMethod, HTTPStatus, UiAuthError
 from app.core.logging_config import new_request_id, request_id_context, tagged_logger
 from app.dto.identity import SessionToken
 from app.dto.ui import UiSessionError
+from app.web.routers.ui_auth import session_token as ui_session_token
 
 PUBLIC_PATHS = {"/healthz", "/readyz", "/login", "/logout"}
 QUIET_PATH_PREFIXES = ("/static/",)
@@ -21,14 +22,25 @@ logger = tagged_logger(__name__, "web", "middleware")
 async def authentication_middleware(request: Request, call_next):
 
     path = request.url.path
+    origin = settings.ui_origin
+    ui_host = origin is not None and request.headers.getlist("host") == [urlsplit(origin).netloc]
+    via_ui_proxy = path.startswith(f"{UI_ECONOMICS.proxy_prefix}/api/")
+    if via_ui_proxy:
+        path = path.removeprefix(UI_ECONOMICS.proxy_prefix)
+    is_ui_economics = path in (
+        UI_ECONOMICS.context_path,
+        UI_ECONOMICS.comments_path,
+        UI_ECONOMICS.ozon_path,
+    ) or path.startswith(f"{UI_ECONOMICS.ozon_path}/")
+    if via_ui_proxy and not (ui_host and is_ui_economics):
+        return JSONResponse(
+            {"detail": UiAuthError.NOT_FOUND},
+            status_code=HTTPStatus.NOT_FOUND,
+            headers={"Cache-Control": "no-store"},
+        )
 
     if path == UI_AUTH.prefix or path.startswith(f"{UI_AUTH.prefix}/"):
-        origin = settings.ui_origin
-        if (
-            path not in UI_AUTH.paths
-            or origin is None
-            or request.headers.getlist("host") != [urlsplit(origin).netloc]
-        ):
+        if path not in UI_AUTH.paths or not ui_host:
             error = UiSessionError(detail=UiAuthError.NOT_FOUND)
             response = JSONResponse(error.model_dump(mode="json"), status_code=HTTPStatus.NOT_FOUND)
         elif request.method == HTTPMethod.POST and request.headers.getlist("origin") != [origin]:
@@ -62,24 +74,43 @@ async def authentication_middleware(request: Request, call_next):
         request.state.user = None
         return await call_next(request)
 
-    try:
-        token = SessionToken(value=request.cookies.get(auth.SESSION_COOKIE, ""))
-    except ValidationError:
-        user = None
+    use_ui_session = ui_host and is_ui_economics
+    if use_ui_session:
+        if request.method not in (HTTPMethod.GET, HTTPMethod.HEAD, HTTPMethod.OPTIONS) and (
+            request.headers.getlist("origin") != [origin]
+        ):
+            return JSONResponse(
+                {"detail": UiAuthError.INVALID_ORIGIN},
+                status_code=HTTPStatus.FORBIDDEN,
+                headers={"Cache-Control": "no-store"},
+            )
+        token = ui_session_token(request)
     else:
-        user = await run_in_threadpool(request.app.state.container.identity.user_for_token, token)
+        try:
+            token = SessionToken(value=request.cookies.get(auth.SESSION_COOKIE, ""))
+        except ValidationError:
+            token = None
+    user = (
+        await run_in_threadpool(request.app.state.container.identity.user_for_token, token) if token else None
+    )
     request.state.user = user
 
     if user is None or not user.is_active:
         wants_json = "application/json" in request.headers.get("accept", "") or (
             request.headers.get("x-requested-with") == "fetch"
         )
-        if wants_json or request.method != "GET":
-            return JSONResponse({"ok": False, "error": "Требуется вход в систему"}, status_code=401)
+        if use_ui_session or wants_json or request.method != "GET":
+            return JSONResponse(
+                {"ok": False, "error": "Требуется вход в систему"},
+                status_code=401,
+                headers={"Cache-Control": "no-store"},
+            )
         return RedirectResponse("/login", status_code=303)
 
+    if via_ui_proxy:
+        request.scope["path"] = path
     response = await call_next(request)
-    if path.startswith(
+    if use_ui_session or path.startswith(
         (
             "/analytics/",
             "/api/analytics/",

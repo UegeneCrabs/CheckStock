@@ -33,7 +33,14 @@ from app.dto.ozon_calculator import (
     OzonCalculatorValues,
 )
 from app.dto.ozon_commissions import OzonCommissionCalculation, OzonCommissionRequest
-from app.dto.ozon_economics import OzonProduct, OzonProductDetail, OzonProducts, OzonReportRequest
+from app.dto.ozon_economics import (
+    OzonCatalog,
+    OzonProduct,
+    OzonProductDetail,
+    OzonProducts,
+    OzonReportRequest,
+    OzonTableMetrics,
+)
 from app.dto.ozon_history import OzonHistory, OzonHistoryQuery
 from app.dto.ozon_logistics import LogisticsCalculation, LogisticsScenario
 from app.dto.ozon_logistics_volume import LogisticsTariffOptions
@@ -333,6 +340,29 @@ async def logistics_calculation(request: Request, payload: LogisticsScenario) ->
 async def logistics_tariffs(request: Request) -> LogisticsTariffOptions:
     require_preview(request.state.user)
     return tariff_options(LOGISTICS_TARIFFS, datetime.now(TIME.moscow_timezone).date())
+
+
+@router.get("/api/unit-economics-1c/ozon/catalog")
+async def catalog(request: Request, resources: AsyncResourcesDependency) -> OzonCatalog:
+    require_preview(request.state.user)
+    stores = accessible_stores(request.state.user, Marketplace.OZON)
+    return await OzonEconomicsRepository(resources.database).catalog(stores)
+
+
+@router.get("/api/unit-economics-1c/ozon/metrics")
+async def table_metrics(
+    request: Request, query: Annotated[OzonReportRequest, Query()], resources: AsyncResourcesDependency
+) -> OzonTableMetrics:
+    require_preview(request.state.user)
+    stores = accessible_stores(request.state.user, Marketplace.OZON)
+    if (query.store and query.store not in stores) or (query.article and not query.store):
+        raise HTTPException(403, WebErrorCode.FORBIDDEN)
+    resolved = query.query(stores)
+    return await OzonEconomicsRepository(resources.database).metrics(
+        resolved,
+        datetime.now(TIME.moscow_timezone).date() - timedelta(days=1),
+        bool(query.date_from),
+    )
 
 
 @router.get("/api/unit-economics-1c/ozon")

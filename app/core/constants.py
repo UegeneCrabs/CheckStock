@@ -2320,6 +2320,17 @@ class UiAuthConstants:
 UI_AUTH: Final = UiAuthConstants()
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class UiEconomicsConstants:
+    proxy_prefix: str = "/static/checkstock-ui"
+    ozon_path: str = "/api/unit-economics-1c/ozon"
+    context_path: str = "/api/ui/context"
+    comments_path: str = "/api/unit-economics-1c/product-comments/OZON"
+
+
+UI_ECONOMICS: Final = UiEconomicsConstants()
+
+
 class UiAuthError(StrEnum):
     AUTH_REQUIRED = "auth_required"
     INVALID_CREDENTIALS = "invalid_credentials"

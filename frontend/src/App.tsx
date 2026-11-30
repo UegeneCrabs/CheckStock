@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router'
 import type { SessionProfile } from './auth/api'
 import { Login } from './auth/Login'
 import { useSession } from './auth/session'
 import { Header } from './layout/Header'
-import { homePath, loginPath, pages, returnPath } from './pages'
+import { homePath, loginPath, ozonEconomicsPath, pages, returnPath } from './pages'
+
+const OzonEconomics = lazy(() => import('./ozon/OzonEconomics'))
 
 function SectionPage({ title, description = 'Эта страница появится в будущем' }: { title: string; description?: string }) {
   useEffect(() => {
@@ -92,7 +94,13 @@ export default function App() {
           : <Navigate to={loginPath} state={{ returnTo: target }} replace />
       }>
         <Route index element={<Navigate to={homePath} replace />} />
-        {pages.map((page) => <Route key={page.path} path={page.path} element={<SectionPage title={page.label} />} />)}
+        {pages.map((page) => <Route key={page.path} path={page.path} element={
+          page.path === ozonEconomicsPath && session.status === 'authenticated'
+            ? <Suspense fallback={<span className="ui-route-skeleton" role="status" aria-label="Загружаем юнит-экономику Ozon" />}>
+              <OzonEconomics key={session.profile.id} userId={session.profile.id} />
+            </Suspense>
+            : <SectionPage title={page.label} />
+        } />)}
         <Route path="*" element={<SectionPage title="Страница не найдена" description="Выберите раздел в меню." />} />
       </Route>
     </Routes>

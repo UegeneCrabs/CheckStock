@@ -25,10 +25,11 @@ export const stockPages: readonly Page[] = [
 ]
 
 const economics = '/sales/unit-economics-1c'
+export const ozonEconomicsPath = economics + '/ozon'
 
 export const economicsPages: readonly Page[] = [
   { path: economics, label: 'Wildberries', marketplace: 'wb' },
-  { path: economics + '/ozon', label: 'Ozon', marketplace: 'ozon' },
+  { path: ozonEconomicsPath, label: 'Ozon', marketplace: 'ozon' },
   { path: economics + '/yandex-market', label: 'Яндекс Маркет', marketplace: 'ym' },
 ]
 

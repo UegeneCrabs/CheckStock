@@ -1,3 +1,4 @@
+from asyncio import TaskGroup
 from collections import defaultdict
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
@@ -14,16 +15,21 @@ from app.core.constants import (
     OzonPriceField,
     OzonStorageState,
 )
+from app.core.stores import STORES
 from app.dto.inbound_supplies import InboundSnapshot
 from app.dto.ozon_advertising import AdvertisingPeriod, StoreAdvertisingBreakdown
 from app.dto.ozon_cabinet import OzonProductGoals
 from app.dto.ozon_economics import (
+    OzonCatalog,
+    OzonCatalogProduct,
     OzonCoverage,
     OzonDataIssue,
     OzonFulfillmentBalance,
     OzonProduct,
     OzonProducts,
     OzonProductsQuery,
+    OzonTableMetrics,
+    OzonTableProduct,
     OzonTurnoverData,
 )
 from app.dto.ozon_logistics import LogisticsData, LogisticsPeriod
@@ -49,7 +55,7 @@ from app.infrastructure.async_read_models import AsyncReadModels
 from app.infrastructure.async_storage_repository import AsyncStorageRepository
 from app.infrastructure.async_turnover_repository import AsyncTurnoverRepository
 from app.infrastructure.inbound_read_repository import InboundReadRepository
-from app.infrastructure.orm import FulfillmentStockRecord
+from app.infrastructure.orm import FulfillmentStockRecord, StockItemRecord
 from app.infrastructure.ozon_cabinet_repository import OzonCabinetRepository
 from app.infrastructure.ozon_calendar_repository import OzonCalendarRepository
 from app.infrastructure.ozon_margin_repository import OzonMarginRepository
@@ -134,6 +140,60 @@ class OzonEconomicsRepository:
     def __init__(self, database: AsyncDatabase):
         self.database = database
 
+    async def catalog(self, stores: tuple[str, ...]) -> OzonCatalog:
+        if not stores:
+            return OzonCatalog(products=())
+        stock = table_for(StockItemRecord)
+        statement = (
+            select(
+                stock.c.store_slug,
+                stock.c.article,
+                stock.c.name,
+                stock.c.barcode,
+                stock.c.image_url,
+                stock.c.mp_sku,
+                stock.c.mp_product_id,
+            )
+            .where(
+                stock.c.store_slug.in_(stores),
+                stock.c.marketplace == Marketplace.OZON,
+                stock.c.is_service == 0,
+            )
+            .order_by(stock.c.id)
+        )
+        order = {store: index for index, store in enumerate(stores)}
+        async with self.database.transaction() as connection:
+            rows = sorted(await connection.execute(statement), key=lambda row: order[row.store_slug])
+        return OzonCatalog(
+            products=tuple(
+                OzonCatalogProduct(
+                    id=f"ozon:{row.store_slug}:{row.article}",
+                    store_slug=row.store_slug,
+                    store_name=STORES[row.store_slug]["name"],
+                    article=row.article,
+                    name=row.name or row.article,
+                    barcode=row.barcode or None,
+                    image_url=row.image_url or None,
+                    mp_sku=row.mp_sku or None,
+                    mp_product_id=row.mp_product_id or None,
+                )
+                for row in rows
+            )
+        )
+
+    async def metrics(
+        self, query: OzonProductsQuery, last_complete_day: date, custom: bool
+    ) -> OzonTableMetrics:
+        result = await self.products(query, last_complete_day, custom, include_details=False)
+        return OzonTableMetrics(
+            products=tuple(OzonTableProduct.from_product(product) for product in result.products),
+            period_days=result.period_days,
+            period_from=result.period_from,
+            period_to=result.period_to,
+            period_mode=result.period_mode,
+            last_complete_day=result.last_complete_day,
+        )
+
     async def new_product_costs(
         self, product: OzonProduct, today: date, storage: tuple[StorageSnapshot, ...]
     ) -> OzonNewProductCosts | None:
@@ -180,7 +240,9 @@ class OzonEconomicsRepository:
                 balances[store, article].append(OzonFulfillmentBalance(name=name, quantity=quantity))
         return {key: tuple(entries) for key, entries in balances.items()}
 
-    async def products(self, query: OzonProductsQuery, last_complete_day: date, custom: bool) -> OzonProducts:
+    async def products(
+        self, query: OzonProductsQuery, last_complete_day: date, custom: bool, *, include_details: bool = True
+    ) -> OzonProducts:
         today = datetime.now(TIME.moscow_timezone).date()
         advertising_week = drr.calculator_advertising_period(today)
         expanded = query.model_copy(
@@ -189,13 +251,40 @@ class OzonEconomicsRepository:
                 "period_from": min(query.period_from, today - timedelta(days=OZON_ORDERS.lookback_days - 1)),
             }
         )
-        turnover_data = await AsyncTurnoverRepository(self.database).load(expanded)
-        snapshots = {
-            snapshot.store_slug: snapshot
-            for snapshot in await InboundReadRepository(self.database).snapshots(
-                tuple(StockTarget(store_slug=slug, marketplace=Marketplace.OZON) for slug in query.stores)
+        period = AdvertisingPeriod(start=query.period_from, end=query.period_to)
+        async with TaskGroup() as sources:
+            turnover_task = sources.create_task(AsyncTurnoverRepository(self.database).load(expanded))
+            inbound_task = sources.create_task(
+                InboundReadRepository(self.database).snapshots(
+                    tuple(StockTarget(store_slug=slug, marketplace=Marketplace.OZON) for slug in query.stores)
+                )
             )
-        }
+            advertising_task = sources.create_task(
+                AsyncAdvertisingRepository(self.database).overlapping(
+                    query.stores,
+                    AdvertisingPeriod(
+                        start=min(query.period_from, advertising_week.start), end=expanded.period_to
+                    ),
+                )
+            )
+            history_task = sources.create_task(
+                OzonMarginRepository(self.database).history(
+                    query.stores, query.period_from, query.period_to, article=query.article or None
+                )
+            )
+        turnover_data = turnover_task.result()
+        snapshots = {snapshot.store_slug: snapshot for snapshot in inbound_task.result()}
+        async with TaskGroup() as sources:
+            prices_task = sources.create_task(AsyncPricesRepository(self.database).load(query.stores))
+            commissions_task = sources.create_task(
+                AsyncCommissionsRepository(self.database).load(query.stores)
+            )
+            logistics_task = sources.create_task(
+                AsyncLogisticsRepository(self.database).latest(query.stores, today)
+            )
+            storage_task = sources.create_task(
+                AsyncStorageRepository(self.database).latest(query.stores, today)
+            )
         result = await AsyncReadModels(self.database).read(
             lambda: OzonProducts(
                 products=base_products(query, snapshots, turnover_data),
@@ -206,11 +295,7 @@ class OzonEconomicsRepository:
                 last_complete_day=last_complete_day,
             )
         )
-        period = AdvertisingPeriod(start=query.period_from, end=query.period_to)
-        statuses = await AsyncAdvertisingRepository(self.database).overlapping(
-            query.stores,
-            AdvertisingPeriod(start=min(query.period_from, advertising_week.start), end=expanded.period_to),
-        )
+        statuses = advertising_task.result()
         by_store = {
             store: source_days(period, tuple(status for status in statuses if status.store_slug == store))
             for store in query.stores
@@ -225,23 +310,26 @@ class OzonEconomicsRepository:
         configured = {store: tokens.has_performance_credentials(store) for store in query.stores}
         advertising_indexes = {store: AdvertisingReadIndex(sources) for store, sources in by_store.items()}
         today_indexes = {store: AdvertisingReadIndex(sources) for store, sources in today_sources.items()}
-        week_indexes = {
-            store: AdvertisingReadIndex(
-                source_days(
-                    advertising_week, tuple(status for status in statuses if status.store_slug == store)
+        week_indexes = (
+            {
+                store: AdvertisingReadIndex(
+                    source_days(
+                        advertising_week, tuple(status for status in statuses if status.store_slug == store)
+                    )
                 )
-            )
-            for store in query.stores
-        }
+                for store in query.stores
+            }
+            if include_details
+            else {}
+        )
         prices = {
             (item.store_slug, str(item.product_id)): price_freshness(item.prices, datetime.now(UTC))
-            for item in await AsyncPricesRepository(self.database).load(query.stores)
+            for item in prices_task.result()
         }
         commissions = {
-            (item.store_slug, str(item.product_id)): item.value
-            for item in await AsyncCommissionsRepository(self.database).load(query.stores)
+            (item.store_slug, str(item.product_id)): item.value for item in commissions_task.result()
         }
-        logistics_stores = await AsyncLogisticsRepository(self.database).latest(query.stores, today)
+        logistics_stores = logistics_task.result()
         logistics = {
             (store.store_slug, snapshot.article): LogisticsData(
                 snapshot=snapshot,
@@ -256,7 +344,7 @@ class OzonEconomicsRepository:
             store.store_slug: LogisticsData(error=store.error, attempted_at=store.attempted_at)
             for store in logistics_stores
         }
-        storage_stores = await AsyncStorageRepository(self.database).latest(query.stores, today)
+        storage_stores = storage_task.result()
         storage = {
             (store.store_slug, snapshot.article): StorageData(
                 snapshot=snapshot,
@@ -333,7 +421,9 @@ class OzonEconomicsRepository:
                             article=product.article,
                             credentials_present=configured[product.store_slug],
                         ),
-                    ),
+                    )
+                    if include_details
+                    else None,
                     "advertising": product.advertising.model_copy(
                         update={
                             "traffic_coverage": (
@@ -373,7 +463,9 @@ class OzonEconomicsRepository:
                                     credentials_present=configured[product.store_slug],
                                 )
                                 for kind in AdvertisingKind
-                            ),
+                            )
+                            if include_details
+                            else (),
                             "drr_basis": (
                                 basis := drr.metrics(
                                     period,
@@ -413,43 +505,48 @@ class OzonEconomicsRepository:
             for product in result.products
             for product_sources in (advertising_indexes[product.store_slug].article(product.article),)
             for current_sources in (today_indexes[product.store_slug].article(product.article),)
-            for week_sources in (week_indexes[product.store_slug].article(product.article),)
-        )
-        unallocated = tuple(
-            StoreAdvertisingBreakdown(
-                store_slug=store,
-                period=period,
-                over_expenses=sum(
-                    (adjustment.over_expenses for adjustment in adjustments if adjustment.period == period),
-                    Decimal(0),
-                ),
-                unallocated=tuple(
-                    breakdown(
-                        kind,
-                        period,
-                        by_store[store],
-                        article=None,
-                        credentials_present=configured[store],
-                    )
-                    for kind in AdvertisingKind
-                ),
-                corrections=tuple(
-                    correction
-                    for adjustment in adjustments
-                    if adjustment.period == period
-                    for correction in adjustment.corrections
-                ),
-                adjustments=adjustments,
+            for week_sources in (
+                week_indexes[product.store_slug].article(product.article) if include_details else (),
             )
-            for store in query.stores
-            for adjustments in (window_adjustments(by_store[store]),)
         )
-        history = {
-            (value.store_slug, value.article, value.day): value
-            for value in await OzonMarginRepository(self.database).history(
-                query.stores, query.period_from, query.period_to
+        unallocated = (
+            tuple(
+                StoreAdvertisingBreakdown(
+                    store_slug=store,
+                    period=period,
+                    over_expenses=sum(
+                        (
+                            adjustment.over_expenses
+                            for adjustment in adjustments
+                            if adjustment.period == period
+                        ),
+                        Decimal(0),
+                    ),
+                    unallocated=tuple(
+                        breakdown(
+                            kind,
+                            period,
+                            by_store[store],
+                            article=None,
+                            credentials_present=configured[store],
+                        )
+                        for kind in AdvertisingKind
+                    ),
+                    corrections=tuple(
+                        correction
+                        for adjustment in adjustments
+                        if adjustment.period == period
+                        for correction in adjustment.corrections
+                    ),
+                    adjustments=adjustments,
+                )
+                for store in query.stores
+                for adjustments in (window_adjustments(by_store[store]),)
             )
-        }
+            if include_details
+            else ()
+        )
+        history = {(value.store_slug, value.article, value.day): value for value in history_task.result()}
         current_snapshots = {
             (value.store_slug, value.article): value
             for value in await OzonCalendarRepository(self.database).apply(
@@ -533,7 +630,7 @@ class OzonEconomicsRepository:
                     }
                 )
             )
-        if query.article and len(enriched) == 1:
+        if include_details and query.article and len(enriched) == 1:
             product = enriched[0]
             store_storage = next(
                 (store.products for store in storage_stores if store.store_slug == product.store_slug), ()

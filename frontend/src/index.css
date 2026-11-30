@@ -27,3 +27,21 @@
   cursor: wait;
   opacity: 0.55;
 }
+.ui-route-skeleton {
+  display: block;
+  height: 160px;
+  margin: 16px;
+  border-radius: 10px;
+  background: linear-gradient(100deg, #e8edf4 25%, #f6f8fb 47%, #e8edf4 70%);
+  background-size: 220% 100%;
+  animation: ui-route-loading 1.45s ease-in-out infinite;
+}
+
+@keyframes ui-route-loading {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-route-skeleton { animation: none; }
+}

@@ -1,0 +1,34 @@
+import type { Amount, Detail, PriceField, Result } from './api'
+
+export const priceLabels: Record<PriceField, string> = {
+  black_price: 'Цена с СПП', green_price: 'Цена с Кошельком', base_price: 'Цена поставщика', seller_price: 'Цена с учётом акции',
+}
+
+export type Scenario = Record<string, unknown> & { result?: Result & {margin_percent: Amount | null; missing: string[]} }
+export type Prices = Record<PriceField, Amount | null> & {
+  commission_percent?: Amount | null; commission_amount?: Amount | null
+  spp_percent?: Amount | null; wallet_percent?: Amount | null; action_discount_percent?: Amount | null
+}
+export interface PriceRequest {values: Prices; tariff_id?: string; product_tariff_id?: string}
+export interface Calculation {values: Scenario; prices: PriceRequest}
+
+export function originalCalculation(product: Detail): Calculation {
+  const price = (key: PriceField) => product.price[key].state === 'conflict' ? null : product.price[key].amount
+  const values: Scenario = {
+    advertising_week: product.calculator?.advertising_week ?? null,
+    seller_price: price('seller_price'), buyer_price: price('black_price'), wallet_price: price('green_price'),
+    commission_amount: product.commission.amount, logistics_amount: product.logistics.snapshot?.actual_per_unit ?? null,
+    storage_amount: product.storage.snapshot?.per_unit ?? null, new_product_costs: product.new_product_costs,
+    orders_count: product.calculator?.orders_count ?? null, other_spend: product.calculator?.other_spend ?? null,
+    other_breakdown: product.calculator?.other_breakdown ?? null, turnover: product.calculator?.turnover ?? null,
+    buyout_percent: product.calculator?.buyout_percent ?? null, click_spend: product.calculator?.click_spend ?? null,
+    order_spend: product.calculator?.order_spend ?? null, click_drr: product.calculator?.clicks.drr ?? null,
+    order_drr: product.calculator?.orders.drr ?? null, purchase: product.details.purchase_cost,
+    fulfillment: product.details.fulfillment_cost, team_percent: product.details.team_commission_percent,
+    ...product.cabinet?.expenses,
+  }
+  return {values, prices: {values: {
+    black_price: price('black_price'), green_price: price('green_price'), base_price: price('base_price'),
+    seller_price: price('seller_price'), commission_percent: product.commission.percent, commission_amount: product.commission.amount,
+  }}}
+}

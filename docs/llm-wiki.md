@@ -8,7 +8,7 @@ CheckStock — FastAPI-приложение для каталогов, оста�
 
 ## С чего начинать поиск
 
-React-оболочка на TypeScript и Vite находится в `frontend/`. Она использует [сессию FastAPI](authentication.md#сессия-react) и открывает заглушки из общего меню. [Локальный запуск](../frontend/README.md) и [настройка поддомена](releases.md#поддомен-react).
+React-оболочка на TypeScript и Vite находится в `frontend/`. Она использует [сессию FastAPI](authentication.md#сессия-react). Таблица и карточка юнит-экономики Ozon находятся в `frontend/src/ozon/`. [Контракты Ozon](ozon-web-contracts.md#страница-react), [локальный запуск](../frontend/README.md) и [настройка поддомена](releases.md#поддомен-react).
 
 | Задача | Сначала открыть |
 |---|---|

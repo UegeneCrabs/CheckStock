@@ -211,17 +211,27 @@ class OzonSourceDetails(DtoModel):
     source_synced_at: str | None
 
 
-class OzonProduct(DtoModel):
-    id: str
-    marketplace: str
+class OzonProductIdentity(DtoModel):
     store_slug: str
-    store_name: str
     article: str
+
+
+class OzonCatalogProduct(OzonProductIdentity):
+    id: str
+    store_name: str
     barcode: str | None
     name: str
     image_url: str | None
     mp_sku: str | None
     mp_product_id: str | None
+
+
+class OzonCatalog(DtoModel):
+    products: tuple[OzonCatalogProduct, ...]
+
+
+class OzonProduct(OzonCatalogProduct):
+    marketplace: str
     rating: float | None
     reviews_count: int | None
     manager: str | None
@@ -281,10 +291,7 @@ class OzonReportRequest(DtoModel):
         )
 
 
-class OzonProducts(DtoModel):
-    advertising_unallocated: tuple[StoreAdvertisingBreakdown, ...] = ()
-    ok: bool = True
-    products: tuple[OzonProduct, ...]
+class OzonPeriodSelection(DtoModel):
     period_days: int
     period_from: date
     period_to: date
@@ -292,6 +299,65 @@ class OzonProducts(DtoModel):
     last_complete_day: date
 
 
+class OzonProducts(OzonPeriodSelection):
+    advertising_unallocated: tuple[StoreAdvertisingBreakdown, ...] = ()
+    ok: bool = True
+    products: tuple[OzonProduct, ...]
+
+
 class OzonProductDetail(DtoModel):
     ok: bool = True
     product: OzonProduct
+
+
+class OzonTablePeriod(DtoModel):
+    turnover: float | None
+    turnover_coverage: OzonCoverage | None
+    margin: float | None
+    roi: float | None
+    margin_coverage: OzonCoverage | None
+    roi_coverage: OzonCoverage | None
+    purchase_value: Decimal | None
+    roi_purchase_value: Decimal | None
+
+
+class OzonTableAdvertising(DtoModel):
+    spend: float | None
+    drr: float | None
+    ctr: float | None
+    cpc: float | None
+    clicks: int | None
+    impressions: int | None
+    click_spend: Decimal | None
+    coverage: OzonCoverage | None
+    traffic_coverage: OzonCoverage | None
+    drr_coverage: OzonCoverage | None
+    drr_basis: OzonDrrMetrics | None
+
+
+class OzonTableProduct(OzonProductIdentity):
+    rating: float | None
+    reviews_count: int | None
+    manager: str | None
+    tag: str | None
+    tag_data: OzonTag
+    is_new: bool | None
+    sales_days: int | None
+    newness: OzonNewness
+    current_economics: OzonCurrentEconomics
+    economics_7d: OzonTablePeriod
+    advertising: OzonTableAdvertising
+    stock: OzonStockMetrics
+    data_issues: tuple[OzonDataIssue, ...]
+    period_issues: tuple[str, ...] = ()
+
+    @classmethod
+    def from_product(cls, product: OzonProduct) -> Self:
+        issues = dict.fromkeys(
+            code for day in product.economics_7d.daily for code in (*day.missing, *day.issues)
+        )
+        return cls.model_validate(product).model_copy(update={"period_issues": tuple(issues)})
+
+
+class OzonTableMetrics(OzonPeriodSelection):
+    products: tuple[OzonTableProduct, ...]
