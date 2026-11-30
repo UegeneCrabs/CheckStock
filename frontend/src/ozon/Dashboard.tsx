@@ -5,11 +5,12 @@ import { useSession } from '../auth/session'
 import { commentsUrl, ozon, productKey, write } from './api'
 import type { Comment, Context, DashboardMetrics, Product } from './api'
 import { cancelResource, refreshMetrics, updateResource, useOzon, useResource } from './store'
-import { groups, tableRows, totals } from './table'
+import { groups, matchingRows, tableRows, totals } from './table'
 import type { Cell } from './table'
 import { Copy, Failure, Photo, Shimmer } from './ui'
 import { format, readPreference, reason, savePreference } from './format'
 import { ProductDrawer } from './ProductDrawer'
+import { CommentFilter } from './CommentFilter'
 
 const periods = ['7', '14', '30']
 const namespace = 'checkstock.unit-economics-ozon'
@@ -86,6 +87,7 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
   const [size, setSize] = useState(20)
   const [sort, setSort] = useState({id: 4, direction: -1})
   const [filters, setFilters] = useState<Record<number, string>>({})
+  const [commentFilter, setCommentFilter] = useState<ReadonlySet<string> | null>(null)
   const [filterColumn, setFilterColumn] = useState<number | null>(null)
   const [dateForm, setDateForm] = useState<{period: string; from: string; to: string} | null>(null)
   const [selected, setSelected] = useState<Product | null>(null)
@@ -103,9 +105,12 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
       product, metrics: byProduct.get(productKey(product)), comment: byComment.get(productKey(product)) ?? '',
     })) ?? []
   }, [catalog.data, metrics.data, comments.data])
-  const filtered = useMemo(() => tableRows(rows, query, store, metrics.data ? status : 'all', metrics.data ? filters : {},
-    metrics.data || sort.id <= 1 ? sort.id : -1, sort.direction),
-  [rows, query, store, status, filters, sort, metrics.data])
+  const matching = useMemo(() => matchingRows(rows, query, store, metrics.data ? status : 'all'),
+    [rows, query, store, status, metrics.data])
+  const commentChoices = useMemo(() => [...new Set(matching.map((row) => row.comment))]
+    .sort((a, b) => a.localeCompare(b, 'ru')), [matching])
+  const filtered = useMemo(() => tableRows(matching, metrics.data ? filters : {}, commentFilter,
+    metrics.data || sort.id <= 1 ? sort.id : -1, sort.direction), [matching, filters, commentFilter, sort, metrics.data])
   const summary = useMemo(() => totals(filtered), [filtered])
   const pageCount = Math.max(1, Math.ceil(filtered.length / size))
   const currentPage = Math.min(page, pageCount)
@@ -145,6 +150,7 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
     setDateForm(null)
     setPage(1)
     setFilters({})
+    setCommentFilter(null)
     setParams(next)
   }
 
@@ -179,8 +185,12 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
       <button type="button" disabled={!enabled} className="ozon-sort" onClick={() => setSort({id: column.id, direction: sort.id === column.id ? -sort.direction : column.read ? -1 : 1})}>
         {column.label}{sort.id === column.id && enabled && (sort.direction === 1 ? ' ↑' : ' ↓')}
       </button>
-      <button type="button" className="ozon-filter" title={'Фильтр · ' + column.label}
-        disabled={!enabled} onClick={() => setFilterColumn(filterColumn === column.id ? null : column.id)}>⌕</button>
+      {column.id === 1
+        ? <CommentFilter values={commentChoices} selection={commentFilter} disabled={!enabled}
+          onApply={(selection) => {setCommentFilter(selection); setPage(1)}}
+          onSort={(direction) => {setSort({id: column.id, direction}); setPage(1)}} />
+        : <button type="button" className="ozon-filter" title={'Фильтр · ' + column.label}
+          disabled={!enabled} onClick={() => setFilterColumn(filterColumn === column.id ? null : column.id)}>⌕</button>}
       {filterColumn === column.id && enabled && <input className="ozon-filter-input" type="search" aria-label={'Фильтр · ' + column.label}
         value={filters[column.id] ?? ''} onChange={(event) => {setFilters({...filters, [column.id]: event.target.value}); setPage(1)}} />}
       <button type="button" className="ue1c-column-resize" aria-label={'Изменить ширину · ' + column.label}
@@ -271,7 +281,8 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
             </th>)}</tr>
             <tr className="ue1c-subhead-row">{visible.filter((group) => group.columns.length > 1)
               .flatMap((group) => group.columns.map((column) => columnHeading(column)))}</tr>
-            <tr className="ue1c-totals-row">{visibleColumns.map((column) => <th key={column.id} title="Все товары по текущим фильтрам, включая другие страницы.">
+            <tr className="ue1c-totals-row">{visibleColumns.map((column) => <th key={column.id} data-column-group={column.id === 0 ? 'product' : undefined}
+              title="Все товары по текущим фильтрам, включая другие страницы.">
               {column.id === 0 ? 'Итого · ' + filtered.length : column.read && (metrics.loading && !metrics.data
                 ? <Shimmer label="Загружаем итоги" /> : <Value cell={summary[column.id]} suffix={column.suffix} />)}
             </th>)}</tr>

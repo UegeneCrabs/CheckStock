@@ -88,9 +88,9 @@ export interface Row {
   comment: string
 }
 
-export function tableRows(rows: Row[], query: string, store: string, status: string, filters: Record<number, string>, sort: number, direction: number) {
+export function matchingRows(rows: Row[], query: string, store: string, status: string) {
   const search = query.trim().toLocaleLowerCase('ru')
-  const filtered = rows.filter((row) => {
+  return rows.filter((row) => {
     const {product, metrics, comment} = row
     if (store !== 'all' && product.store_slug !== store) return false
     if (status === 'new' && metrics?.is_new !== true) return false
@@ -99,10 +99,13 @@ export function tableRows(rows: Row[], query: string, store: string, status: str
       product.name, product.article, product.barcode, product.mp_sku, product.store_name, metrics?.manager, metrics?.tag, comment,
       ...columns.map((column) => metrics ? column.read?.(metrics).value : null),
     ].some((value) => String(value ?? '').toLocaleLowerCase('ru').includes(search))) return false
-    return Object.entries(filters).every(([key, value]) =>
-      String(sortValue(row, Number(key)) ?? '').toLocaleLowerCase('ru').includes(value.toLocaleLowerCase('ru')))
+    return true
   })
-  return filtered.sort((left, right) => {
+}
+
+export function tableRows(rows: Row[], filters: Record<number, string>, comments: ReadonlySet<string> | null, sort: number, direction: number) {
+  return rows.filter((row) => (!comments || comments.has(row.comment)) && Object.entries(filters).every(([key, value]) =>
+    String(sortValue(row, Number(key)) ?? '').toLocaleLowerCase('ru').includes(value.toLocaleLowerCase('ru')))).sort((left, right) => {
     const a = sortValue(left, sort)
     const b = sortValue(right, sort)
     if (a == null || b == null) return Number(a == null) - Number(b == null)

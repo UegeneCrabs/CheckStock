@@ -54,8 +54,10 @@ export function ProductDrawer({product, period, userId, onClose, openProduct}: {
         <div hidden={tab !== 'economics'}>
           <Calculator product={current} calculation={calculation} setCalculation={setCalculation} onApplied={() => void detail.retry()} />
         </div>
+        <div hidden={tab !== 'economics' && tab !== 'history'}>
+          <History product={current} userId={userId} />
+        </div>
         {tab === 'params' && <Parameters product={current} />}
-        {tab === 'history' && <History product={current} userId={userId} />}
         {tab === 'related' && <Related product={current} openProduct={openProduct} />}
         {tab === 'promotions' && <Promotions product={current} calculation={calculation ?? originalCalculation(current)}
           onApplied={() => void detail.retry()} />}
@@ -150,68 +152,70 @@ function History({product, userId}: {product: Product; userId: number}) {
     }))
   }
 
-  return <section className="ue1c-chart-card"><header className="ue1c-calculator-head">
+  return <section className="ue1c-drawer-section ue1c-calculator ozon-history"><header className="ue1c-calculator-head">
     <h3>Динамика за {prefs.days} дней</h3>
     <div className="ozon-history-periods" role="group" aria-label="Период графика Ozon">
       {[7, 14, 30].map((days) => <button key={days} type="button" aria-pressed={prefs.days === days}
         onClick={() => {setFocusedDay(null); update({...prefs, days})}}>{days} дней</button>)}
     </div>
   </header>
-    <div className="ue1c-chart-controls" aria-label="Показатели графика">
-      {series.map(([id, field, label]) => <label className={'is-' + id} key={id}><input type="checkbox" checked={prefs.series.includes(id) && available(field)}
-        disabled={!available(field)} onChange={(event) => update({...prefs, series: event.target.checked
-          ? [...prefs.series, id] : prefs.series.filter((key) => key !== id)})} />{label}</label>)}
-      <label className="is-previous"><input type="checkbox" checked={compare} disabled={!comparable || !prefs.series.includes('orders')}
-        onChange={(event) => update({...prefs, compare: event.target.checked})} />Заказы неделей ранее</label>
+    <div className="ue1c-chart-card">
+      <div className="ue1c-chart-controls" aria-label="Показатели графика">
+        {series.map(([id, field, label]) => <label className={'is-' + id} key={id}><input type="checkbox" checked={prefs.series.includes(id) && available(field)}
+          disabled={!available(field)} onChange={(event) => update({...prefs, series: event.target.checked
+            ? [...prefs.series, id] : prefs.series.filter((key) => key !== id)})} />{label}</label>)}
+        <label className="is-previous"><input type="checkbox" checked={compare} disabled={!comparable || !prefs.series.includes('orders')}
+          onChange={(event) => update({...prefs, compare: event.target.checked})} />Заказы неделей ранее</label>
+      </div>
+      {data.loading && !data.data && <Shimmer rows={7} label="Загружаем историю" />}
+      {data.error && <Failure error={data.error} retry={data.retry} />}
+      {data.data && <>
+        <svg className="ue1c-chart ozon-chart" viewBox="0 0 440 178" role="img" aria-label={'Динамика товара за ' + prefs.days + ' дней'} onMouseLeave={() => setFocusedDay(null)}>
+          {[0, .25, .5, .75, 1].map((tick) => <line key={tick} className="ue1c-chart-grid" x1={left} x2={left + plotWidth}
+            y1={top + plotHeight * tick} y2={top + plotHeight * tick} />)}
+          {active.map(([id, field]) => {
+            const points = plotPoints(field)
+            const old = id === 'orders' && compare ? plotPoints(field, true) : []
+            const bounds = ['margin', 'ads', 'price'].includes(id) ? moneyBounds : scale([...points, ...old].map((point) => point.value))
+            if (id === 'orders') return <g key={id}>
+              {[{items: old, previous: true}, {items: points, previous: false}].flatMap(({items, previous}) =>
+                items.map(({x, value, day}) => value == null ? null : <rect key={day.date + previous}
+                  className={'ue1c-chart-bar' + (previous ? ' is-previous' : '')}
+                  x={x + (previous ? -step / 4 : compare ? 0 : -step / 8)} y={y(value, bounds)}
+                  width={Math.max(2, step / 4)} height={Math.max(1, y(0, bounds) - y(value, bounds))} rx="2" />))}
+            </g>
+            return <g key={id}>
+              {points.map(({x, value, day}, i) => {
+                if (value == null) return null
+                const prior = points[i - 1]
+                return <g key={day.date}>
+                  {prior?.value != null && <line className={'ue1c-chart-line is-' + id} x1={prior.x} x2={x} y1={y(prior.value, bounds)} y2={y(value, bounds)} />}
+                  <circle className={'ue1c-chart-point is-' + id} cx={x} cy={y(value, bounds)} r="2" />
+                </g>
+              })}
+            </g>
+          })}
+          {visible.map((day, i) => <g key={day.date}>
+            {(visible.length <= 14 || i % 3 === 0 || i === visible.length - 1) && <text className="ue1c-chart-x"
+              x={left + (i + .5) * step} y={168} textAnchor="middle">{day.date.slice(8)}</text>}
+            <rect className="ue1c-chart-hit" x={left + i * step} y={top} width={step} height={plotHeight}
+              tabIndex={0} aria-label={day.date} onMouseEnter={() => setFocusedDay(day.date)}
+              onFocus={() => setFocusedDay(day.date)} onBlur={() => setFocusedDay(null)} />
+          </g>)}
+        </svg>
+        {selected && <div className="ozon-chart-values"><strong>{selected.date}</strong>{active.map(([key, field, label]) =>
+          <span key={key}>{label} · {format(selected[field])}{selected.partial_fields.includes(key) ? ' · неполные данные' : ''}
+            {selected.stale_fields.includes(key) ? ' · данные устарели' : ''}</span>)}
+          {compare && <span>Заказы неделей ранее · {format(index.get(weekEarlier(selected.date))?.orders_count)}</span>}
+        </div>}
+        {!active.length && <p>Данных для выбранных показателей пока нет.</p>}
+        <details><summary>Данные по дням</summary><table className="ozon-detail-table">
+          <thead><tr><th>Дата</th>{series.map(([key, , label]) => <th key={key}>{key === 'orders' ? 'Заказы' : label}</th>)}</tr></thead>
+          <tbody>{visible.map((day) => <tr key={day.date}><th scope="row">{day.date}</th>{series.map(([key, field]) =>
+            <td key={key}>{format(day[field])}</td>)}</tr>)}</tbody>
+        </table></details>
+      </>}
     </div>
-    {data.loading && !data.data && <Shimmer rows={7} label="Загружаем историю" />}
-    {data.error && <Failure error={data.error} retry={data.retry} />}
-    {data.data && <>
-      <svg className="ue1c-chart ozon-chart" viewBox="0 0 440 178" role="img" aria-label={'Динамика товара за ' + prefs.days + ' дней'} onMouseLeave={() => setFocusedDay(null)}>
-        {[0, .25, .5, .75, 1].map((tick) => <line key={tick} className="ue1c-chart-grid" x1={left} x2={left + plotWidth}
-          y1={top + plotHeight * tick} y2={top + plotHeight * tick} />)}
-        {active.map(([id, field]) => {
-          const points = plotPoints(field)
-          const old = id === 'orders' && compare ? plotPoints(field, true) : []
-          const bounds = ['margin', 'ads', 'price'].includes(id) ? moneyBounds : scale([...points, ...old].map((point) => point.value))
-          if (id === 'orders') return <g key={id}>
-            {[{items: old, previous: true}, {items: points, previous: false}].flatMap(({items, previous}) =>
-              items.map(({x, value, day}) => value == null ? null : <rect key={day.date + previous}
-                className={'ue1c-chart-bar' + (previous ? ' is-previous' : '')}
-                x={x + (previous ? -step / 4 : compare ? 0 : -step / 8)} y={y(value, bounds)}
-                width={Math.max(2, step / 4)} height={Math.max(1, y(0, bounds) - y(value, bounds))} rx="2" />))}
-          </g>
-          return <g key={id}>
-            {points.map(({x, value, day}, i) => {
-              if (value == null) return null
-              const prior = points[i - 1]
-              return <g key={day.date}>
-                {prior?.value != null && <line className={'ue1c-chart-line is-' + id} x1={prior.x} x2={x} y1={y(prior.value, bounds)} y2={y(value, bounds)} />}
-                <circle className={'ue1c-chart-point is-' + id} cx={x} cy={y(value, bounds)} r="2" />
-              </g>
-            })}
-          </g>
-        })}
-        {visible.map((day, i) => <g key={day.date}>
-          {(visible.length <= 14 || i % 3 === 0 || i === visible.length - 1) && <text className="ue1c-chart-x"
-            x={left + (i + .5) * step} y={168} textAnchor="middle">{day.date.slice(8)}</text>}
-          <rect className="ue1c-chart-hit" x={left + i * step} y={top} width={step} height={plotHeight}
-            tabIndex={0} aria-label={day.date} onMouseEnter={() => setFocusedDay(day.date)}
-            onFocus={() => setFocusedDay(day.date)} onBlur={() => setFocusedDay(null)} />
-        </g>)}
-      </svg>
-      {selected && <div className="ozon-chart-values"><strong>{selected.date}</strong>{active.map(([key, field, label]) =>
-        <span key={key}>{label} · {format(selected[field])}{selected.partial_fields.includes(key) ? ' · неполные данные' : ''}
-          {selected.stale_fields.includes(key) ? ' · данные устарели' : ''}</span>)}
-        {compare && <span>Заказы неделей ранее · {format(index.get(weekEarlier(selected.date))?.orders_count)}</span>}
-      </div>}
-      {!active.length && <p>Данных для выбранных показателей пока нет.</p>}
-      <details><summary>Данные по дням</summary><table className="ozon-detail-table">
-        <thead><tr><th>Дата</th>{series.map(([key, , label]) => <th key={key}>{key === 'orders' ? 'Заказы' : label}</th>)}</tr></thead>
-        <tbody>{visible.map((day) => <tr key={day.date}><th scope="row">{day.date}</th>{series.map(([key, field]) =>
-          <td key={key}>{format(day[field])}</td>)}</tr>)}</tbody>
-      </table></details>
-    </>}
   </section>
 }
 

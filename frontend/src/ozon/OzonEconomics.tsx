@@ -20,6 +20,7 @@ export default function OzonEconomics({userId}: {userId: number}) {
     document.title = 'CheckStock — Юнит-экономика 1С — Ozon'
   }, [])
   return <div className="content--unit-1c ozon-economics">
+    <link rel="stylesheet" href="/static/common/table-filter.css" />
     {styles.map((file) => <link rel="stylesheet" key={file} href={'/static/economics/' + file} />)}
     {context.loading && !context.data && <Shimmer rows={8} label="Загружаем юнит-экономику Ozon" />}
     {context.error && <Failure error={context.error} retry={context.retry} />}
