@@ -1,10 +1,13 @@
 from datetime import date, datetime
+from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.engine import ScalarResult
 
 from app.core.constants import OZON_MARGIN, TIME, Marketplace
+from app.dto.ozon_advertising import AdvertisingPeriod
 from app.dto.ozon_cabinet import OzonProductGoals
+from app.dto.ozon_economics import OzonProductsQuery
 from app.dto.ozon_logistics import LogisticsData
 from app.dto.ozon_margin import OzonMarginSnapshot, OzonMarginSource
 from app.dto.ozon_prices import PriceValues
@@ -15,17 +18,22 @@ from app.infrastructure.async_database import AsyncDatabase, table_for, upsert
 from app.infrastructure.async_logistics_repository import AsyncLogisticsRepository
 from app.infrastructure.async_prices_repository import AsyncPricesRepository
 from app.infrastructure.async_storage_repository import AsyncStorageRepository
+from app.infrastructure.async_turnover_repository import AsyncTurnoverRepository
 from app.infrastructure.orm import StockItemRecord, UnitEconomics1CSourceValueRecord
+from app.infrastructure.ozon_article_reports import article_advertising_history
 from app.infrastructure.ozon_cabinet_repository import OzonCabinetRepository
 from app.infrastructure.ozon_calendar_repository import OzonCalendarRepository
 from app.infrastructure.ozon_margin_orm import OzonMarginDailyRecord
+from app.ozon.advertising_normalizer import source_days, spend_summary
+from app.ozon.advertising_read_index import AdvertisingReadIndex
 from app.ozon.cabinet_normalizer import effective_parameters
 from app.ozon.price_normalizer import price_freshness
 
 
 class OzonMarginRepository:
-    def __init__(self, database: AsyncDatabase):
+    def __init__(self, database: AsyncDatabase, article_daily_path: Path | None = None):
         self.database = database
+        self.article_daily_path = article_daily_path
 
     async def current(self, stores: tuple[str, ...], now: datetime) -> tuple[OzonMarginSnapshot, ...]:
         stock = table_for(StockItemRecord)
@@ -116,6 +124,41 @@ class OzonMarginRepository:
             )
         return await OzonCalendarRepository(self.database).apply(snapshots)
 
+    async def with_daily_results(
+        self, snapshots: tuple[OzonMarginSnapshot, ...], day: date
+    ) -> tuple[OzonMarginSnapshot, ...]:
+        stores = tuple(sorted({item.store_slug for item in snapshots}))
+        if not stores:
+            return ()
+        period = AdvertisingPeriod(start=day, end=day)
+        turnover = await AsyncTurnoverRepository(self.database).load(
+            OzonProductsQuery(stores=stores, period_from=day, period_to=day)
+        )
+        reports = await article_advertising_history(
+            self.database, self.article_daily_path, stores, period, ""
+        )
+        indexes = {
+            store: AdvertisingReadIndex(
+                source_days(period, tuple(report for report in reports if report.store_slug == store))
+            )
+            for store in stores
+        }
+        effective = await OzonCalendarRepository(self.database).apply(snapshots)
+        result = []
+        for original, item in zip(snapshots, effective, strict=True):
+            sources = indexes[item.store_slug].article(item.article)
+            spend = spend_summary(period, sources, article=item.article, credentials_present=True).days[0]
+            daily = ozon_margin.calculate_day(item.store_slug, item.article, day, item, turnover, spend)
+            result.append(
+                original.model_copy(
+                    update={
+                        "daily_margin_percent": daily.margin_percent,
+                        "daily_profit_rub": daily.profit,
+                    }
+                )
+            )
+        return tuple(result)
+
     async def save(self, snapshots: tuple[OzonMarginSnapshot, ...], now: datetime) -> None:
         table = table_for(OzonMarginDailyRecord)
         day = now.astimezone(TIME.moscow_timezone).date()
@@ -124,6 +167,7 @@ class OzonMarginRepository:
             for item in snapshots
         ):
             raise ValueError("Only current-day margin inputs may be saved")
+        snapshots = await self.with_daily_results(snapshots, day)
         async with self.database.transaction(write=True) as connection:
             for item in snapshots:
                 saved = (

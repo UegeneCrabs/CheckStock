@@ -40,6 +40,8 @@ async def enabled(name: str, resources: AsyncResources) -> bool:
 async def run(name: str, resources: AsyncResources) -> AsyncJobResult:
     config = configuration_from_rows(name, await resources.jobs.settings(name))
     stores = tuple(target.store_slug for target in config.targets if target.enabled)
+    if name == JOBS.ozon_chart_funnel.name:
+        return await ozon_analytics.sync_all(stores, resources, morning_only=True)
     if name == JOBS.ozon_analytics_sources.name:
         return await ozon_analytics.sync_all(stores, resources)
     if name == JOBS.ozon_ephemerides_stock.name:
@@ -75,6 +77,12 @@ def daily_close_delay(hour: int = OZON_PRICES.close_hour_msk) -> float:
     return (target - now).total_seconds()
 
 
+def morning_funnel_startup_delay() -> float:
+    if datetime.now(TIME.moscow_timezone).hour >= OZON_ANALYTICS.funnel_morning_hour:
+        return 0
+    return daily_close_delay(OZON_ANALYTICS.funnel_morning_hour)
+
+
 def weekly_stock_delay(*, startup: bool = False, now: datetime | None = None) -> float:
     local = (now or datetime.now(TIME.moscow_timezone)).astimezone(TIME.moscow_timezone)
     target = local.replace(
@@ -101,18 +109,25 @@ def jobs(ready: asyncio.Event | None = None) -> tuple[AsyncBackgroundJob, ...]:
             if metadata == JOBS.ozon_storage
             else daily_close_delay
             if metadata == JOBS.ozon_prices_close
+            else partial(daily_close_delay, OZON_ANALYTICS.funnel_morning_hour)
+            if metadata == JOBS.ozon_chart_funnel
             else partial(float, interval),
             ready_event=ready,
             startup_delay_seconds=weekly_stock_delay(startup=True)
             if metadata == JOBS.ozon_ephemerides_stock
+            else morning_funnel_startup_delay()
+            if metadata == JOBS.ozon_chart_funnel
             else ozon_storage_schedule.delay()
             if metadata == JOBS.ozon_storage
             else 0,
             is_enabled=partial(enabled, metadata.name),
-            retry_delays=OZON_ORDERS.retry_delays_seconds,
+            retry_delays=OZON_ANALYTICS.funnel_morning_retries
+            if metadata == JOBS.ozon_chart_funnel
+            else OZON_ORDERS.retry_delays_seconds,
             align_scheduled_run=ozon_storage_schedule.align if metadata == JOBS.ozon_storage else None,
             interval_from_start=metadata
             not in (
+                JOBS.ozon_chart_funnel,
                 JOBS.ozon_prices_close,
                 JOBS.ozon_logistics,
                 JOBS.ozon_storage,
@@ -128,6 +143,7 @@ def jobs(ready: asyncio.Event | None = None) -> tuple[AsyncBackgroundJob, ...]:
             (JOBS.ozon_buyout, OZON_CABINET.interval_seconds),
             (JOBS.ozon_margin, OZON_MARGIN.interval_seconds),
             (JOBS.ozon_analytics_sources, OZON_ANALYTICS.interval_seconds),
+            (JOBS.ozon_chart_funnel, TIME.seconds_per_day),
             (JOBS.ozon_ephemerides_stock, TIME.seconds_per_day * OZON_ANALYTICS.week_days),
             (JOBS.ozon_advertising_breakdown, OZON_ADVERTISING.interval_seconds),
         )

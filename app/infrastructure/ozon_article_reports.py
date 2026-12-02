@@ -26,6 +26,8 @@ from app.dto.ozon_advertising import (
 from app.dto.ozon_advertising import (
     AdvertisingReportVersion as ReportVersion,
 )
+from app.infrastructure.async_advertising_repository import AsyncAdvertisingRepository
+from app.infrastructure.async_database import AsyncDatabase
 from app.ozon.advertising_article_days import ARTICLE_SOURCES
 
 
@@ -33,6 +35,18 @@ from app.ozon.advertising_article_days import ARTICLE_SOURCES
 class ArticleReports:
     statuses: tuple[AdvertisingSourceStatus, ...] = ()
     covered: tuple[ReportVersion, ...] = ()
+
+
+async def article_advertising_history(
+    database: AsyncDatabase,
+    path: Path | None,
+    stores: tuple[str, ...],
+    period: AdvertisingPeriod,
+    article: str,
+) -> tuple[AdvertisingSourceStatus, ...]:
+    daily = await read_article_reports(path, stores, period, article) if path else ArticleReports()
+    legacy = await AsyncAdvertisingRepository(database).overlapping(stores, period, covered=daily.covered)
+    return (*legacy, *daily.statuses)
 
 
 def utc_stamp(value: str) -> datetime:

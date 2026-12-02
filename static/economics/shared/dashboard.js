@@ -2664,7 +2664,7 @@
             nodes.breakEven.disabled = true;
             nodes.savePrice.disabled = true;
             var formula = root.querySelector('.ue1c-formula-popover > div');
-            if (formula) formula.textContent = 'Маржа на штуку = цена с учётом акции − закупка − ФФ − комиссия Ozon − логистика на штуку − хранение на штуку − реклама на штуку − эквайринг − комиссия компании − НДС − УСН. Реклама на штуку = расходы за сегодня / (заказано до отмен × выкуп / 100). НДС = цена с СПП × ставка / (100 + ставка). УСН = (цена с СПП − НДС) × ставка / 100.';
+            if (formula) formula.textContent = 'Маржа на штуку = цена с учётом акции − закупка − ФФ − комиссия Ozon − логистика на штуку − хранение на штуку − реклама на штуку − эквайринг − комиссия компании − прочие расходы − НДС − УСН. Реклама на штуку = расходы за 7 завершённых дней / (заказанные штуки без отмен до доставки × выкуп / 100). НДС = цена с СПП × ставка / (100 + ставка). УСН = (цена с СПП − НДС) × ставка / 100.';
             nodes.priceMetrics.textContent = 'Пересчитываем…';
             nodes.calculatorSource.hidden = true;
             nodes.calculatorSource.textContent = '';
@@ -2687,9 +2687,8 @@
                 parameter('Период выкупа кабинета', escapeHtml((ozonCabinet.buyout || {}).period_from || '—') + ' — ' + escapeHtml((ozonCabinet.buyout || {}).period_to || '—')) +
                 parameter('Тег', nullText(product.tag));
             id('ue1c-panel-params').querySelector('.ue1c-section-head span').textContent = 'Ozon';
-            if (window.OzonHistoryUI) window.OzonHistoryUI.render(root, product, function (rows, message, days) {
-                renderMarketplaceHistory(product, rows, message, days);
-            });
+            if (window.OzonHistoryUI) window.OzonHistoryUI.render(root, product, userKey);
+            if (window.OzonWarehousesUI) window.OzonWarehousesUI.render(root, product);
             if (window.OzonPricesUI) window.OzonPricesUI.render(root, product);
             if (window.OzonPromotionsUI) window.OzonPromotionsUI.render(root, product);
             if (window.OzonAdvertisingUI) window.OzonAdvertisingUI.renderCalculator(root, product);
@@ -3022,6 +3021,7 @@
         if (config.ozonPreview && window.OzonCalculatorUI) window.OzonCalculatorUI.clear(root);
         if (config.ozonPreview && window.OzonRelatedUI) window.OzonRelatedUI.clear(root);
         if (config.ozonPreview && window.OzonHistoryUI) window.OzonHistoryUI.clear(root);
+        if (config.ozonPreview && window.OzonWarehousesUI) window.OzonWarehousesUI.clear(root);
         detailRequestId += 1;
         window.clearTimeout(calculatorVerifyTimer);
         calculatorVerifySequence += 1;
@@ -3436,6 +3436,7 @@
         resetPageAndRender(true);
     });
     if (config.ozonPreview) {
+        nodes.tableWrap.setAttribute('data-filter-boundary', '');
         var narrowOzonLayout = window.matchMedia('(max-width: 1050px)');
         root.insertBefore(nodes.detail, nodes.tableWrap.closest('.ue1c-table-card'));
         nodes.detailClose.hidden = true;
@@ -3785,6 +3786,7 @@
         nodes.calculatorFields.classList.toggle('is-expanded', nodes.calculatorMode.checked);
     });
     nodes.breakEven.addEventListener('click', function () {
+        if (config.ozonPreview) return window.OzonCalculatorUI.breakEven(root);
         var product = productsById[state.selected];
         if (!product) return;
         var result = breakEvenPrice(product, calculatorValues());

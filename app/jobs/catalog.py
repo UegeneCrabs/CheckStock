@@ -156,6 +156,7 @@ def job_definitions() -> tuple[SyncJobDefinition, ...]:
         from_metadata(JOBS.ozon_buyout, base),
         from_metadata(JOBS.ozon_margin, base),
         from_metadata(JOBS.ozon_analytics_sources, base),
+        from_metadata(JOBS.ozon_chart_funnel, base),
         from_metadata(JOBS.ozon_ephemerides_stock, base),
         from_metadata(JOBS.ozon_prices_close, base),
         from_metadata(

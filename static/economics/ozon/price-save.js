@@ -53,7 +53,7 @@ window.OzonPriceSaveUI = (() => {
         root.removeEventListener('ozon-prices-pending', session.changed);
         root.removeEventListener('ozon-prices-changed', session.changed);
         if (session.dialog?.open) session.dialog.close();
-        session.dialog?.remove(); session.history?.remove();
+        session.dialog?.remove(); session.history.remove(); session.historyToggle.remove();
         sessions.delete(root);
     }
     function updateButton(root, session) {
@@ -75,13 +75,23 @@ window.OzonPriceSaveUI = (() => {
             session.changed = () => updateButton(root, session);
             root.addEventListener('ozon-prices-pending', session.changed);
             root.addEventListener('ozon-prices-changed', session.changed);
-            const history = node('details', undefined, 'ozon-entry-history ozon-price-save-history');
-            const historyContent = node('div', undefined, 'ozon-price-save-history-content');
-            historyContent.append(node('p', 'Загружаем журнал…', 'ozon-promotions-note'));
-            history.append(node('summary', 'Журнал изменения цен'), historyContent);
-            root.querySelector('#ue1c-panel-economics > .ue1c-calculator:not(.ue1c-placeholder-calculator)').after(history);
+            const controls = document.querySelector('#ozon-price-history-template').content.cloneNode(true);
+            const toggle = controls.querySelector('button');
+            const history = controls.querySelector('section');
+            session.historyToggle = toggle;
             session.history = history;
-            session.historyContent = historyContent;
+            session.historyContent = history.querySelector('.ozon-price-save-history-content');
+            toggle.onclick = () => {
+                history.hidden = !history.hidden;
+                toggle.setAttribute('aria-expanded', String(!history.hidden));
+            };
+            history.onkeydown = event => {
+                if (event.key !== 'Escape') return;
+                event.stopPropagation();
+                toggle.click();
+                toggle.focus();
+            };
+            root.querySelector('#ue1c-save-price').after(controls);
             loadHistory(root, session);
         } else Object.assign(session, { product, ...options });
         updateButton(root, session);
@@ -100,7 +110,7 @@ window.OzonPriceSaveUI = (() => {
             throw new Error('Ответ сервера не получен. Обновите журнал и проверьте результат операции.');
         }
         if (!response.ok || response.redirected) throw new Error(
-            response.status === 409 ? 'Для товара уже выполняется изменение цены или вступление в акцию. Проверьте журналы.' :
+            response.status === 409 ? 'Для товара уже выполняется изменение цены. Проверьте журнал изменений.' :
             response.status === 403 ? 'Нет доступа к кабинету.' : response.status === 422 ? 'Проверьте положительную цену с точностью до копейки.' :
             issues[result.detail] || 'Не удалось выполнить запрос. Обновите журнал операции.');
         return result;
@@ -124,7 +134,7 @@ window.OzonPriceSaveUI = (() => {
             Number(pending.has(b.state)) - Number(pending.has(a.state)) || b.created_at.localeCompare(a.created_at)).slice(0, 10);
         if (!operations.length) session.historyContent.append(node('p', 'Операций пока нет.', 'ozon-promotions-note'));
         operations.forEach(operation => {
-            const row = node('div', undefined, 'ozon-entry-history-row');
+            const row = node('div', undefined, 'ozon-price-save-history-row');
             const information = node('div', undefined, 'ozon-price-save-history-info');
             information.append(node('span', dates.format(new Date(operation.sent_at || operation.created_at)) + ' · ' +
                 (operation.user_name || 'Автор не указан'), 'ozon-price-save-history-meta'),

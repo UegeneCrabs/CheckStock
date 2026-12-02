@@ -65,7 +65,7 @@ window.OzonPromotionsUI = (() => {
     }
 
     function clear(root) {
-        window.OzonPromotionEntryUI.clear(root);
+        sessions.get(root)?.table.dispose();
         window.OzonPromotionsTimeline.clear(root);
         const session = sessions.get(root);
         if (session) {
@@ -87,11 +87,15 @@ window.OzonPromotionsUI = (() => {
         const key = product.store_slug + ':' + product.article;
         if (sessions.get(root)?.key === key) {
             sessions.get(root).product = product;
-            entry(root, sessions.get(root));
             return;
         }
         clear(root);
         const session = { key, product, controller: new AbortController(), started: false, rows: new Map() };
+        session.table = window.OzonPromotionTable.mount(root, {
+            context: () => calculationContext(root, session),
+            currency: product.price?.seller_price?.currency || 'RUB',
+            reload: () => load(root, session),
+        });
         session.changed = event => {
             if (event.detail.productId === session.product.id) refresh(root, session);
         };
@@ -100,22 +104,10 @@ window.OzonPromotionsUI = (() => {
         };
         session.focus = () => refresh(root, session, true);
         sessions.set(root, session);
-        entry(root, session);
         root.addEventListener('ozon-calculator-changed', session.changed);
         window.addEventListener('storage', session.boostChanged);
         window.addEventListener('focus', session.focus);
-    }
-
-    function entry(root, session) {
-        window.OzonPromotionEntryUI.render(root, session.product, operation => {
-            if (sessions.get(root) !== session) return;
-            if (operation.refreshed) {
-                session.product.price = operation.refreshed.prices;
-                session.product.commission = operation.refreshed.commission;
-                window.OzonPricesUI.reset(root, session.product);
-            }
-            load(root, session);
-        });
+        load(root, session);
     }
 
     function select(root, tabName) {
@@ -123,6 +115,8 @@ window.OzonPromotionsUI = (() => {
         if (!panel) return;
         panel.hidden = tabName !== 'promotions';
         const session = sessions.get(root);
+        if (!panel.hidden && session?.listing && !session.detailsPainted) paintDetails(root, session, session.listing);
+        else if (!panel.hidden && session?.detailsPainted) refresh(root, session);
         if (!panel.hidden && session && !session.started) load(root, session);
     }
 
@@ -157,6 +151,9 @@ window.OzonPromotionsUI = (() => {
         session.loadSequence = sequence;
         session.started = true;
         const panel = root.querySelector('#ue1c-panel-promotions');
+        session.detailsPainted = false;
+        session.listing = null;
+        session.table.loading();
         panel.replaceChildren(element('p', 'Проверяем акции и участие товара в Ozon…', 'ozon-promotions-note'));
         panel.setAttribute('aria-busy', 'true');
         try {
@@ -168,52 +165,59 @@ window.OzonPromotionsUI = (() => {
             if (sessions.get(root) !== session || session.loadSequence !== sequence) return;
             if (!response.ok) throw new Error(errors[result.detail] || 'Не удалось загрузить акции Ozon.');
             if (!Array.isArray(result.items) || typeof result.complete !== 'boolean') throw new Error('Некорректный ответ об акциях Ozon.');
-            panel.replaceChildren();
-            const heading = element('div', undefined, 'ozon-promotions-heading');
-            const reset = element('button', 'Сбросить', 'ue1c-calculator-reset');
-            reset.type = 'button';
-            reset.title = 'Вернуть цены всех акций к текущей цене товара.';
-            reset.onclick = () => resetPrices(root, session);
-            heading.append(element('h3', 'Акции Ozon'), reset);
-            panel.append(heading);
-            if (!result.complete) {
-                const warning = element('div', undefined, 'ozon-promotions-warning');
-                warning.append(element('p', 'Часть акций не удалось проверить. Список может быть неполным.'), retry(root, session));
-                panel.append(warning);
-            }
-            const groups = [
-                ['participating', 'Товар участвует'],
-                ['candidate', 'Доступны для товара'],
-                ['unknown', 'Не удалось проверить'],
-            ];
-            const previous = session.rows;
-            previous.forEach(cancel);
-            session.rows = new Map();
-            session.contextKey = null;
-            for (const [status, title] of groups) {
-                const items = result.items.filter(item => item.status === status);
-                if (!items.length) continue;
-                const group = element('section', undefined, 'ozon-promotions-group');
-                group.append(element('h4', title + ' · ' + items.length));
-                items.forEach(item => group.append(card(root, session, item, previous.get(item.action.id))));
-                panel.append(group);
-            }
-            if (!result.items.length && result.complete) {
-                panel.append(element('p', 'Для этого товара Ozon не вернул доступных акций или текущего участия.', 'ozon-promotions-note'));
-            }
-            reset.disabled = !session.rows.size;
-            const timeline = element('section', undefined, 'ozon-promotions-timeline');
-            panel.append(timeline);
-            window.OzonPromotionsTimeline.render(root, timeline, result.items);
-            window.OzonPromotionEntryUI.history(root, panel);
-            refresh(root, session);
+            session.listing = result;
+            session.table.show(result);
+            if (!panel.hidden) paintDetails(root, session, result);
         } catch (error) {
             if (sessions.get(root) !== session || session.loadSequence !== sequence || error.name === 'AbortError') return;
+            session.table.error(error.message);
             panel.replaceChildren(element('p', error.message || 'Не удалось загрузить акции Ozon.', 'ozon-promotions-warning'), retry(root, session));
-            window.OzonPromotionEntryUI.history(root, panel);
         } finally {
             if (sessions.get(root) === session && session.loadSequence === sequence) panel.removeAttribute('aria-busy');
         }
+    }
+
+    function paintDetails(root, session, result) {
+        const panel = root.querySelector('#ue1c-panel-promotions');
+        session.detailsPainted = true;
+        panel.replaceChildren();
+        const heading = element('div', undefined, 'ozon-promotions-heading');
+        const reset = element('button', 'Сбросить', 'ue1c-calculator-reset');
+        reset.type = 'button';
+        reset.title = 'Вернуть цены всех акций к текущей цене товара.';
+        reset.onclick = () => resetPrices(root, session);
+        heading.append(element('h3', 'Акции Ozon'), reset);
+        panel.append(heading);
+        if (!result.complete) {
+            const warning = element('div', undefined, 'ozon-promotions-warning');
+            warning.append(element('p', 'Часть акций не удалось проверить. Список может быть неполным.'), retry(root, session));
+            panel.append(warning);
+        }
+        const groups = [
+            ['participating', 'Товар участвует'],
+            ['candidate', 'Доступны для товара'],
+            ['unknown', 'Не удалось проверить'],
+        ];
+        const previous = session.rows;
+        previous.forEach(cancel);
+        session.rows = new Map();
+        session.contextKey = null;
+        for (const [status, title] of groups) {
+            const items = result.items.filter(item => item.status === status);
+            if (!items.length) continue;
+            const group = element('section', undefined, 'ozon-promotions-group');
+            group.append(element('h4', title + ' · ' + items.length));
+            items.forEach(item => group.append(card(root, session, item, previous.get(item.action.id))));
+            panel.append(group);
+        }
+        if (!result.items.length && result.complete) {
+            panel.append(element('p', 'Для этого товара Ozon не вернул доступных акций или текущего участия.', 'ozon-promotions-note'));
+        }
+        reset.disabled = !session.rows.size;
+        const timeline = element('section', undefined, 'ozon-promotions-timeline');
+        panel.append(timeline);
+        window.OzonPromotionsTimeline.render(root, timeline, result.items);
+        refresh(root, session);
     }
 
     function field(box, label, value) {
@@ -280,7 +284,6 @@ window.OzonPromotionsUI = (() => {
         box.append(note);
         const row = { item, input, margin, roi, boost, note, currency, sequence: 0, draft: previous?.draft };
         session.rows.set(action.id, row);
-        window.OzonPromotionEntryUI.bind(root, identity, row, () => calculationContext(root, session));
         input.oninput = () => {
             row.draft = input.value;
             schedule(root, session, row);
@@ -309,6 +312,8 @@ window.OzonPromotionsUI = (() => {
 
     function refresh(root, session, force = false) {
         const context = calculationContext(root, session);
+        session.table.refresh(context, force);
+        if (root.querySelector('#ue1c-panel-promotions').hidden) return;
         const key = context && JSON.stringify(context);
         if (!force && key && key === session.contextKey) return;
         session.contextKey = key;

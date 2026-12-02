@@ -38,6 +38,8 @@ class OzonMarginSnapshot(DtoModel):
     day: date
     observed_at: datetime
     version: int = OZON_MARGIN.version
+    daily_margin_percent: MarginNumber | None = None
+    daily_profit_rub: MarginNumber | None = None
     inputs: OzonMarginInputs
     buyout_percent: MarginNumber | None = None
     issues: tuple[str, ...] = ()
@@ -48,6 +50,7 @@ class OzonMarginDay(DtoModel):
     inputs: OzonMarginInputs
     margin: MarginNumber | None = None
     profit: MarginNumber | None = None
+    margin_percent: MarginNumber | None = None
     expected_buyouts: MarginNumber | None = None
     purchase_value: MarginNumber | None = None
     orders: int | None = None

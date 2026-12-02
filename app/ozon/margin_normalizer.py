@@ -94,6 +94,7 @@ def day_margin(
         expected_buyouts=expected,
         profit=profit,
         margin=result.margin if expected != 0 else None,
+        margin_percent=result.margin_percent if expected != 0 else None,
         roi=result.roi if expected != 0 else None,
         purchase_value=money(inputs.purchase * expected)
         if inputs.purchase is not None and expected is not None

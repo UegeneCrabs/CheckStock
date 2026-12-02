@@ -52,7 +52,8 @@ def buyout_snapshot(
     for article in sorted(set(articles) | {article for slug, article in data.products if slug == store}):
         days = tuple(day for day in data.products.get((store, article), ()) if day.day in dates)
         received = sum(day.received for day in days)
-        cancelled = sum(day.cancelled for day in days)
+        cancelled = sum(day.cancelled_after for day in days)
+        unknown = sum(day.cancelled - day.cancelled_before - day.cancelled_after for day in days)
         returned = returns.get(article, 0)
         if returned > received:
             raise ValueError("Buyout returns exceed cohort deliveries")
@@ -61,12 +62,13 @@ def buyout_snapshot(
                 article=article,
                 received=received,
                 cancelled=cancelled,
+                unknown_cancelled=unknown,
                 returned=returned,
                 percent=round(
                     (received - returned) / (received + cancelled) * OZON_CABINET.percent_factor,
                     OZON_CABINET.percent_precision,
                 )
-                if received + cancelled and not missing
+                if received + cancelled and not missing and not unknown
                 else None,
             )
         )
@@ -100,12 +102,18 @@ def effective_buyout(
         and snapshot.period_to == end
     )
     actual = item.percent if item and matches else None
-    use_default = (actual is None or actual == 0) and default_percent is not None
+    unknown = item.unknown_cancelled if item and matches else 0
+    use_default = not unknown and (actual is None or actual == 0) and default_percent is not None
     return OzonEffectiveBuyout(
         percent=default_percent if use_default else actual,
         actual_percent=actual,
+        unknown_cancelled=unknown,
         default_applied=use_default,
-        state=snapshot.state if snapshot and matches else OzonBuyoutState.MISSING,
+        state=OzonBuyoutState.PARTIAL
+        if unknown
+        else snapshot.state
+        if snapshot and matches
+        else OzonBuyoutState.MISSING,
         stale=bool(
             snapshot
             and (

@@ -84,23 +84,29 @@ class AsyncOrdersRepository:
             covered_days=covered,
         )
 
-    async def days(self, stores: tuple[str, ...]) -> tuple[OzonOrderDayState, ...]:
+    async def days(
+        self, stores: tuple[str, ...], start: date | None = None, end: date | None = None
+    ) -> tuple[OzonOrderDayState, ...]:
+        current_query = select(ozon_order_days.c.payload).where(ozon_order_days.c.store_slug.in_(stores))
+        legacy_query = select(economics_source_days).where(
+            economics_source_days.c.marketplace == Marketplace.OZON,
+            economics_source_days.c.source == OZON_ORDERS.coverage_source,
+            economics_source_days.c.store_slug.in_(stores),
+        )
+        if start is not None:
+            current_query = current_query.where(ozon_order_days.c.day >= start.isoformat())
+            legacy_query = legacy_query.where(economics_source_days.c.day >= start.isoformat())
+        if end is not None:
+            current_query = current_query.where(ozon_order_days.c.day <= end.isoformat())
+            legacy_query = legacy_query.where(economics_source_days.c.day <= end.isoformat())
         async with self.database.transaction() as connection:
-            rows = await connection.execute(
-                select(ozon_order_days.c.payload).where(ozon_order_days.c.store_slug.in_(stores))
-            )
+            rows = await connection.execute(current_query)
             result = {
                 (item.store_slug, item.scheme, item.day): item
                 for row in rows
                 for item in (OzonOrderDayState.model_validate_json(row.payload),)
             }
-            legacy = await connection.execute(
-                select(economics_source_days).where(
-                    economics_source_days.c.marketplace == Marketplace.OZON,
-                    economics_source_days.c.source == OZON_ORDERS.coverage_source,
-                    economics_source_days.c.store_slug.in_(stores),
-                )
-            )
+            legacy = await connection.execute(legacy_query)
             for row in legacy:
                 for scheme in OZON_ORDERS.schemes:
                     day = date.fromisoformat(row.day)
@@ -160,7 +166,9 @@ class AsyncOrdersRepository:
             keys = ("store_slug", "marketplace", "order_key", "line_key")
             if batch.lines:
                 values = [self._values(line, attempted_at) for line in batch.lines]
-                await connection.execute(upsert(connection, table, values[0], keys), values)
+                await connection.execute(
+                    upsert(connection, table, values[0], keys, keep_on_null=("dispatch_warehouse",)), values
+                )
             for day in batch.days:
                 await connection.execute(
                     upsert(
@@ -292,6 +300,7 @@ class AsyncOrdersRepository:
             "line_key": line.line_key,
             "external_order_id": line.external_order_id,
             "scheme": line.scheme.value,
+            "dispatch_warehouse": line.dispatch_warehouse,
             "status": line.status,
             "substatus": line.substatus,
             "article": line.article,

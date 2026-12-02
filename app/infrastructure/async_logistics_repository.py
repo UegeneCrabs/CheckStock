@@ -7,7 +7,11 @@ from app.core.constants import Marketplace
 from app.dto.ozon_logistics import LogisticsSnapshot, LogisticsStoreData, LogisticsStoreSnapshot
 from app.infrastructure.async_database import AsyncDatabase, table_for, upsert
 from app.infrastructure.orm import StockItemRecord
-from app.infrastructure.ozon_logistics_orm import OzonLogisticsDailyRecord, OzonLogisticsRunRecord
+from app.infrastructure.ozon_logistics_orm import (
+    OzonFboHandoffRecord,
+    OzonLogisticsDailyRecord,
+    OzonLogisticsRunRecord,
+)
 
 
 class AsyncLogisticsRepository:
@@ -45,6 +49,19 @@ class AsyncLogisticsRepository:
             )
             if previous is not None:
                 return
+            for posting in snapshot.handed_off_cancellations:
+                await connection.execute(
+                    upsert(
+                        connection,
+                        table_for(OzonFboHandoffRecord),
+                        {
+                            "store_slug": snapshot.store_slug,
+                            "posting_number": posting,
+                            "observed_at": snapshot.observed_at.isoformat(),
+                        },
+                        ("store_slug", "posting_number"),
+                    )
+                )
             for product in snapshot.products:
                 if product.store_slug != snapshot.store_slug or product.period != snapshot.period:
                     raise ValueError("Inconsistent logistics snapshot identity")

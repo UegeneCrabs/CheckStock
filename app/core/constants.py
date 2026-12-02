@@ -392,11 +392,6 @@ class OzonPromotionsConfig:
     cache_size: int = 128
     currency: str = "RUB"
     settings_scope: str = "__ozon_promotions__"
-    update_path: str = "/v1/actions/products/update"
-    entry_lock_prefix: str = "ozon-promotion-entry:"
-    entry_history_limit: int = 10
-    entry_reason_max_length: int = 1000
-    entry_write_attempts: int = 1
 
 
 OZON_PROMOTIONS: Final = OzonPromotionsConfig()
@@ -413,55 +408,6 @@ class OzonPromotionIssue(StrEnum):
     UNAVAILABLE = "unavailable"
     INCOMPLETE = "incomplete"
     TIMEOUT = "timeout"
-
-
-class OzonEntryState(StrEnum):
-    PREPARED = "prepared"
-    BLOCKED = "blocked"
-    CHECKING = "checking"
-    SENDING = "sending"
-    VERIFYING = "verifying"
-    UNCERTAIN = "uncertain"
-    SUCCEEDED = "succeeded"
-    REJECTED = "rejected"
-    CHANGED = "changed"
-    EXPIRED = "expired"
-    ALREADY = "already_participating"
-    FAILED = "failed"
-
-
-class OzonEntryIssue(StrEnum):
-    ACTION_UNAVAILABLE = "action_unavailable"
-    NOT_CANDIDATE = "not_candidate"
-    INCOMPLETE = "incomplete"
-    STOCK_UNKNOWN = "stock_unknown"
-    NO_STOCK = "no_stock"
-    QUARANTINED = "quarantined"
-    FROZEN = "frozen"
-    ENDED = "ended"
-    PRICE_UNAVAILABLE = "price_unavailable"
-    CURRENCY = "currency"
-    PRICE_LIMIT = "price_limit"
-    STOCK_REQUIRED = "stock_required"
-    STOCK_LIMIT = "stock_limit"
-    STOCK_UNSUPPORTED = "stock_unsupported"
-    ACCESS_DENIED = "access_denied"
-    UNAVAILABLE = "unavailable"
-    BUSY = "busy"
-    EXPIRED = "expired"
-    CHANGED = "changed"
-    REJECTED = "rejected"
-    WRITE_UNCERTAIN = "write_uncertain"
-    VERIFY_FAILED = "verify_failed"
-    INTERRUPTED = "interrupted"
-
-
-OZON_ENTRY_PENDING: Final = (
-    OzonEntryState.CHECKING,
-    OzonEntryState.SENDING,
-    OzonEntryState.VERIFYING,
-    OzonEntryState.UNCERTAIN,
-)
 
 
 class OzonLogisticsState(StrEnum):
@@ -490,6 +436,10 @@ class OzonVolumeState(StrEnum):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OzonLogisticsConfig:
+    minimum_confirmed_units: int = 10
+    cancellation_return_type: str = "Cancellation"
+    pre_handoff_reasons: tuple[str, ...] = ("509",)
+    handoff_refusal_reasons: tuple[str, ...] = ("79", "587")
     window_days: int = 30
     formula_version: int = 1
     run_hour_msk: int = 5
@@ -927,7 +877,7 @@ OZON_CALENDAR: Final = OzonCalendarConfig()
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OzonCabinetConfig:
     legacy_buyout_formula_version: int = 1
-    buyout_formula_version: int = 2
+    buyout_formula_version: int = 3
     percent_factor: int = 100
     percent_precision: int = 2
     default_period_days: int = 30
@@ -1012,6 +962,8 @@ OZON_PRICES: Final = OzonPricesConfig()
 class OzonPriceChangesConfig:
     api: str = "/api/unit-economics-1c/ozon/prices"
     update_path: str = "/v1/product/import/prices"
+    lock_prefix: str = "ozon-price-change:"
+    read_page_size: int = 100
     history_limit: int = 10
     updates_per_hour: int = 10
     rate_window_seconds: int = 3600
@@ -1611,7 +1563,15 @@ class OzonAnalyticsConfig:
     method_minimum_spacing_seconds: int = 60
     funnel_path: str = "/v1/analytics/data"
     funnel_dimensions: tuple[str, ...] = ("sku",)
-    funnel_metrics: tuple[str, ...] = ("hits_tocart",)
+    funnel_metrics: tuple[str, ...] = (
+        "hits_tocart",
+        "hits_view_pdp",
+        "hits_view",
+        "position_category",
+        "conv_tocart_pdp",
+    )
+    funnel_morning_hour: int = 8
+    funnel_morning_retries: tuple[int, ...] = (300, 900, 1800, 3600, 7200)
     product_stocks_path: str = "/v4/product/info/stocks"
     all_visibility: str = "ALL"
     source_timezone: str = "UTC"
@@ -1641,6 +1601,7 @@ class OzonAnalyticsConfig:
     indexed_metric_fields: tuple[str, ...] = ("impressions", "clicks", "ctr", "carts", "week")
     funnel_source: str = "funnel"
     transit_source: str = "transit"
+    morning_queue: str = "morning"
     recent_queue: str = "recent"
     backfill_queue: str = "backfill"
     stock_weekday: int = 0
@@ -1924,8 +1885,16 @@ class JobCatalog:
     ozon_analytics_sources: SyncJobMetadata = SyncJobMetadata(
         name="ozon_analytics_sources_sync",
         title="Источники аналитики Ozon",
-        description="Сохраняет текущие цели, FBO в пути к клиенту и от клиента, дневные корзины Ozon с покрытием и контрольными точками.",
+        description="Сохраняет цели, FBO в пути и дневную воронку по SKU с контрольными точками.",
         schedule=None,
+        scope=JobScope.STORE_MARKETPLACES,
+        marketplaces=(Marketplace.OZON,),
+    )
+    ozon_chart_funnel: SyncJobMetadata = SyncJobMetadata(
+        name="ozon_chart_funnel_daily",
+        title="Динамика товаров Ozon",
+        description="Загружает за вчера показы, корзины, конверсию и позицию в поиске и категории по SKU.",
+        schedule="Ежедневно в 08:00 МСК",
         scope=JobScope.STORE_MARKETPLACES,
         marketplaces=(Marketplace.OZON,),
     )
@@ -2594,12 +2563,30 @@ YANDEX_ANALYTICS: Final = YandexAnalyticsConstants()
 
 
 class OzonHistoryField(StrEnum):
+    FUNNEL = "funnel"
+    AD_CTR = "ad_ctr"
     ORDERS = "orders"
     STOCK = "stock"
     MARGIN = "margin"
     ADS = "ads"
     DRR = "drr"
     PRICE = "price"
+
+
+class WarehouseGroup(StrEnum):
+    FBO = "fbo"
+    FBS = "fbs"
+    FULFILLMENT = "ff"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OzonWarehouseConstants:
+    migration_batch_size: int = 500
+    seller_schemes: tuple[str, ...] = ("fbs", "rfbs")
+    stocks_scope: str = "stocks"
+
+
+OZON_WAREHOUSES: Final = OzonWarehouseConstants()
 
 
 class OzonHistoryPeriod(IntEnum):
@@ -2684,6 +2671,9 @@ JOB_SCHEDULE_RULES: Final = (
     JobScheduleRule(name=JOBS.ozon_buyout.name, seconds=OZON_CABINET.interval_seconds),
     JobScheduleRule(name=JOBS.ozon_margin.name, seconds=OZON_MARGIN.interval_seconds),
     JobScheduleRule(name=JOBS.ozon_analytics_sources.name, seconds=OZON_ANALYTICS.interval_seconds),
+    JobScheduleRule(
+        name=JOBS.ozon_chart_funnel.name, kind=ScheduleKind.DAILY, hours=(OZON_ANALYTICS.funnel_morning_hour,)
+    ),
     JobScheduleRule(
         name=JOBS.ozon_ephemerides_stock.name,
         kind=ScheduleKind.WEEKLY,

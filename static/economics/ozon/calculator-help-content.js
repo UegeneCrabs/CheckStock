@@ -59,14 +59,6 @@ window.OzonCalculatorHelpContent = (() => {
         return lines(period(b.period_from, b.period_to), '30 завершённых дней без сегодня.', stamp('Выкуп обновлён', b.observed_at));
     }
 
-    function advertisingDates(product, prefix) {
-        const c = product.calculator || {};
-        return lines('Расходы и заказы за ' + date(c.day) + '.',
-            (!prefix || prefix === 'click') && stamp('Расходы за клики', c.click_updated_at),
-            (!prefix || prefix === 'order') && stamp('Расходы за заказы', c.order_updated_at),
-            'Дата обновления прочих видов рекламы отдельно не передаётся.', stamp('База заказов', c.updated_at), buyoutDates(product));
-    }
-
     function advertisingWeekDates(product) {
         const week = product.calculator?.advertising_week;
         return lines(period(week?.period.start, week?.period.end), '7 завершённых дней без сегодня.',
@@ -87,7 +79,7 @@ window.OzonCalculatorHelpContent = (() => {
         const prefix = key.split('_')[0];
         const modified = key === 'total_drr' ? Boolean(v.total_drr_manual) : key === 'advertising_amount' ? Boolean(v.advertising_manual || v.total_drr_manual) : session.modified.has(key) || session.modified.has(prefix + '_percent') || session.modified.has(prefix + '_amount') || ['click', 'order'].includes(prefix) && (session.modified.has(prefix + '_drr') || session.modified.has(prefix + '_spend'));
         const d = { title, formula: '', calculation: '', source: '', dates: '', note: '' };
-        const value = key === 'margin' || key === 'roi' ? v.result?.[key] : v[key];
+        const value = ['margin', 'margin_percent', 'roi'].includes(key) ? v.result?.[key] : v[key];
         if (['acquiring', 'team', 'unallocated'].includes(prefix)) {
             const amountBasis = v[prefix + '_basis'] === 'amount';
             const acquiring = prefix === 'acquiring';
@@ -122,7 +114,7 @@ window.OzonCalculatorHelpContent = (() => {
             d.dates = stamp('Загрузка Sheets', p.details?.source_synced_at);
         } else if (key === 'buyout_percent') {
             const b = p.calculator?.buyout || p.cabinet?.buyout || {};
-            d.formula = '(Получено − клиентские возвраты) / (получено + отменено) × 100.';
+            d.formula = '(Получено − клиентские возвраты) / (получено + отменено после передачи в доставку) × 100.';
             d.calculation = modified ? 'Выкуп задан вручную: ' + pct(value) : b.default_applied ? 'Подстановка из настроек: ' + pct(value) + '; фактический выкуп: ' + pct(b.actual_percent)
                 : '(' + n(b.received) + ' − ' + n(b.returned) + ') / (' + n(b.received) + ' + ' + n(b.cancelled) + ') × 100 = ' + pct(value);
             d.source = buyoutSource(p);
@@ -131,10 +123,10 @@ window.OzonCalculatorHelpContent = (() => {
             const week = v.advertising_week;
             d.formula = 'Рекламные расходы за 7 дней / (заказанные штуки за те же 7 дней × выкуп / 100).';
             d.calculation = v.advertising_manual ? 'Задано на одну штуку: ' + rub(value)
-                : rub(week?.spend) + ' / (' + n(week?.orders_count) + ' × ' + n(v.buyout_percent) + ' / 100) = ' + rub(value);
-            d.source = lines('Ozon Performance API: клики, заказы и известные расходы прочих видов рекламы, распределённые на этот товар. Заказы FBO + FBS до вычитания отмен, по исходной дате заказа в Москве.', buyoutSource(p));
+                : rub(v.click_spend != null && v.order_spend != null && week?.other_spend != null ? Number(v.click_spend) + Number(v.order_spend) + Number(week.other_spend) : week?.spend) + ' / (' + n(week?.orders_count) + ' × ' + n(v.buyout_percent) + ' / 100) = ' + rub(value);
+            d.source = lines('Ozon Performance API: клики, заказы и известные расходы прочих видов рекламы, распределённые на этот товар. Заказы FBO + FBS без отмен до передачи в доставку, по исходной дате заказа в Москве.', buyoutSource(p));
             d.dates = advertisingWeekDates(p);
-            d.note = lines('Расходы и заказы берутся за последние 7 завершённых дней независимо от периода таблицы. Сегодняшние расходы и ДРР в соседних полях не меняют недельную сумму. Процент выкупа — текущее значение калькулятора.',
+            d.note = lines('Расходы и заказы берутся за последние 7 завершённых дней независимо от периода таблицы. Правки расходов за клики и заказы пересчитывают рекламу на штуку. Процент выкупа — текущее значение калькулятора.',
                 !week?.complete && 'Полная недельная база недоступна; подстановка сегодняшних или частичных расходов не выполняется.',
                 week?.missing_dates?.length && 'Нет полных данных за: ' + week.missing_dates.map(day => date(day)).join(', ') + '.',
                 week?.partial_dates?.length && 'Неполные или устаревшие данные за: ' + week.partial_dates.map(day => date(day)).join(', ') + '.',
@@ -155,15 +147,15 @@ window.OzonCalculatorHelpContent = (() => {
                 d.dates = lines(period(s?.period.start, s?.period.end), '30 завершённых дней без сегодня.', stamp('Снимок хранения', s?.observed_at));
             }
             if (modified && (!estimate || v.storage_manual)) d.calculation = 'Задано на одну штуку: ' + rub(value);
-        } else if (key === 'margin' || key === 'roi') {
+        } else if (['margin', 'margin_percent', 'roi'].includes(key)) {
             const costs = ['purchase', 'fulfillment', 'commission_amount', 'logistics_amount', 'storage_amount', 'advertising_amount', 'acquiring_amount', 'team_amount', 'unallocated_amount', 'vat_amount', 'usn_amount'];
             d.formula = key === 'roi' ? 'ROI = чистая прибыль на штуку / закупочная стоимость × 100.'
                 : 'Цена с учётом акции − закупка − ФФ − комиссия Ozon − логистика − хранение − реклама − эквайринг − комиссия компании − прочее нераспределённое − НДС − УСН.';
             d.calculation = key === 'roi' ? rub(v.result?.margin) + ' / ' + rub(v.purchase) + ' × 100 = ' + pct(value)
                 : [v.seller_price, ...costs.map(field => v[field])].map(rub).join(' − ') + ' = ' + rub(value);
-            if (key === 'margin') {
-                d.formula += '\nДоля чистой прибыли = чистая прибыль на штуку / цена с учётом акции × 100.';
-                d.calculation += '\n' + rub(value) + ' / ' + rub(v.seller_price) + ' × 100 = ' + pct(v.result?.margin_percent);
+            if (key === 'margin_percent') {
+                d.formula = 'Доля чистой прибыли = чистая прибыль на штуку / цена с учётом акции × 100.';
+                d.calculation = rub(v.result?.margin) + ' / ' + rub(v.seller_price) + ' × 100 = ' + pct(v.result?.margin_percent);
             }
             d.source = 'Серверный расчёт из текущих полей калькулятора. Ручные значения имеют приоритет. Источник каждого расхода показан в подсказке его поля.';
             d.dates = lines(priceDates(p, ['seller_price', 'black_price', 'green_price']), stamp('Загрузка Sheets', p.details?.source_synced_at), stamp('Настройки сохранены', session.expensesUpdatedAt), advertisingWeekDates(p),
@@ -173,21 +165,21 @@ window.OzonCalculatorHelpContent = (() => {
             if (key === 'roi') d.note = lines(d.note, 'Введите ROI, чтобы подобрать цену с текущими расходами и скидками. Сервер пересчитает связанные цены и тариф комиссии Ozon. Фактический ROI не ниже заданного; округление цены и смена тарифа комиссии могут дать превышение. Следующая правка расходов пересчитывает ROI обычным способом.');
             else d.note = lines(d.note, 'Введите чистую прибыль в рублях или процентах, чтобы подобрать связанные цены с текущими расходами и скидками. Допустимы отрицательные значения. Подбор выполняется по последнему изменённому полю: сумма прибыли, процент прибыли или ROI. Фактический результат не ниже заданного; округление и смена тарифа комиссии могут дать превышение.');
         } else {
-            const spend = '(' + rub(v.click_spend) + ' + ' + rub(v.order_spend) + ' + ' + rub(v.other_spend) + ')';
+            const spend = '(' + rub(v.click_spend) + ' + ' + rub(v.order_spend) + ')';
             if (key === 'total_drr') {
-                d.formula = '(Расходы за клики + за заказы + прочая реклама) / (ТО после отмен × выкуп (%) / 100) × 100%.';
+                d.formula = '(Расходы за клики + за заказы) / (ТО заказов без отмен до доставки × выкуп (%) / 100) × 100%.';
                 d.calculation = spend + ' / (' + rub(v.turnover) + ' × ' + n(v.buyout_percent) + ' / 100) × 100 = ' + pct(value);
             } else if (key === 'other_spend') {
                 d.formula = 'Сумма известных расходов прочих видов рекламы, распределённых на товар.';
                 d.calculation = v.other_breakdown ? (v.other_breakdown.filter(item => item.amount != null).map(item => rub(item.amount)).join(' + ') || '0 ₽') + ' = ' + rub(value) : 'Общая сумма без разбивки: ' + rub(value);
             } else {
                 const rateBasis = v[prefix + '_basis'] === 'percent';
-                d.formula = rateBasis ? 'Расходы = ДРР (%) / 100 × ТО после отмен × выкуп (%) / 100.' : 'ДРР (%) = расходы / (ТО после отмен × выкуп (%) / 100) × 100.';
+                d.formula = rateBasis ? 'Расходы = ДРР (%) / 100 × ТО заказов без отмен до доставки × выкуп (%) / 100.' : 'ДРР (%) = расходы / (ТО заказов без отмен до доставки × выкуп (%) / 100) × 100.';
                 d.calculation = rateBasis ? n(v[prefix + '_drr']) + ' / 100 × ' + rub(v.turnover) + ' × ' + n(v.buyout_percent) + ' / 100 = ' + rub(v[prefix + '_spend'])
                     : rub(v[prefix + '_spend']) + ' / (' + rub(v.turnover) + ' × ' + n(v.buyout_percent) + ' / 100) × 100 = ' + pct(v[prefix + '_drr']);
             }
             d.source = lines('Ozon Performance API: клики (CPC), заказы (CPO выбранных товаров, всех товаров и Комбо), прочие виды рекламы. Только расходы, распределённые на этот товар.', buyoutSource(p));
-            d.dates = advertisingDates(p, ['click', 'order'].includes(prefix) ? prefix : null);
+            d.dates = advertisingWeekDates(p);
             d.note = lines(d.note, 'Неизвестные расходы не равны нулю. Прочая реклама включает известную часть; её неполнота не блокирует итог.',
                 (v.other_breakdown || []).some(item => item.stale || item.state !== 'ready' || item.amount == null) && 'В составе прочей рекламы есть неполные или устаревшие данные.');
         }
@@ -196,7 +188,7 @@ window.OzonCalculatorHelpContent = (() => {
             d.calculation = rub(v.seller_price) + ' × ' + n(v.total_drr) + ' / 100 = ' + rub(v.advertising_amount);
             d.source = 'Общий ДРР задан вручную в открытой карточке. Выкуп уже учтён в ставке; повторно не применяется.';
             d.dates = priceDates(p, ['seller_price']);
-            d.note = 'Ставка сохраняется при изменении цены и подборе ROI. Правка выкупа или составляющих дневной рекламы возвращает исходный расчёт; правка рекламы на штуку задаёт фиксированную сумму.';
+            d.note = 'Ставка сохраняется при изменении цены и подборе ROI. Правка выкупа или составляющих недельной рекламы возвращает исходный расчёт; правка рекламы на штуку задаёт фиксированную сумму.';
         } else if (key === 'total_drr') d.note = lines(d.note, 'Введите общий ДРР для локального расчёта рекламы на штуку, чистой прибыли и ROI. Ставка применяется к цене с учётом акции.');
         if (session.changed) d.note = lines(d.note, 'Показан текущий сценарий. Даты относятся к исходным данным; правки не сохраняются в Ozon.');
         if (session.settingsError) d.note = lines(d.note, session.settingsError);
@@ -266,7 +258,7 @@ window.OzonCalculatorHelpContent = (() => {
         const s = session.snapshot, c = session.changed;
         const manual = Object.hasOwn(c, key);
         const inputs = session.result?.inputs || s?.inputs || {};
-        const get = field => Object.hasOwn(c, field) ? c[field] : field === 'markup' && !s ? 0 : inputs[field];
+        const get = field => Object.hasOwn(c, field) ? c[field] : field === 'markup' && !s ? 0 : field === 'buyout_percent' ? session.baseBuyout : inputs[field];
         const value = key === 'actual' ? s?.actual_per_unit : key === 'modeled' ? s?.modeled_per_unit
             : key === 'total' ? manual ? c.total : Object.keys(c).length ? session.result?.total : s?.actual_per_unit
             : key === 'volume_l' ? Number(s?.volume_l) > 0 ? s.volume_l : null : get(key);
@@ -279,9 +271,9 @@ window.OzonCalculatorHelpContent = (() => {
             d.source = 'Ozon /v4/product/info/attributes, габариты упаковки.';
             d.note = 'Справочный объём из дневного снимка. Логистика рассчитана по начислениям Ozon; объём здесь не редактируется.';
         } else if (key === 'buyout_percent') {
-            d.formula = '(Получено − возвращено) / единицы с расходами на доставку × 100.';
-            d.calculation = '(' + n(s?.received_units) + ' − ' + n(s?.returned_units) + ') / ' + n(s?.paid_units) + ' × 100 = ' + pct(value);
-            d.note = 'Отдельный выкуп среди платных доставок FBO. Незавершённые платные доставки входят в знаменатель.';
+            d.formula = '(Получено − клиентские возвраты) / (получено + отмены после передачи в доставку) × 100.';
+            d.calculation = pct(value);
+            d.note = 'Общий выкуп товара по FBO и FBS за 30 завершённых дней.';
         } else if (key === 'actual' || key === 'total' && !Object.keys(c).length) {
             d.formula = 'Все учтённые расходы доставки / (получено − возвращено).';
             d.calculation = rub(s?.total_expenses) + ' / (' + n(s?.received_units) + ' − ' + n(s?.returned_units) + ') = ' + rub(value);
@@ -324,7 +316,7 @@ window.OzonCalculatorHelpContent = (() => {
             reverse: 'Для обратной перевозки применяется тот же тариф.',
             handling: '15 ₽ за обработку возврата в ПВЗ. В расчёте на выкуп начисляется с долей возвратов и невыкупов.',
             last_mile: 'Оценка 25 ₽ за доставку до места выдачи на один выкуп.',
-            buyout_percent: 'Эффективный выкуп в калькуляторе, пока у новинки нет собственной базы.',
+            buyout_percent: 'Общий процент выкупа для рекламы и логистики.',
             total: '(Туда + наценка) / доля выкупа + (обратно + обработка) × (1 − доля выкупа) / доля выкупа + до места выдачи + прочие.',
         };
         const calculation = key === 'forward' && !manual && share !== null && result?.local_tariff != null

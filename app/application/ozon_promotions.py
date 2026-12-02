@@ -59,11 +59,11 @@ class OzonPromotionsService:
     def invalidate(self, article: str) -> None:
         self.cache.items.pop((self.scope, article), None)
 
-    async def promotions(self, article: str, *, fresh: bool = False) -> OzonPromotions:
+    async def promotions(self, article: str) -> OzonPromotions:
         catalog = await self.catalog_reader()
         if article not in {item.article for item in catalog.items}:
             raise LookupError("Product not found")
-        return await self._promotions(article, fresh=fresh)
+        return await self._promotions(article, fresh=False)
 
     async def for_product(self, article: str, product_id: int) -> OzonPromotions:
         return await self._promotions(article, fresh=True, product_id=product_id)

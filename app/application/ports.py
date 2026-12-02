@@ -105,16 +105,16 @@ from app.dto.identity import (
     WbTokenInfoCommand,
 )
 from app.dto.ozon_cabinet import OzonBuyoutSnapshot, OzonCabinetRecord, OzonCabinetSave
-from app.dto.ozon_history import OzonHistoryEvidence, OzonHistoryQuery
+from app.dto.ozon_history import OzonChartSettings, OzonHistoryEvidence, OzonHistoryQuery
 from app.dto.ozon_logistics import LogisticsStoreSnapshot
 from app.dto.ozon_margin import OzonMarginSnapshot
 from app.dto.ozon_price_changes import (
+    OzonPriceChangeIdentity,
     OzonPriceChangeOperation,
     OzonPriceChangePayload,
     OzonPriceChangeReceipt,
 )
 from app.dto.ozon_prices import SellerPriceItem
-from app.dto.ozon_promotion_entry import OzonEntryIdentity, OzonEntryOperation
 from app.dto.ozon_promotions import OzonBoostRecord, OzonBoostSave
 from app.dto.ozon_storage import StorageEvidence, StoragePeriod, StorageReportTicket, StorageStoreSnapshot
 from app.dto.spp_history import DailySppRow, HourlySppRow, SppHistoryQuery
@@ -203,6 +203,9 @@ class SupplyStockUnitOfWork(Protocol):
 
 
 class OzonHistoryReader(Protocol):
+    async def chart_settings(self, user_id: int) -> OzonChartSettings | None: ...
+    async def save_chart_settings(self, user_id: int, prefs: OzonChartSettings) -> None: ...
+
     async def load(self, query: OzonHistoryQuery, start: date, end: date) -> OzonHistoryEvidence: ...
 
 
@@ -243,23 +246,11 @@ class OzonPriceChangeStore(Protocol):
 
 
 class OzonPriceChangeClient(Protocol):
-    async def identity(self, article: str) -> OzonEntryIdentity: ...
+    async def identity(self, article: str) -> OzonPriceChangeIdentity: ...
 
     async def price(self, article: str, product_id: int) -> SellerPriceItem: ...
 
     async def update(self, payload: OzonPriceChangePayload) -> OzonPriceChangeReceipt: ...
-
-
-class OzonPromotionEntryStore(Protocol):
-    async def create(self, operation: OzonEntryOperation) -> None: ...
-
-    async def get(self, operation_id: UUID) -> OzonEntryOperation: ...
-
-    async def history(self, store: str, article: str, user_id: int) -> tuple[OzonEntryOperation, ...]: ...
-
-    async def save(self, operation: OzonEntryOperation, *, release: bool = False) -> None: ...
-
-    async def claim(self, operation: OzonEntryOperation) -> bool: ...
 
 
 class StorageSource(Protocol):

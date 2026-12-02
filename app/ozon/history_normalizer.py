@@ -1,14 +1,34 @@
-from datetime import datetime, time
+from datetime import date, datetime, time
 from decimal import Decimal
 
 from app.core.constants import OZON_MARGIN, TIME, OzonHistoryField, OzonPriceState
 from app.dto.ozon_advertising import AdvertisingPeriod
 from app.dto.ozon_history import OzonHistoryDay, OzonHistoryEvidence, OzonHistoryQuery, OzonStockDay
+from app.dto.ozon_prices import PriceValue
 from app.economics.ozon_margin import calculate_day
-from app.ozon.advertising_normalizer import period_days, source_days, spend_summary
+from app.ozon.advertising_normalizer import period_days, source_days, spend_summary, traffic_metrics
 from app.ozon.advertising_read_index import AdvertisingReadIndex
 from app.ozon.cabinet_normalizer import effective_buyout
 from app.ozon.drr import metrics
+from app.ozon.margin_normalizer import money
+
+
+def observed_price(value: PriceValue | None, day: date) -> Decimal | None:
+    if value is None or value.state == OzonPriceState.CONFLICT or not value.received_at:
+        return None
+    return value.amount if value.received_at.astimezone(TIME.moscow_timezone).date() == day else None
+
+
+def counter_sum(values: tuple[int | None, ...], complete: bool) -> int | None:
+    if not values or None in values:
+        return None
+    total = sum(value for value in values if value is not None)
+    return total if total or complete else None
+
+
+def single_metric(values: tuple[float | None, ...]) -> float | None:
+    # Ozon publishes rates and positions per SKU without the weights for merging SKUs.
+    return values[0] if values and len(set(values)) == 1 else None
 
 
 def history_days(
@@ -22,7 +42,7 @@ def history_days(
     spending = spend_summary(period, sources, article=query.article, credentials_present=True)
     ads = {row.day: row for row in spending.days}
     stocks = {row.day: row for row in evidence.stocks}
-    prices = {row.day: row.value for row in evidence.prices}
+    prices = {row.day: row for row in evidence.prices}
     buyouts = {row.day: row for row in evidence.buyouts if row.store_slug == query.store}
     margins = {
         row.day: row
@@ -55,6 +75,19 @@ def history_days(
                 or expense.stale
             ):
                 stale.append(OzonHistoryField.MARGIN)
+        margin_percent, profit = margin.margin_percent, margin.profit
+        saved_margin = margins.get(day)
+        if saved_margin and (margin.orders is None or not expense.complete):
+            if (
+                margin_percent is None
+                and margin.expected_buyouts != 0
+                and saved_margin.daily_margin_percent is not None
+            ):
+                margin_percent = saved_margin.daily_margin_percent
+                stale.append(OzonHistoryField.MARGIN)
+            if profit is None and saved_margin.daily_profit_rub is not None:
+                profit = saved_margin.daily_profit_rub
+                stale.append(OzonHistoryField.MARGIN)
         saved_buyout = buyouts.get(day)
         buyout = effective_buyout(
             query.article,
@@ -81,15 +114,20 @@ def history_days(
         known_stock = tuple(value for value in quantities if value is not None)
         if known_stock and any(value is None for value in quantities):
             partial.append(OzonHistoryField.STOCK)
-        price = prices.get(day)
-        price_amount = (
-            price.amount
-            if price is not None
-            and price.state != OzonPriceState.CONFLICT
-            and price.received_at is not None
-            and price.received_at.astimezone(TIME.moscow_timezone).date() == day
-            else None
-        )
+        price_day = prices.get(day)
+        price = price_day.value if price_day else None
+        price_amount = observed_price(price, day)
+        supplier = observed_price(price_day.base, day) if price_day else None
+        seller = observed_price(price_day.seller, day) if price_day else None
+        items = evidence.funnel.get(day, ())
+        complete_funnel = day in evidence.complete_funnel_days
+        if items and not complete_funnel:
+            partial.append(OzonHistoryField.FUNNEL)
+        traffic = traffic_metrics(AdvertisingPeriod(start=day, end=day), sources, article=query.article)
+        if traffic.ctr is not None and not traffic.coverage.complete:
+            partial.append(OzonHistoryField.AD_CTR)
+        if traffic.coverage.stale:
+            stale.append(OzonHistoryField.AD_CTR)
         if (
             price_amount is not None
             and price is not None
@@ -110,9 +148,22 @@ def history_days(
                 fbs_units=stock.fbs,
                 fulfillment_units=stock.fulfillment,
                 price_with_spp_rub=price_amount,
-                margin_rub=margin.profit,
+                margin_rub=profit,
+                margin_percent=margin_percent,
+                sales_units=evidence.sales.get(day, 0 if day in confirmed else None),
+                carts=counter_sum(tuple(item.carts for item in items), complete_funnel),
+                card_views=counter_sum(tuple(item.card_views for item in items), complete_funnel),
+                total_views=counter_sum(tuple(item.total_views for item in items), complete_funnel),
+                search_position=single_metric(tuple(item.search_position for item in items)),
+                cart_conversion=single_metric(tuple(item.cart_conversion for item in items)),
+                ad_ctr=traffic.ctr,
+                supplier_price=supplier,
+                order_price=money(order.amount / order.ordered) if order and order.ordered > 0 else None,
+                coinvest_percent=money((seller - price_amount) * 100 / seller)
+                if seller and price_amount is not None
+                else None,
                 partial_fields=tuple(partial),
-                stale_fields=tuple(stale),
+                stale_fields=tuple(dict.fromkeys(stale)),
             )
         )
     return tuple(result)

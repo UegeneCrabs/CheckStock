@@ -92,6 +92,7 @@ class SalesOrderLine(DtoModel):
     line_key: str
     external_order_id: str
     scheme: OrderScheme
+    dispatch_warehouse: str | None = None
     status: str
     substatus: str
     article: str

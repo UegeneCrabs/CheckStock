@@ -2,7 +2,7 @@ window.OzonLogisticsUI = (() => {
     'use strict';
     const sessions = new WeakMap();
     const fields = [
-        ['buyout_percent', 'Выкуп среди оплаченных доставок', '%'],
+        ['buyout_percent', 'Общий процент выкупа', '%'],
         ['forward', 'Средняя логистика туда', '₽'],
         ['reverse', 'Средняя логистика обратно', '₽'],
         ['handling', 'Обработка на обратную перевозку', '₽'],
@@ -50,6 +50,7 @@ window.OzonLogisticsUI = (() => {
             session = { productId: product.id, changed: {}, open: false, sequence: 0 };
             sessions.set(root, session);
         }
+        session.baseBuyout = product.calculator?.buyout_percent ?? null;
         session.source = product.logistics || {};
         session.snapshot = session.source.snapshot || null;
         const estimateSource = product.new_product_costs?.logistics ?? null;
@@ -65,11 +66,13 @@ window.OzonLogisticsUI = (() => {
         block.dataset.ozonLogistics = '';
         block.style.setProperty('--expanded-order', '17');
         block.open = session.open;
-        block.ontoggle = () => { session.open = block.open; };
+        block.ontoggle = () => { if (block.isConnected) session.open = block.open; };
         const summary = element('summary', 'ym-logistics-summary');
-        summary.append(element('span', 'ym-logistics-heading', 'Логистика Ozon FBO на один выкуп'));
+        summary.append(element('span', 'ym-logistics-heading', 'Логистика FBO'));
         summary.append(input(root, session, 'total', 'Логистика Ozon FBO на один выкуп', '₽'));
-        summary.append(element('span', 'ym-logistics-toggle', '⌄'));
+        const arrow = element('span', 'ym-logistics-toggle');
+        arrow.setAttribute('aria-hidden', 'true');
+        summary.append(arrow);
         const content = element('div', 'ym-logistics-fields');
         const volume = element('label', 'ue1c-calculator-row');
         volume.append(element('span', '', 'Объём товара'), input(root, session, 'volume_l', 'Объём товара, л', 'л'));
@@ -119,6 +122,12 @@ window.OzonLogisticsUI = (() => {
             if (input.value !== '' && input.checkValidity()) input.value = format(input.value);
         };
         input.oninput = () => {
+            if (key === 'buyout_percent') {
+                const common = root.querySelector('[data-ozon-scenario-input="buyout_percent"]');
+                common.value = input.value;
+                common.dispatchEvent(new Event('input', { bubbles: true }));
+                return;
+            }
             if (input.value === '' && !input.validity.badInput) {
                 delete session.changed[key];
                 if (!session.estimateSource) input.value = format(original(session, key));
@@ -132,6 +141,7 @@ window.OzonLogisticsUI = (() => {
     }
 
     function original(session, key) {
+        if (key === 'buyout_percent') return session.baseBuyout;
         if (session.estimateSource) {
             if (key === 'volume_l') return session.estimateSource.volume_l;
             return key === 'total' ? session.result?.total : session.result?.inputs?.[key];
@@ -145,8 +155,11 @@ window.OzonLogisticsUI = (() => {
         session.helpMessage = message || '';
         const snapshot = session.snapshot;
         const notes = [];
-        if (session.estimateSource) notes.push('Тарифная оценка для новинки.');
-        else if (snapshot && snapshot.state === 'insufficient') notes.push('Нет оставленных покупателями товаров для распределения расходов.');
+        if (session.estimateSource) notes.push('Тарифная оценка. ' + (session.source.stale ? 'Снимок устарел.' :
+            snapshot?.confirmed_units == null ? 'Количество выкупов с начислениями пока не подтверждено.' :
+            'Выкупов с прямой доставкой и последней милей: ' + snapshot.confirmed_units + ' из необходимых 10.'));
+        else if (snapshot) notes.push('По начислениям за 30 дней. Подтверждено выкупов: ' + snapshot.confirmed_units + '.');
+        if (!session.estimateSource && snapshot && !(Number(snapshot.volume_l) > 0)) notes.push('Нет объёма упаковки. Проверьте габариты в карточке Ozon.');
         if (message) notes.push(message);
         const note = session.block.querySelector('[data-ozon-logistics-note]');
         note.textContent = notes.join(' ');
@@ -172,7 +185,7 @@ window.OzonLogisticsUI = (() => {
             handling: sum('handling') + ' ₽ / ' + snapshot.reverse_units + ' обратных перевозок. 15 ₽ не добавляются автоматически.',
             last_mile: sum('last_mile') + ' ₽ / ' + snapshot.retained_units + ' оставленных покупателями единиц. Включены Ozon и партнёры.',
             extra: sum('extra') + ' ₽ / ' + snapshot.retained_units + ' оставленных покупателями единиц. Упаковка и дополнительные услуги доставки.',
-            buyout_percent: '(' + snapshot.received_units + ' получено − ' + snapshot.returned_units + ' возвращено) / ' + snapshot.paid_units + ' единиц с расходами × 100. Отдельный выкуп за 30 дней для логистики.',
+            buyout_percent: 'Общий выкуп калькулятора за 30 завершённых дней.',
             markup: 'Начисления уже включают стоимость маршрута. Дополнительная наценка по умолчанию 0 ₽; поле для сценария.',
         };
         return formulas[key] || '';
@@ -257,7 +270,7 @@ window.OzonLogisticsUI = (() => {
         const notes = [];
         if (error) notes.push(error);
         else if (pending) notes.push('Пересчитываем…');
-        else if (!source.volume_l) notes.push('Нет объёма упаковки.');
+        else if (!source.volume_l) notes.push('Нет объёма упаковки. Проверьте габариты в карточке Ozon.');
         else if (result?.up_to_price_limit != null && result.upper_l == null) notes.push('Объём вне таблицы тарифов.');
         else if (result?.up_to_price_limit == null) notes.push('Нужна цена продавца.');
         if (!pending && !error && !source.locality.local && !source.locality.nonlocal_count) notes.push('Нет отправлений FBO с известным маршрутом.');
@@ -266,5 +279,14 @@ window.OzonLogisticsUI = (() => {
         updateNote(session, notes.join(' '));
     }
 
-    return { render, reset, clear, paintEstimate };
+    function setBuyout(root, productId, value) {
+        const session = sessions.get(root);
+        if (!session || session.productId !== productId) return;
+        session.changed.buyout_percent = value;
+        delete session.changed.total;
+        session.block.querySelector('[data-ozon-logistics-input="buyout_percent"]').value = value ?? '';
+        queue(root, session);
+    }
+
+    return { render, reset, clear, paintEstimate, setBuyout };
 })();

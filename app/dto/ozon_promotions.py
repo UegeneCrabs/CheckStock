@@ -108,6 +108,26 @@ class OzonPromotionCalculation(DtoModel):
     boost_percent: ScenarioPercent | None = None
 
 
+class OzonPromotionTableItem(DtoModel):
+    action_id: int = Field(gt=0)
+    product: OzonActionProduct
+
+
+class OzonPromotionTableRequest(DtoModel):
+    items: tuple[OzonPromotionTableItem, ...] = Field(max_length=OZON_PROMOTIONS.page_size)
+    values: OzonCalculatorValues
+    prices: OzonPriceCalculationRequest
+    currency: str = Field(min_length=1)
+
+
+class OzonPromotionTableRow(DtoModel):
+    action_id: int
+    limit: OzonPromotionMoney | None
+    eligible: bool | None
+    boost_percent: ScenarioPercent | None
+    result: OzonMarginResult | None
+
+
 class OzonBoostSettings(DtoModel):
     minimum_percent: ScenarioPercent | None = None
     maximum_percent: ScenarioPercent | None = None

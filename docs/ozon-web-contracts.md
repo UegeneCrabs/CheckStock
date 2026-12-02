@@ -85,14 +85,11 @@ WB и Яндекс сохраняют существующие загрузчи�
 | `/api/unit-economics-1c/ozon/reports/*` | Типизированные отчёты прибыли и целевой цены, предпросмотр, цели товара и кабинета, XLSX; [методы и ограничения](ozon-reports.md#контракты-и-модули) |
 | `GET /api/unit-economics-1c/ozon/tariffs` | `OzonTariffCatalog`: официальный справочник FBO с датой действия, источником и диапазонами цен |
 | `GET /api/unit-economics-1c/ozon/category` | `store`, `article` → `OzonCategorySelection`; чтение категории карточки, без изменения Ozon |
+| `GET /api/unit-economics-1c/ozon/warehouses` | `store`, `article` → `OzonWarehouses`. Остатки, открытые поставки и заказы по складам сразу за 7, 14 и 30 завершённых дней. [Расчёт и источники](ozon-calculator.md#склады-и-заказы) |
 | `GET /api/unit-economics-1c/ozon/related` | `store`, `article` → `OzonRelatedProducts`; варианты с общей моделью в каталоге кабинета, признаки полноты и кэш описаны в [калькуляторе](ozon-calculator.md) |
 | `GET /api/unit-economics-1c/ozon/promotions` | `store`, `article` → `OzonPromotions`: участие, доступность и цены из Seller API; проценты бустинга API игнорируются; [контракт и кэш](ozon-promotions.md) |
 | `GET/PUT /api/unit-economics-1c/ozon/promotions/settings` | `OzonBoostRecord` / `OzonBoostUpdate`: общие минимальный, максимальный и статичный проценты для всех магазинов, атомарная ревизия |
 | `POST /api/unit-economics-1c/ozon/promotions/calculate` | `OzonPromotionCalculationRequest` → `OzonPromotionCalculation`: локальная цена, маржа, ROI, рассчитанный процент бустинга и соответствие пределу акции без сохранения |
-| `POST /api/unit-economics-1c/ozon/promotions/entry/preview` | `OzonEntryRequest` → `OzonEntryView`: свежая проверка и неизменяемая подготовленная цена; запись только в журнал CheckStock |
-| `POST /api/unit-economics-1c/ozon/promotions/entry/{id}/confirm?store=...` | `OzonEntryConfirm(confirmed=true)` → `OzonEntryView`: атомарное подтверждение и фоновая однократная отправка в Ozon |
-| `POST /api/unit-economics-1c/ozon/promotions/entry/{id}/check?store=...` | `OzonEntryView`: проверка состояния/фактического результата без повторной записи в Ozon |
-| `GET /api/unit-economics-1c/ozon/promotions/entry?store=...&article=...` | `OzonEntryHistory`: до 10 операций текущего пользователя с приоритетом незавершённых, восстановление после закрытия карточки |
 | `POST /api/unit-economics-1c/ozon/prices/calculate` | `OzonPriceCalculationRequest` → `OzonPriceCalculation`: связанные цены, проценты СПП/кошелька и комиссия без сохранения |
 | `POST /api/unit-economics-1c/ozon/commission/calculate` | `OzonCommissionRequest` → `OzonCommissionCalculation`: пересчёт комиссии расширенного калькулятора без сохранения |
 | `POST /api/unit-economics-1c/ozon/logistics/calculate` | `LogisticsScenario` → `LogisticsCalculation`: локальный сценарий логистики FBO без сохранения |

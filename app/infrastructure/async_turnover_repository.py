@@ -1,14 +1,15 @@
 from collections import defaultdict
 from datetime import date, datetime
 
-from sqlalchemy import case, func, select
+from sqlalchemy import JSON, String, and_, case, cast, func, or_, select, type_coerce
 
-from app.core.constants import OZON_ORDERS, TIME, Marketplace, OrderScheme
+from app.core.constants import OZON_LOGISTICS, OZON_ORDERS, TIME, DatabaseDialect, Marketplace, OrderScheme
 from app.dto.ozon_economics import OzonConfirmedDay, OzonOrderDay, OzonProductsQuery, OzonTurnoverData
 from app.infrastructure.async_database import AsyncDatabase, table_for
 from app.infrastructure.async_orders_repository import AsyncOrdersRepository
 from app.infrastructure.economics_coverage_orm import economics_source_days
 from app.infrastructure.orm import SalesOrderLineRecord, SalesSyncStateRecord
+from app.infrastructure.ozon_logistics_orm import OzonFboHandoffRecord
 
 
 class AsyncTurnoverRepository:
@@ -19,6 +20,45 @@ class AsyncTurnoverRepository:
         orders = table_for(SalesOrderLineRecord)
         states = table_for(SalesSyncStateRecord)
         day = func.substr(orders.c.ordered_at, 1, 10)
+        raw = (
+            cast(orders.c.raw_json, JSON)
+            if self.database.dialect == DatabaseDialect.POSTGRESQL
+            else type_coerce(case((func.json_valid(orders.c.raw_json), orders.c.raw_json)), JSON)
+        )
+        cancellation = raw["cancellation"]
+        flag = cast(cancellation["cancelled_after_ship"].as_string(), String)
+        reason = cast(
+            func.coalesce(cancellation["cancel_reason_id"].as_string(), raw["cancel_reason_id"].as_string()),
+            String,
+        )
+        handoff = table_for(OzonFboHandoffRecord)
+        transport = (
+            select(handoff.c.posting_number)
+            .where(
+                handoff.c.store_slug == orders.c.store_slug, handoff.c.posting_number == orders.c.order_key
+            )
+            .exists()
+        )
+        delivered = func.coalesce(
+            raw["analytics_data"]["fact_delivery_date"].as_string(), raw["fact_delivery_date"].as_string(), ""
+        )
+        fbo_after = or_(
+            transport,
+            func.substr(delivered, 1, 10).between(day, datetime.now(TIME.moscow_timezone).date().isoformat()),
+            reason.in_(OZON_LOGISTICS.handoff_refusal_reasons),
+        )
+        stage = case(
+            (orders.c.cancelled_quantity <= 0, None),
+            (
+                orders.c.scheme == OrderScheme.FBS,
+                case((flag.in_(("true", "1")), "after"), (flag.in_(("false", "0")), "before")),
+            ),
+            (and_(orders.c.scheme == OrderScheme.FBO, fbo_after), "after"),
+            (
+                and_(orders.c.scheme == OrderScheme.FBO, reason.in_(OZON_LOGISTICS.pre_handoff_reasons)),
+                "before",
+            ),
+        )
         statement = (
             select(
                 orders.c.store_slug,
@@ -28,6 +68,15 @@ class AsyncTurnoverRepository:
                 func.sum(orders.c.order_amount).label("gross_amount"),
                 func.sum(orders.c.cancelled_amount).label("cancelled_amount"),
                 func.sum(orders.c.quantity - orders.c.cancelled_quantity).label("ordered"),
+                func.sum(case((stage == "before", orders.c.cancelled_quantity), else_=0)).label(
+                    "cancelled_before"
+                ),
+                func.sum(case((stage == "after", orders.c.cancelled_quantity), else_=0)).label(
+                    "cancelled_after"
+                ),
+                func.sum(case((stage == "before", orders.c.cancelled_amount), else_=0)).label(
+                    "early_cancelled_amount"
+                ),
                 func.sum(orders.c.sold_quantity).label("received"),
                 func.sum(orders.c.cancelled_quantity).label("cancelled"),
                 func.sum(case((orders.c.scheme == OrderScheme.FBS, orders.c.quantity), else_=0)).label(

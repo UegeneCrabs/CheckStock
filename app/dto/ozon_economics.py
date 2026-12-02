@@ -85,6 +85,9 @@ class OzonOrderDay(DtoModel):
     ordered: int = 0
     received: int = 0
     cancelled: int = 0
+    cancelled_before: int = 0
+    cancelled_after: int = 0
+    early_cancelled_amount: Decimal = Decimal(0)
     fbs_ordered: int = 0
 
 

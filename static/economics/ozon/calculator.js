@@ -4,14 +4,12 @@ window.OzonCalculatorUI = (() => {
     const targetFields = ['margin', 'margin_percent', 'roi'];
     const fields = [
         { key: 'total_drr', legacy: 'drr', label: 'Общий ДРР с выкупом', signed: true },
-        { key: 'other_spend', label: 'Прочая реклама за сегодня, руб', order: 7, unit: '₽', signed: true },
-        { key: 'other_drr', label: 'ДРР прочей рекламы', order: 7, signed: true, readOnly: true },
-        { key: 'advertising_amount', legacy: 'advertisingRub', label: 'Реклама на штуку, руб', signed: true },
+        { key: 'advertising_amount', legacy: 'advertisingRub', label: 'Реклама на штуку', signed: true },
         { key: 'buyout_percent', metric: 'buyoutPercent', label: 'Процент выкупа', percent: true },
-        { key: 'click_spend', metric: 'clicksSpend', label: 'Расходы за клики', signed: true },
-        { key: 'click_drr', metric: 'clicksDrr', label: 'ДРР за клики', signed: true },
-        { key: 'order_spend', metric: 'ordersSpend', label: 'Расходы за заказы', signed: true },
-        { key: 'order_drr', metric: 'ordersDrr', label: 'ДРР за заказы', signed: true },
+        { key: 'click_spend', label: 'Расходы за клики', signed: true },
+        { key: 'click_drr', label: 'ДРР за клики', signed: true },
+        { key: 'order_spend', label: 'Расходы за заказы', signed: true },
+        { key: 'order_drr', label: 'ДРР за заказы', signed: true },
         { key: 'purchase', legacy: 'purchase', label: 'Закупочная стоимость', compactOrder: 4 },
         { key: 'fulfillment', legacy: 'fulfillment', label: 'Затраты на ФФ' },
         { key: 'storage_amount', legacy: 'storageTotal', label: 'Хранение, руб', signed: true },
@@ -41,7 +39,7 @@ window.OzonCalculatorUI = (() => {
         const row = root.querySelector('[data-ozon-result="target"]');
         const input = root.querySelector('[data-ozon-price-input="green_price"]');
         if (row) {
-            const button = row.querySelector('button');
+            const button = row.querySelector('.ozon-target-price-button');
             button.textContent = quote?.price == null ? '—' : targetFormat.format(quote.price);
             button.disabled = quote?.price == null || session.targetPending || !input;
             if (button.disabled) button.removeAttribute('aria-label');
@@ -50,7 +48,12 @@ window.OzonCalculatorUI = (() => {
                 input.value = display(quote.price);
                 input.dispatchEvent(new Event('input', { bubbles: true }));
             };
-            row.title = quote?.message || 'Загружаем целевую цену…';
+            window.OzonCalculatorHelp.bind(row, () => ({
+                title: 'Целевая цена с Кошельком',
+                formula: 'Отчёт подбирает цену с учётом целей по ROI и ДРР товара или кабинета.',
+                calculation: button.textContent, source: quote?.message || 'Загружаем отчёт «Целевая цена» Ozon.',
+                note: button.disabled ? '' : 'Нажмите сумму, чтобы подставить её в калькулятор.',
+            }));
             row.setAttribute('aria-busy', String(Boolean(session.targetPending)));
         }
         if (!input) return;
@@ -129,6 +132,7 @@ window.OzonCalculatorUI = (() => {
 
     function source(product) {
         const data = product.calculator || {};
+        const week = data.advertising_week || {};
         const details = product.details || {};
         const expenses = (product.cabinet || {}).expenses || {};
         const price = key => {
@@ -142,11 +146,9 @@ window.OzonCalculatorUI = (() => {
             commission_amount: (product.commission || {}).amount ?? null,
             logistics_amount: display(((product.logistics || {}).snapshot || {}).actual_per_unit) || null,
             new_product_costs: product.new_product_costs ?? null,
-            orders_count: data.orders_count ?? null, other_spend: data.other_spend ?? null,
-            other_breakdown: data.other_breakdown ?? null,
-            turnover: data.turnover ?? null, buyout_percent: data.buyout_percent ?? null,
-            click_spend: data.click_spend ?? null, order_spend: data.order_spend ?? null,
-            click_drr: (data.clicks || {}).drr ?? null, order_drr: (data.orders || {}).drr ?? null,
+            orders_count: week.orders_count ?? null, other_spend: week.other_spend ?? null,
+            turnover: week.turnover ?? null, buyout_percent: data.buyout_percent ?? null,
+            click_spend: week.click_spend ?? null, order_spend: week.order_spend ?? null,
             purchase: details.purchase_cost ?? null, fulfillment: details.fulfillment_cost ?? null,
             storage_amount: display(((product.storage || {}).snapshot || {}).per_unit) || null,
             team_percent: details.team_commission_percent ?? null,
@@ -228,6 +230,7 @@ window.OzonCalculatorUI = (() => {
             };
             session.logisticsChanged = event => {
                 if (event.detail.productId !== session.productId) return;
+                session.logisticsEdited = true;
                 if (event.detail.invalid) {
                     session.invalid.add('new_logistics');
                     queue(root, session);
@@ -266,12 +269,29 @@ window.OzonCalculatorUI = (() => {
             document.addEventListener('visibilitychange', session.refresh);
             session.refresh();
         }
+        const previous = session.product.calculator;
+        const next = product.calculator;
+        const weekChanged = previous?.advertising_week !== next?.advertising_week && JSON.stringify(previous?.advertising_week) !== JSON.stringify(next?.advertising_week);
+        const buyoutChanged = previous?.buyout_percent !== next?.buyout_percent && !session.modified.has('buyout_percent');
+        if (weekChanged) {
+            const fresh = source(product);
+            for (const key of ['advertising_week', 'orders_count', 'turnover', 'other_spend']) session.values[key] = fresh[key];
+            for (const prefix of ['click', 'order']) {
+                if (!session.modified.has(prefix + '_spend') && !session.modified.has(prefix + '_drr')) {
+                    session.values[prefix + '_spend'] = fresh[prefix + '_spend'];
+                }
+            }
+        }
+        if (buyoutChanged) session.values.buyout_percent = next?.buyout_percent ?? null;
+        const factChanged = !product.new_product_costs?.logistics && !session.logisticsEdited &&
+            session.product.logistics?.snapshot?.actual_per_unit !== product.logistics?.snapshot?.actual_per_unit;
+        if (factChanged) session.values.logistics_amount = source(product).logistics_amount;
         session.product = product;
         product.cabinet = { ...product.cabinet, expenses: session.expenses };
         const totalDrr = container.querySelector('[data-calculator-input="drr"]');
         const totalDrrRow = totalDrr.closest('.ue1c-calculator-row');
         totalDrrRow.hidden = false;
-        totalDrrRow.firstElementChild.textContent = 'Общий ДРР с выкупом';
+        totalDrrRow.firstElementChild.textContent = 'Общ. ДРР';
         totalDrrRow.style.setProperty('--compact-order', '2');
         totalDrrRow.style.setProperty('--expanded-order', '4');
         totalDrr.dataset.ozonTotalDrr = '';
@@ -305,11 +325,9 @@ window.OzonCalculatorUI = (() => {
             if (spec.compactOrder != null) row.style.setProperty('--compact-order', String(spec.compactOrder));
             if (spec.key === 'advertising_amount') {
                 row.hidden = false;
-                row.firstElementChild.textContent = spec.label;
+                row.firstElementChild.textContent = 'Реклама на шт.';
                 row.style.setProperty('--expanded-order', '7');
             }
-            if (spec.key === 'vat_amount') row.style.setProperty('--expanded-order', '21');
-            if (spec.key === 'usn_amount') row.style.setProperty('--expanded-order', '23');
             input.dataset.ozonScenarioInput = spec.key;
             input.type = 'number';
             input.min = spec.signed ? '-1000000000000' : '0';
@@ -331,21 +349,11 @@ window.OzonCalculatorUI = (() => {
                 else {
                     session.invalid.delete(spec.key);
                     edit(session, spec.key, input.value === '' ? null : input.value);
+                    if (spec.key === 'buyout_percent') window.OzonLogisticsUI.setBuyout(root, session.productId, input.value || null);
                 }
                 queue(root, session);
             };
         });
-        let breakdown = container.querySelector('[data-ozon-other-breakdown]');
-        if (!breakdown) {
-            breakdown = document.createElement('details');
-            breakdown.className = 'ue1c-calculator-row ue1c-calculator-row--expanded ozon-advertising-breakdown';
-            breakdown.style.setProperty('--expanded-order', '7');
-            breakdown.dataset.ozonOtherBreakdown = '';
-            const summary = document.createElement('summary');
-            summary.textContent = 'Состав прочей рекламы';
-            breakdown.append(summary, document.createElement('ul'));
-            container.append(breakdown);
-        }
         let note = container.querySelector('[data-ozon-scenario-note]');
         if (!note) {
             note = document.createElement('p');
@@ -367,7 +375,7 @@ window.OzonCalculatorUI = (() => {
                 session.values.storage_amount = source(product).storage_amount;
             }
         }
-        if (!session.initialized || session.edits.length || costsChanged) queue(root, session);
+        if (!session.initialized || session.edits.length || costsChanged || weekChanged || buyoutChanged || factChanged) queue(root, session);
         else paint(root, session);
     }
 
@@ -377,24 +385,24 @@ window.OzonCalculatorUI = (() => {
             const unavailable = (input.readOnly || key === 'total_drr') && (session.pending || session.pricePending || !session.initialized || session.error || session.invalid.size);
             input.value = Object.hasOwn(session.draft, key) ? session.draft[key] : unavailable ? '' : display(session.values[key]);
             const row = input.closest('.ue1c-calculator-row');
+            if (row.classList.contains('ozon-profit-pair') && (key.endsWith('_drr') || (key.endsWith('_amount') && key !== 'storage_amount'))) return;
             if (key === 'storage_amount') {
                 row.firstElementChild.textContent = session.values.new_product_costs?.storage && !session.values.storage_manual
-                    ? 'Хранение, руб (оценка)' : 'Хранение, руб';
+                    ? 'Хранение на штуку (оценка)' : 'Хранение на штуку';
             }
             window.OzonCalculatorHelp.bind(row, () =>
                 window.OzonCalculatorHelpContent.calculator(session, key, input.getAttribute('aria-label')));
         });
-        const breakdown = root.querySelector('[data-ozon-other-breakdown] ul');
         const waiting = session.pending || session.pricePending || !session.initialized;
-        const lines = session.error || session.invalid.size ? ['Проверьте введённые значения.'] : waiting ? ['Пересчитываем…'] :
-            window.OzonAdvertisingUI.otherBreakdownLines(session.values.other_breakdown);
-        breakdown.replaceChildren(...lines.map(text => {
-            const item = document.createElement('li');
-            item.textContent = text;
-            return item;
-        }));
         const note = root.querySelector('[data-ozon-scenario-note]');
-        note.textContent = session.error || session.settingsError || '';
+        const week = session.values.advertising_week;
+        const unknown = session.product.calculator?.buyout?.unknown_cancelled;
+        const notes = [session.error, session.settingsError];
+        if (week?.unknown_cancelled) notes.push('За 7 дней стадия отмены неизвестна для ' + week.unknown_cancelled + ' шт. Ожидаемые оборот и количество выкупов недоступны.');
+        if (unknown) notes.push('За 30 дней стадия отмены неизвестна для ' + unknown + ' шт. Для сценария можно задать выкуп вручную.');
+        if (!week || week.missing_dates?.length || week.partial_dates?.length) notes.push('За 7 дней есть пропуски в выгрузке заказов или рекламы.');
+        if (week?.other_incomplete) notes.push('В рекламе на штуку учтены известные расходы прочих форматов по артикулу.');
+        note.textContent = notes.filter(Boolean).join(' ');
         note.hidden = !note.textContent;
         note.classList.toggle('is-error', Boolean(session.error || session.settingsError));
         paintResult(root, session);
@@ -403,21 +411,6 @@ window.OzonCalculatorUI = (() => {
         );
         window.OzonCalculatorHelp.refresh();
         root.dispatchEvent(new CustomEvent('ozon-calculator-changed', { detail: { productId: session.productId } }));
-    }
-
-    function createTargetInput(key, label) {
-        const input = document.createElement('input');
-        input.className = 'ozon-target-input';
-        input.type = 'number';
-        input.step = 'any';
-        input.min = '-1000000000000';
-        input.max = '1000000000000';
-        input.placeholder = '—';
-        if (key === 'roi') input.dataset.ozonRoiInput = '';
-        else if (key === 'margin') input.dataset.ozonMarginInput = '';
-        else input.dataset.ozonMarginPercentInput = '';
-        input.setAttribute('aria-label', label);
-        return input;
     }
 
     function bindTarget(root, session, input, key, value) {
@@ -446,74 +439,26 @@ window.OzonCalculatorUI = (() => {
         const result = session.values.result || {};
         const waiting = session.pending || session.pricePending || !session.initialized;
         const unavailable = waiting || session.error || session.invalid.size;
-        const margin = unavailable ? null : result.margin;
-        const roi = unavailable ? null : result.roi;
-        Array.from(node.childNodes).forEach(item => {
-            if (item.nodeType !== 1 || !item.hasAttribute('data-ozon-result')) item.remove();
-        });
-        [['Чистая прибыль на штуку', margin, 'margin'], ['ROI', roi, 'roi']].forEach(([label, value, key]) => {
-            const row = node.querySelector('[data-ozon-result="' + key + '"]') || document.createElement('div');
-            row.dataset.ozonResult = key;
-            if (!row.parentNode) {
-                const title = document.createElement('span');
-                title.textContent = label;
-                row.append(title, document.createElement('strong'));
-                node.append(row);
-            }
+        if (!node.querySelector('[data-ozon-result="margin"]')) {
+            node.replaceChildren(document.getElementById('ozon-profit-results-template').content.cloneNode(true));
+        }
+        targetFields.forEach(key => {
+            const row = node.querySelector('[data-ozon-result="' + key + '"]');
+            const value = unavailable ? null : result[key];
             const amount = row.querySelector('strong');
-            if (key === 'roi') {
-                let input = amount.querySelector('input');
-                if (!input) {
-                    amount.classList.add('ozon-roi-field');
-                    input = createTargetInput('roi', 'ROI, %');
-                    const unit = document.createElement('b');
-                    unit.textContent = '%';
-                    amount.append(input, unit);
-                }
-                bindTarget(root, session, input, 'roi', value);
-            } else {
-                amount.classList.add('ozon-margin-value');
-                let money = amount.querySelector('[data-ozon-margin-amount]');
-                if (!money) {
-                    money = document.createElement('span');
-                    money.dataset.ozonMarginAmount = '';
-                    const moneyInput = createTargetInput('margin', 'Чистая прибыль на штуку, руб');
-                    const currency = document.createElement('b');
-                    currency.textContent = '₽';
-                    money.append(moneyInput, currency);
-                    const field = document.createElement('small');
-                    const input = createTargetInput('margin_percent', 'Чистая прибыль, %');
-                    const unit = document.createElement('b');
-                    unit.textContent = '%';
-                    field.append(input, unit);
-                    amount.replaceChildren(money, field);
-                }
-                bindTarget(root, session, money.querySelector('input'), 'margin', value);
-                bindTarget(root, session, amount.querySelector('[data-ozon-margin-percent-input]'), 'margin_percent', unavailable ? null : result.margin_percent);
-            }
+            bindTarget(root, session, amount.querySelector('input'), key, value);
             amount.classList.toggle('is-negative', value != null && Number(value) < 0);
             amount.classList.toggle('is-positive', value != null && Number(value) >= 0);
-            window.OzonCalculatorHelp.bind(row, () => window.OzonCalculatorHelpContent.calculator(session, key, label));
+            window.OzonCalculatorHelp.bind(row, () => window.OzonCalculatorHelpContent.calculator(session, key, row.querySelector('input').getAttribute('aria-label')));
         });
-        if (!node.querySelector('[data-ozon-result="target"]')) {
-            const row = document.createElement('div');
-            row.dataset.ozonResult = 'target';
-            const title = document.createElement('span');
-            title.textContent = 'Целевая цена';
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.className = 'ozon-target-price-button';
-            row.append(title, button);
-            node.append(row);
-        }
+        root.querySelector('#ue1c-break-even').disabled = Boolean(unavailable || result.missing?.length || result.margin == null);
         paintTarget(root, session);
         const labels = window.OzonEconomicsUI.marginLabels;
         const missing = (result.missing || []).map(key => labels[key] || key);
-        const status = document.createElement('p');
-        status.className = 'ozon-scenario-note';
+        const status = node.querySelector('[role="status"]');
         status.textContent = session.error || (waiting ? 'Пересчитываем…' : missing.length ? 'Не хватает: ' + missing.join(', ') + '.'
             : '');
-        if (status.textContent) node.append(status);
+        status.hidden = !status.textContent;
         node.removeAttribute('title');
     }
 
@@ -575,5 +520,13 @@ window.OzonCalculatorUI = (() => {
         return { productId: session.productId, values: structuredClone(session.values) };
     }
 
-    return { render, reset, clear, snapshot };
+    function breakEven(root) {
+        const input = root.querySelector('[data-ozon-margin-input]');
+        if (input) {
+            input.value = '0';
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+    }
+
+    return { render, reset, clear, snapshot, breakEven };
 })();

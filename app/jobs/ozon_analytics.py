@@ -16,7 +16,9 @@ from app.ozon.async_analytics import AsyncOzonAnalyticsClient
 logger = logging.getLogger(__name__)
 
 
-async def sync_all(stores: tuple[str, ...], resources: AsyncResources) -> OzonAnalyticsSyncResult:
+async def sync_all(
+    stores: tuple[str, ...], resources: AsyncResources, *, morning_only: bool = False
+) -> OzonAnalyticsSyncResult:
     service = ozon_analytics_service(resources.database)
     results: list[OzonAnalyticsSyncResult] = []
     accounts: dict[str, list[OzonAnalyticsAccountStore]] = defaultdict(list)
@@ -24,7 +26,7 @@ async def sync_all(stores: tuple[str, ...], resources: AsyncResources) -> OzonAn
     async def sync(store: str) -> None:
         try:
             async with async_locks.hold(OZON_ANALYTICS.sources_lock_prefix + store, resources.database):
-                products = await service.capture_reference(store)
+                products = 0 if morning_only else await service.capture_reference(store)
                 results.append(OzonAnalyticsSyncResult(stores=1, products=products))
                 client_id, api_key = tokens.get_credentials(store)
                 client = AsyncOzonAnalyticsClient(
@@ -35,7 +37,8 @@ async def sync_all(stores: tuple[str, ...], resources: AsyncResources) -> OzonAn
                         store=store, client=client, catalog=await resources.catalog.get_ozon_articles(store)
                     )
                 )
-                await service.transit(store, client)
+                if not morning_only:
+                    await service.transit(store, client)
         except Exception as error:
             reason = str(error.reason) if isinstance(error, OzonAnalyticsApiError) else type(error).__name__
             status = error.status if isinstance(error, OzonAnalyticsApiError) else None
@@ -51,7 +54,10 @@ async def sync_all(stores: tuple[str, ...], resources: AsyncResources) -> OzonAn
 
     async def funnel(account: str, targets: tuple[OzonAnalyticsAccountStore, ...]) -> None:
         try:
-            results.append(await service.sync_funnel_account(account, targets))
+            result = await service.sync_funnel_account(account, targets, morning_only=morning_only)
+            if morning_only and result.deferred and not result.error:
+                result = result.model_copy(update={"error": "Утренний отчёт ожидает продолжения загрузки"})
+            results.append(result)
         except Exception as error:
             logger.exception("ozon_analytics_funnel_failed")
             results.append(OzonAnalyticsSyncResult(error=type(error).__name__))

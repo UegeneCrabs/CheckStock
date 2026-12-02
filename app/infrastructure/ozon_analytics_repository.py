@@ -831,6 +831,22 @@ class OzonAnalyticsRepository:
                     next_retry_at=datetime.fromisoformat(attempts[0])
                     + timedelta(seconds=OZON_ANALYTICS.budget_window_seconds),
                 )
+            normal_limit = OZON_ANALYTICS.daily_attempt_budget - OZON_ANALYTICS.run_attempt_budget
+            if run.queue != OZON_ANALYTICS.morning_queue and len(attempts) >= normal_limit:
+                local = now.astimezone(TIME.moscow_timezone)
+                morning = local.replace(
+                    hour=OZON_ANALYTICS.funnel_morning_hour, minute=0, second=0, microsecond=0
+                )
+                if morning <= local:
+                    morning += timedelta(days=1)
+                release = datetime.fromisoformat(attempts[len(attempts) - normal_limit]) + timedelta(
+                    seconds=OZON_ANALYTICS.budget_window_seconds
+                )
+                return OzonAnalyticsReservation(
+                    allowed=False,
+                    reason=OzonAnalyticsReason.QUOTA_DEFERRED,
+                    next_retry_at=min(release, morning.astimezone(UTC)),
+                )
             runs = table_for(OzonAnalyticsFunnelRunRecord)
             count = await connection.scalar(
                 update(runs)
@@ -978,9 +994,15 @@ class OzonAnalyticsRepository:
                         OzonAnalyticsFunnelValue.model_validate(row)
                         for row in (
                             await connection.execute(
-                                select(staging.c.sku, staging.c.article, staging.c.carts).where(
-                                    staging.c.generation == run.generation
-                                )
+                                select(
+                                    staging.c.sku,
+                                    staging.c.article,
+                                    staging.c.carts,
+                                    staging.c.card_views,
+                                    staging.c.total_views,
+                                    staging.c.search_position,
+                                    staging.c.cart_conversion,
+                                ).where(staging.c.generation == run.generation)
                             )
                         ).mappings()
                     )
@@ -1034,9 +1056,15 @@ class OzonAnalyticsRepository:
                     OzonAnalyticsFunnelValue.model_validate(row)
                     for row in (
                         await connection.execute(
-                            select(staging.c.sku, staging.c.article, staging.c.carts).where(
-                                staging.c.generation == run.generation
-                            )
+                            select(
+                                staging.c.sku,
+                                staging.c.article,
+                                staging.c.carts,
+                                staging.c.card_views,
+                                staging.c.total_views,
+                                staging.c.search_position,
+                                staging.c.cart_conversion,
+                            ).where(staging.c.generation == run.generation)
                         )
                     ).mappings()
                 )

@@ -21,6 +21,7 @@ from app.infrastructure.async_http import AsyncHttp
 from app.infrastructure.async_job_repository import AsyncJobRepository
 from app.infrastructure.async_orders_repository import AsyncOrdersRepository
 from app.infrastructure.async_prices_repository import AsyncPricesRepository
+from app.infrastructure.ozon_warehouse_repository import OzonWarehouseRepository
 from app.ozon.async_categories import AsyncCategoryReader
 from app.ozon.async_related import AsyncRelatedReader
 
@@ -53,6 +54,7 @@ class AsyncResources:
         )
         self.ozon_promotions_cache = OzonPromotionsCache()
         self.jobs = AsyncJobRepository(self.database)
+        self.ozon_warehouses = OzonWarehouseRepository(self.database)
         self.catalog = AsyncCatalogRepository(self.database)
         self.advertising = AsyncAdvertisingRepository(self.database)
         self.orders = AsyncOrdersRepository(self.database)

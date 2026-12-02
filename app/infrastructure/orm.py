@@ -583,6 +583,7 @@ class StockAuditRandomizationRecord(OrmBase):
 class SalesOrderLineRecord(OrmBase):
     __tablename__ = "sales_order_lines"
     __table_args__ = (
+        Index("idx_sales_article_ordered", "marketplace", "store_slug", "article", "ordered_at"),
         Index("idx_sales_order_lines_ordered", "marketplace", "store_slug", "ordered_at"),
         Index("idx_sales_order_lines_sold", "marketplace", "store_slug", "sold_at"),
         Index("idx_sales_order_lines_returned", "marketplace", "store_slug", "returned_at"),
@@ -592,6 +593,7 @@ class SalesOrderLineRecord(OrmBase):
     marketplace: Mapped[str] = mapped_column(String, primary_key=True)
     order_key: Mapped[str] = mapped_column(String, primary_key=True)
     line_key: Mapped[str] = mapped_column(String, primary_key=True)
+    dispatch_warehouse: Mapped[str | None] = mapped_column(String)
     external_order_id: Mapped[str | None] = mapped_column(String)
     scheme: Mapped[str] = mapped_column(String, nullable=False)
     status: Mapped[str | None] = mapped_column(String)

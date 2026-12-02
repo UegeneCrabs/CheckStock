@@ -51,17 +51,41 @@ def calculator_advertising_week(
     orders_stamps = tuple(
         turnover.updated_at[store, day] for day in days if (store, day) in turnover.updated_at
     )
+    rows = tuple(row for row in turnover.products.get((store, article), ()) if row.day in days)
+    unknown = sum(row.cancelled - row.cancelled_before - row.cancelled_after for row in rows)
+    order_base_known = not missing_orders and not unknown
+
+    def group_spend(kinds: tuple[AdvertisingKind, ...]) -> Decimal | None:
+        total = Decimal(0)
+        for day in summary.days:
+            for expense in day.breakdown:
+                if expense.kind in kinds:
+                    if expense.amount is None or expense.state != AdvertisingState.READY or expense.stale:
+                        return None
+                    total += expense.amount
+        return total
+
+    click_spend = group_spend(OZON_ADVERTISING.click_kinds)
+    order_spend = group_spend(OZON_ADVERTISING.order_kinds)
     return OzonCalculatorAdvertisingWeek(
+        unknown_cancelled=unknown,
+        click_spend=click_spend,
+        order_spend=order_spend,
+        other_spend=summary.amount - click_spend - order_spend
+        if summary.amount is not None and click_spend is not None and order_spend is not None
+        else None,
+        turnover=sum(
+            (row.gross_amount - row.early_cancelled_amount for row in rows if row.gross_amount is not None),
+            Decimal(0),
+        )
+        if order_base_known and all(row.gross_amount is not None for row in rows)
+        else None,
         period=period,
         spend=summary.amount if summary.complete and not summary.stale else None,
-        orders_count=sum(
-            row.ordered + row.cancelled
-            for row in turnover.products.get((store, article), ())
-            if row.day in days
-        )
-        if not missing_orders
+        orders_count=sum(row.ordered + row.cancelled - row.cancelled_before for row in rows)
+        if order_base_known
         else None,
-        complete=not missing and not partial,
+        complete=not missing and not partial and not unknown,
         missing_dates=missing,
         partial_dates=partial,
         other_incomplete=any(

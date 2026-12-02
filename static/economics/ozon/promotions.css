@@ -1,4 +1,3 @@
-.is-ozon-preview .ue1c-drawer:has(#ue1c-panel-promotions:not([hidden])) { width: min(100vw, 1000px); }
 .ozon-promotions { display: grid; gap: 14px; min-width: 0; }
 .ozon-promotions[hidden] { display: none; }
 .ozon-promotions-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
@@ -83,28 +82,105 @@
 .ozon-gantt-empty { position: absolute; top: 50%; transform: translateY(-50%); max-width: 100%; color: #64748b; font-size: 10px; }
 .ozon-gantt-today { position: absolute; z-index: 1; top: 0; bottom: 0; border-left: 1px dashed #c05a49; pointer-events: none; }
 .ozon-gantt-today-label { position: absolute; bottom: 6px; transform: translateX(-50%); padding: 1px 3px; color: #a43e2d; background: #fff4ee; border-radius: 3px; font-size: 10px; }
-.ozon-entry-dialog {
-    box-sizing: border-box;
-    width: min(720px, calc(100vw - 24px));
-    max-height: calc(100vh - 40px);
-    overflow: auto;
-    padding: 22px;
-    border: 1px solid #d8e1f2;
-    border-radius: 12px;
-    color: #162744;
-    background: #fff;
-    box-shadow: 0 16px 64px #10254a40;
-    font-size: 13px;
+
+.ozon-action-panel {
+    min-width: 0;
+    margin-block: 12px;
+    overflow: hidden;
+    border: 1px solid var(--ue-line);
+    border-radius: 14px;
+    background: var(--ue-surface);
+    box-shadow: 0 6px 18px rgba(18, 34, 60, .05);
 }
-.ozon-entry-dialog::backdrop { background: #14244266; }
-.ozon-entry-dialog h3 { margin-top: 0; }
-.ozon-entry-dialog p { line-height: 1.5; overflow-wrap: anywhere; }
-.ozon-entry-new-price { font-size: 16px; font-weight: 700; }
-.ozon-entry-metrics, .ozon-entry-actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 14px 0; }
-.ozon-entry-status { font-weight: 600; }
-.ozon-entry-dialog input { max-width: 140px; padding: 6px; margin: 6px; }
-.ozon-entry-dialog .is-positive { color: #18743b; }
-.ozon-entry-dialog .is-negative { color: #bd2828; }
-.ozon-entry-history { margin-top: 20px; }
-.ozon-entry-history-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid #e5eaf3; font-size: 12px; }
-.ozon-promotion-identity > button { margin-top: 6px; }
+:is(.ozon-action-panel, .oz-history-panel) > summary {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    padding: 8px 14px;
+    list-style: none;
+    cursor: pointer;
+    background: linear-gradient(120deg, var(--ue-accent-soft), var(--ue-surface) 72%);
+    color: var(--ue-text);
+    font-size: 14px;
+    font-weight: 700;
+}
+:is(.ozon-action-panel, .oz-history-panel) > summary::-webkit-details-marker { display: none; }
+:is(.ozon-action-panel, .oz-history-panel) > summary::after {
+    content: "";
+    width: 7px;
+    height: 7px;
+    flex: none;
+    margin: -3px 4px 0 0;
+    border: solid var(--ue-muted);
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(45deg);
+}
+:is(.ozon-action-panel, .oz-history-panel)[open] > summary::after { margin-top: 3px; transform: rotate(225deg); }
+.ozon-action-count { margin-inline-start: auto; color: var(--ue-muted); font-size: 11px; font-weight: 500; }
+.ozon-action-content { padding: 0 10px 10px; font-size: 12px; }
+.ozon-action-scroll { min-width: 0; overflow-x: auto; scrollbar-color: var(--ue-line-strong) transparent; }
+.ozon-action-scroll:has(table:not([hidden])) { border: 1px solid var(--ue-line); border-radius: 9px; }
+.ozon-action-table { min-width: 100%; table-layout: fixed; border-spacing: 0; font-variant-numeric: tabular-nums; }
+.ozon-action-table :is(th, td) { position: relative; text-align: right; vertical-align: middle; }
+.ozon-action-table thead th { padding: 6px 7px; color: var(--ue-muted); font-size: 11px; font-weight: 580; }
+.ozon-action-table .ozon-action-groups th {
+    padding: 8px;
+    background: #f1f4fa;
+    color: var(--ue-text);
+    text-align: left;
+    font-weight: 650;
+}
+.ozon-action-table .ozon-action-groups th:last-child { background: var(--ue-accent-soft); color: #344988; }
+.ozon-action-table [data-column-headings] { background: var(--ue-surface-2); }
+.ozon-action-table tbody td {
+    height: 43px;
+    padding: 7px;
+    border-top: 1px solid var(--ue-line);
+    font-size: 12px;
+    line-height: 1.35;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.ozon-action-table [data-column-headings] th:first-child,
+.ozon-action-table tbody td:first-child { text-align: center; }
+.ozon-action-table [data-column-headings] th:nth-child(3),
+.ozon-action-table tbody td:nth-child(3) { text-align: left; }
+.ozon-action-table .ozon-action-groups th + th,
+.ozon-action-table :is([data-column-headings], tbody tr) > :is(:nth-child(4), :nth-child(6)) { border-left: 1px solid var(--ue-line); }
+.ozon-action-table tbody tr:hover { background: var(--ue-surface-2); }
+.ozon-action-state { color: var(--ue-green); font-size: 15px; font-weight: 700; }
+.ozon-action-table tbody td:nth-child(3) { font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
+.ozon-action-table small { display: block; margin-top: 2px; color: var(--ue-muted); font-size: 10px; font-weight: 400; }
+.ozon-action-table small:empty { display: none; }
+.ozon-action-table td:nth-child(6) { font-weight: 700; }
+.ozon-action-table .is-positive { color: var(--ue-green); }
+.ozon-action-table .is-negative { color: var(--ue-danger); }
+.ozon-action-table button {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: middle;
+    padding: 4px 6px;
+    border: 1px solid #d6e0ff;
+    border-radius: 6px;
+    background: #f4f7ff;
+    color: var(--ue-accent);
+    font: inherit;
+    font-weight: 650;
+    cursor: pointer;
+}
+.ozon-action-table td.has-room { background: #fff0f5; }
+.ozon-action-table .has-room button { background: transparent; border-color: #efcfdd; color: #914061; }
+.ozon-action-table button:hover { border-color: currentColor; }
+.oz-history-panel > summary:focus-visible,
+.ozon-action-panel :is(button, summary, input, .ozon-action-scroll):focus-visible {
+    outline: 2px solid var(--ue-accent);
+    outline-offset: -2px;
+}
+.ozon-action-resize { position: absolute; inset: 0 0 0 auto; width: 7px; cursor: col-resize; touch-action: none; }
+.ozon-action-resize:hover, .ozon-action-resize:focus-visible { border-right: 2px solid var(--ue-accent); }
+.ozon-action-table[hidden] { display: none; }
+.ozon-action-content [role=status]:not(:empty) { padding: 9px 5px; color: var(--ue-muted); }

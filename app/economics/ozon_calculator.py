@@ -170,11 +170,7 @@ def recalculate(values: OzonCalculatorValues) -> OzonCalculatorValues:
             else values.storage_amount,
         }
     )
-    spend = (
-        clicks.amount + orders.amount + other_spend
-        if clicks.amount is not None and orders.amount is not None and other_spend is not None
-        else None
-    )
+    spend = clicks.amount + orders.amount if clicks.amount is not None and orders.amount is not None else None
     total_drr = (
         values.total_drr
         if values.total_drr_manual
@@ -191,15 +187,17 @@ def recalculate(values: OzonCalculatorValues) -> OzonCalculatorValues:
     elif values.advertising_manual:
         advertising_amount = values.advertising_amount
     else:
+        week = values.advertising_week
+        weekly_spend = week.spend if week is not None else None
+        if week is not None and week.other_spend is not None:
+            weekly_spend = spend + week.other_spend if spend is not None else None
         advertising_amount = (
             advertising_per_unit(
-                values.advertising_week.spend,
-                Decimal(values.advertising_week.orders_count)
-                if values.advertising_week.orders_count is not None
-                else None,
+                weekly_spend,
+                Decimal(week.orders_count) if week.orders_count is not None else None,
                 values.buyout_percent,
             )
-            if values.advertising_week is not None and values.advertising_week.complete
+            if week is not None and week.complete
             else None
         )
     inputs = OzonMarginInputs.model_validate(
@@ -242,6 +240,7 @@ def calculate(request: OzonCalculatorRequest) -> OzonCalculatorValues:
             OzonScenarioField.OTHER_SPEND,
         ):
             changes["total_drr_manual"] = False
+            changes["advertising_manual"] = False
         match edit.field:
             case OzonScenarioField.CLICK_DRR | OzonScenarioField.CLICK_SPEND:
                 changes["click_basis"] = (

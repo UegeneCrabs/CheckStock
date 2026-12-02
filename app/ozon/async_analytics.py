@@ -123,7 +123,9 @@ class AsyncOzonAnalyticsClient:
             parsed = OzonAnalyticsApiResponse.model_validate(data)
         except ValidationError as error:
             raise OzonAnalyticsApiError(OzonAnalyticsReason.MALFORMED_SOURCE) from error
-        if len(parsed.result.data) > OZON_ANALYTICS.page_size:
+        if len(parsed.result.data) > OZON_ANALYTICS.page_size or any(
+            len(row.metrics) != len(request.metrics) for row in parsed.result.data
+        ):
             raise OzonAnalyticsApiError(OzonAnalyticsReason.MALFORMED_SOURCE)
         try:
             mapping = article_index(catalog)

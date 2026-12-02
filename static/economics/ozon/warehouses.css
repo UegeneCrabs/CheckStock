@@ -1,0 +1,20 @@
+.oz-warehouses .ue1c-calculator-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.oz-warehouses .oz-history-actions { margin: 0; }
+.oz-warehouses [hidden] { display: none; }
+.oz-warehouse-scroll { overflow: auto; resize: vertical; max-height: 65vh; height: 245px; min-height: 120px; }
+.oz-warehouses table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12px; color: var(--ue-ink, #17253d); }
+.oz-warehouses th, .oz-warehouses td { padding: 6px 8px; text-align: right; border-bottom: 1px solid var(--ue-line, #dfe6f1); font-variant-numeric: tabular-nums; }
+.oz-warehouses thead th { position: sticky; top: 0; z-index: 1; background: var(--ue-surface, white); color: var(--ue-muted); font-weight: 600; }
+.oz-warehouses th:first-child { text-align: left; }
+.oz-warehouses tbody th { overflow-wrap: anywhere; font-weight: 400; }
+.oz-warehouse-total th, .oz-warehouse-total td { background: var(--ue-soft, #f3f6fc); font-weight: 650; }
+.oz-warehouse-total button { display: flex; align-items: center; gap: 7px; width: 100%; padding: 3px 0; font: inherit; font-weight: 650; color: inherit; background: transparent; border: 0; cursor: pointer; }
+.oz-warehouse-total button::before { content: ''; width: 6px; height: 6px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
+.oz-warehouse-total button[aria-expanded=true]::before { transform: rotate(135deg); }
+.oz-warehouses tbody[id] th { padding-inline-start: 22px; }
+.oz-warehouses [data-note] { color: var(--ue-muted); font-size: 11px; margin: 6px 10px; }
+.oz-warehouses [data-note]:empty { display: none; }
+@media (max-width: 520px) {
+    .oz-warehouses table { font-size: 11px; min-width: 350px; }
+    .oz-warehouses th, .oz-warehouses td { padding: 5px 4px; }
+}
