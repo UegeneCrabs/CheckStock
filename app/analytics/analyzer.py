@@ -299,7 +299,7 @@ def load(
                 if day_goal is not None and previous_price is not None
                 else None
             )
-            forecast = round(fact * coefficient, 2) if fact is not None else None
+            forecast = round(fact / coefficient, 2) if fact is not None and coefficient > 0 else None
             difference = round(forecast - plan, 2) if plan is not None and forecast is not None else None
             current = current_economics.get(key, {})
             row = {
