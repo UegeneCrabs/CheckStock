@@ -120,8 +120,9 @@ class AsyncOrdersRepository:
 
     async def pending(self, store: str) -> tuple[OzonPendingPosting, ...]:
         table = table_for(SalesOrderLineRecord)
+        postings: set[OzonPendingPosting] = set()
         async with self.database.transaction() as connection:
-            rows = await connection.execute(
+            async with connection.stream(
                 select(
                     table.c.scheme,
                     func.substr(table.c.ordered_at, 1, 10).label("day"),
@@ -132,23 +133,29 @@ class AsyncOrdersRepository:
                 .where(
                     table.c.marketplace == Marketplace.OZON,
                     table.c.store_slug == store,
-                    table.c.sold_quantity + table.c.cancelled_quantity < table.c.quantity,
+                    table.c.quantity > table.c.sold_quantity + table.c.cancelled_quantity,
                 )
-                .distinct()
+                .execution_options(yield_per=OZON_ORDERS.pending_batch_size)
+            ) as rows:
+                async for row in rows:
+                    postings.add(
+                        OzonPendingPosting.model_validate(
+                            {
+                                "scheme": row.scheme,
+                                "posting_number": row.posting_number,
+                                "order_number": row.order_number,
+                                "filter_day": OzonPostingDates.model_validate_json(row.raw_json).filter_day(
+                                    row.scheme, date.fromisoformat(row.day)
+                                ),
+                            }
+                        )
+                    )
+        return tuple(
+            sorted(
+                postings,
+                key=lambda item: (item.scheme, item.filter_day, item.posting_number, item.order_number),
             )
-            return tuple(
-                OzonPendingPosting.model_validate(
-                    {
-                        "scheme": row.scheme,
-                        "posting_number": row.posting_number,
-                        "order_number": row.order_number,
-                        "filter_day": OzonPostingDates.model_validate_json(row.raw_json).filter_day(
-                            row.scheme, date.fromisoformat(row.day)
-                        ),
-                    }
-                )
-                for row in rows
-            )
+        )
 
     async def save(self, batch: OrderSaveBatch) -> None:
         if not isinstance(batch, OrderSaveBatch):

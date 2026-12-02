@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from sqlalchemy import BigInteger, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from app.core.constants import OZON_ORDERS
 
 
 class OrmBase(DeclarativeBase):
@@ -586,6 +588,14 @@ class SalesOrderLineRecord(OrmBase):
         Index("idx_sales_order_lines_ordered", "marketplace", "store_slug", "ordered_at"),
         Index("idx_sales_order_lines_sold", "marketplace", "store_slug", "sold_at"),
         Index("idx_sales_order_lines_returned", "marketplace", "store_slug", "returned_at"),
+        Index(
+            OZON_ORDERS.pending_index,
+            "marketplace",
+            "store_slug",
+            "order_key",
+            sqlite_where=text("quantity > sold_quantity + cancelled_quantity"),
+            postgresql_where=text("quantity > sold_quantity + cancelled_quantity"),
+        ),
     )
 
     store_slug: Mapped[str] = mapped_column(String, primary_key=True)

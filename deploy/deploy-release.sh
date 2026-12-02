@@ -195,6 +195,12 @@ rollback() {
     "${compose[@]}" config --quiet </dev/null || rollback_failed=1
   fi
   if ((rollback_failed == 0)); then
+    "${compose[@]}" up -d --no-deps db </dev/null || rollback_failed=1
+    if ((rollback_failed == 0)); then
+      wait_healthy db 24 || rollback_failed=1
+    fi
+  fi
+  if ((rollback_failed == 0)); then
     "${compose[@]}" build app </dev/null || rollback_failed=1
   fi
   if ((rollback_failed == 0)); then
@@ -239,6 +245,11 @@ echo 'Building release image on server'
 deploy_stage='API and MCP storage preparation'
 echo 'Stopping API/OAuth writers before preparing persistent credentials'
 "${compose[@]}" stop app scheduler </dev/null
+deploy_stage='PostgreSQL container configuration'
+echo 'Applying PostgreSQL configuration while retaining the existing data volume'
+"${compose[@]}" up -d --no-deps db </dev/null
+wait_healthy db 24
+deploy_stage='API and MCP storage preparation'
 "${compose[@]}" run --rm --no-deps -T --user 0:0 --entrypoint python app \
   -m scripts.ops.prepare_agent_storage --uid 10001 --gid 10001 --apply </dev/null
 deploy_stage='Ozon order processing dates'

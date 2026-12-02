@@ -23,6 +23,7 @@ from app.infrastructure import ozon_storage_orm as ozon_storage_orm
 from app.infrastructure import wb_standard_costs_orm as wb_standard_costs_orm
 from app.infrastructure import yandex_analytics_orm as yandex_analytics_orm
 from app.infrastructure import yandex_economics_orm as yandex_economics_orm
+from app.infrastructure.background_indexes import ensure_background_indexes
 from app.infrastructure.database import Database, DatabaseConnection, database_for_path
 from app.infrastructure.orm import FulfillmentRecord, OrmBase, StockItemRecord
 from app.repositories import core, yandex_assortment
@@ -42,6 +43,7 @@ def init_db() -> None:
     _preserve_legacy_wb_funnel_daily_orders(database)
     target_table_was_rebuilt = _prepare_stock_sheet_export_target_migration(database)
     OrmBase.metadata.create_all(database.engine)
+    ensure_background_indexes(database)
     _migrate_ephemerides_applied_goals(database)
     _migrate_marketplace_warehouse_quantities(database)
     _migrate_wb_hourly_spp_percent(database)

@@ -1,5 +1,6 @@
-from sqlalchemy import Column, Integer, String, Table, Text
+from sqlalchemy import Column, Index, Integer, String, Table, Text
 
+from app.core.constants import YANDEX_ECONOMICS
 from app.infrastructure.orm import OrmBase
 
 for table_name, keys, fields in (
@@ -42,3 +43,18 @@ for table_name, keys, fields in (
     ),
 ):
     Table(table_name, OrmBase.metadata, *(Column(key, String, primary_key=True) for key in keys), *fields)
+
+
+yandex_economics_sources = OrmBase.metadata.tables["yandex_economics_sources"]
+yandex_economics_daily = OrmBase.metadata.tables["yandex_economics_daily"]
+Index(
+    YANDEX_ECONOMICS.day_sources_index,
+    yandex_economics_sources.c.store_slug,
+    yandex_economics_sources.c.source,
+)
+Index(
+    YANDEX_ECONOMICS.daily_index,
+    yandex_economics_daily.c.store_slug,
+    yandex_economics_daily.c.scheme,
+    yandex_economics_daily.c.day,
+)

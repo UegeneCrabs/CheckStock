@@ -3,6 +3,7 @@ from datetime import datetime
 from sqlalchemy import DateTime, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.core.constants import OZON_API_LIMITS
 from app.infrastructure.orm import OrmBase
 
 
@@ -18,6 +19,7 @@ class OzonPerformanceBudgetRecord(OrmBase):
     __table_args__ = (
         Index("idx_ozon_budget_account_time", "account_scope", "attempted_at"),
         Index("idx_ozon_budget_organization_time", "organization_scope", "attempted_at"),
+        Index(OZON_API_LIMITS.budget_store_time_index, "store_slug", "attempted_at"),
     )
 
     id: Mapped[str] = mapped_column(String, primary_key=True)

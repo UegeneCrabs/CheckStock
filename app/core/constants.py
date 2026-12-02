@@ -325,6 +325,7 @@ class OzonOrdersConfig:
     retry_days: int = 7
     lock_prefix: str = "ozon-orders:"
     pending_batch_size: int = 100
+    pending_index: str = "idx_sales_order_lines_pending"
 
 
 OZON_ORDERS: Final = OzonOrdersConfig()
@@ -1167,6 +1168,7 @@ class OzonApiLimitsConfig:
     aggregate_budget_scope_prefix: str = "aggregate-budget:v1:"
     budget_cleanup_scope: str = "budget-cleanup"
     budget_retention_days: int = 30
+    budget_store_time_index: str = "idx_ozon_budget_store_time"
     legacy_batch_size: int = 400
     seller_scope_prefix: str = "seller:"
     method_scope_prefix: str = "seller-method:"
@@ -1405,6 +1407,7 @@ class LockConfig:
     postgres_byte_order: Literal["little", "big"] = "big"
     file_length_bytes: int = 1
     initialization_name: str = "application_initialization"
+    background_indexes_name: str = "background_query_indexes"
     retry_seconds: float = 1.0
 
 
@@ -2527,6 +2530,17 @@ class WebConstants:
 
 
 WEB: Final = WebConstants()
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class YandexEconomicsConfig:
+    refresh_lock: str = "yandex-economics-observations"
+    day_input_bases: frozenset[str] = frozenset({"today_prices", "today_observations"})
+    day_sources_index: str = "idx_yandex_economics_sources_store_source"
+    daily_index: str = "idx_yandex_economics_daily_store_day"
+
+
+YANDEX_ECONOMICS: Final = YandexEconomicsConfig()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
