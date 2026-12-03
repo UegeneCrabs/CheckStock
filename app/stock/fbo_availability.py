@@ -89,7 +89,9 @@ def can_select_fulfillment(target: FboTarget, movement: FboMovement) -> bool:
     if movement.posted_at or movement.allocations or supply.archived or supply.unavailable:
         return False
     if target.marketplace == Marketplace.OZON:
-        return supply.status == FBO_STOCK.ozon_data_filling
+        return supply.status == FBO_STOCK.ozon_data_filling or (
+            is_active(target, supply) and has_confirmed_items(supply)
+        )
     return is_active(target, supply) and has_confirmed_items(supply)
 
 
