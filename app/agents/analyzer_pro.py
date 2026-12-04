@@ -2,7 +2,7 @@ from datetime import date, datetime, timedelta
 
 from fastapi import Request
 from fastapi.concurrency import run_in_threadpool
-from pydantic import JsonValue
+from pydantic import JsonValue, ValidationError
 
 from app.agents import reports
 from app.analytics import analyzer
@@ -20,12 +20,20 @@ from app.dto.agent_query import ReportQuery
 from app.dto.identity import User
 
 
-def load_wb(store: str, week: date | None, user: User, now: datetime) -> dict[str, object]:
+def validate_snapshot(source: object) -> WebsiteAnalyzerSnapshot:
+    try:
+        return WebsiteAnalyzerSnapshot.model_validate(source)
+    except ValidationError as error:
+        raise RuntimeError("invalid_analyzer_source") from error
+
+
+def load_wb(store: str, week: date | None, user: User, now: datetime) -> WebsiteAnalyzerSnapshot:
     selected = week or now.date()
     selected -= timedelta(days=selected.weekday())
     if selected < WB_ANALYZER.first_week or selected > now.date():
         raise ValueError("invalid_week")
-    return analyzer.load((store,), selected, user, now=now, include_notes=False, include_current_roi=False)
+    source = analyzer.load((store,), selected, user, now=now, include_notes=False, include_current_roi=False)
+    return validate_snapshot(source)
 
 
 def project(row: WebsiteAnalyzerRow, periods: AnalyzerPeriods, *, wb: bool) -> AnalyzerProduct:
@@ -63,14 +71,14 @@ async def execute(
     assert query.store is not None
     wb = query.marketplace == "WB"
     if wb:
-        source = await run_in_threadpool(
+        snapshot = await run_in_threadpool(
             load_wb, query.store, query.week, user, datetime.now(MOSCOW_TIMEZONE)
         )
     else:
         service = request.app.state.container.yandex_analytics
         source = await run_in_threadpool(service.analyzer, (query.store,), query.week)
+        snapshot = validate_snapshot(source)
     try:
-        snapshot = WebsiteAnalyzerSnapshot.model_validate(source)
         periods = AnalyzerPeriods.model_validate(
             {
                 **snapshot.model_dump(exclude={"rows"}),
