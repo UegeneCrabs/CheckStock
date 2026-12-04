@@ -482,14 +482,7 @@ def get_stocks(api_key: str, campaign_id: int, archived: bool = False) -> list[d
 
 
 def available_quantity(stocks: list[dict]) -> int:
-
-    for stock in stocks:
-        if str(stock.get("type") or "").upper() == AVAILABLE_STOCK_TYPE:
-            try:
-                return int(stock.get("count") or 0)
-            except (TypeError, ValueError):
-                return 0
-    return 0
+    return warehouse_stock_quantities(stocks).available_for_order or 0
 
 
 def stock_by_type(stocks: list[dict]) -> dict[str, int]:
@@ -498,8 +491,8 @@ def stock_by_type(stocks: list[dict]) -> dict[str, int]:
     for stock in stocks:
         key = str(stock.get("type") or "?").upper()
         try:
-            result[key] = result.get(key, 0) + int(stock.get("count") or 0)
-        except (TypeError, ValueError):
+            result[key] = result.get(key, 0) + max(int(stock["count"]), 0)
+        except (KeyError, TypeError, ValueError):
             continue
     return result
 
@@ -510,10 +503,17 @@ def good_stock_quantity(stocks: list[dict]) -> int:
 
 def warehouse_stock_quantities(stocks: list[dict]) -> YandexWarehouseQuantities:
     quantities = stock_by_type(stocks)
-    available = quantities.get(AVAILABLE_STOCK_TYPE, 0)
-    reserved = quantities.get(FREEZE_STOCK_TYPE, 0)
+    fit = quantities.get(FIT_STOCK_TYPE)
+    available = quantities.get(AVAILABLE_STOCK_TYPE)
+    reserved = quantities.get(FREEZE_STOCK_TYPE)
+    if available is None and fit is not None and reserved is not None:
+        available = max(fit - reserved, 0)
+    if available is None and fit == 0:
+        available = 0
+    if reserved is None and fit is not None and fit == available:
+        reserved = 0
     return YandexWarehouseQuantities(
-        on_hand=max(quantities.get(FIT_STOCK_TYPE, available + reserved), 0),
+        on_hand=fit if fit is not None else (available or 0) + (reserved or 0),
         available_for_order=available,
         reserved=reserved,
     )

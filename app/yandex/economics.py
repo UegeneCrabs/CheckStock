@@ -3,8 +3,10 @@
 from collections import defaultdict
 from datetime import datetime, timedelta
 
+from app.core.constants import YANDEX_ECONOMICS
 from app.core.domain import MOSCOW_TIMEZONE
 from app.economics.wb.calculations import resolve_buyout_percent
+from app.jobs.locks import hold
 from app.repositories import unit_economics_yandex as metrics
 from app.repositories import yandex_economics as repository
 from app.repositories import yandex_source_values, yandex_storefront
@@ -566,6 +568,11 @@ def resolved_history(store, article, rows, days, *, sources=None):
 
 
 def capture_today(stores, *, today=None, only_article=None):
+    with hold(YANDEX_ECONOMICS.refresh_lock, wait=True):
+        return _capture_today(stores, today=today, only_article=only_article)
+
+
+def _capture_today(stores, *, today=None, only_article=None):
     """Save all observed inputs, including incomplete products, for today only."""
     from app.repositories import daily_economics
     from app.repositories.yandex_assortment import active_articles
@@ -576,7 +583,7 @@ def capture_today(stores, *, today=None, only_article=None):
         raise ValueError("Нельзя сохранять сегодняшние настройки задним числом.")
     count = 0
     for store in stores:
-        cache = context(store)
+        cache = context(store, include_day_inputs=False)
         day = today.isoformat()
         ads, ad_days = metrics.get_history(store, "advertising", day, day)
         orders, order_days = metrics.get_history(store, "orders", day, day)
@@ -609,58 +616,72 @@ def capture_today(stores, *, today=None, only_article=None):
 
 
 def close_days(stores, *, today=None):
-    """Refresh daily orders/ads on saved inputs; never borrow today's costs.
-
-    Incomplete days remain visible and can become complete after a source refresh
-    or a dated manual correction. Overlays survive both operations.
-    """
     from app.repositories import daily_economics
 
     today = today or datetime.now(MOSCOW_TIMEZONE).date()
     completed = 0
-    for store in stores:
-        candidates = {(r["article"], r["day"]): r for r in daily_economics.records(
-            "YANDEX MARKET", (store,), "0001-01-01", (today - timedelta(days=1)).isoformat()
-        )}
-        with daily_economics.get_connection() as conn:
-            legacy = conn.execute(
-                "SELECT article,day FROM yandex_economics_daily WHERE store_slug=? AND scheme=? AND day<?",
-                (store, shared.SCHEME, today.isoformat()),
-            ).fetchall()
-        for row in legacy:
-            identity = (row["article"], row["day"])
-            if identity not in candidates:
-                candidates[identity] = daily_economics.get(("YANDEX MARKET", store, *identity))
-        for (article, name), snapshot in repository.sources(store).items():
-            if not name.startswith("day-input:"):
-                continue
-            _, day, scheme = name.split(":")
-            if day >= today.isoformat() or scheme != shared.SCHEME or (article, day) in candidates:
-                continue
-            if snapshot["values"].get("basis") not in {"today_prices", "today_observations"}:
-                continue
-            saved = daily_economics.get(("YANDEX MARKET", store, article, day))
-            if saved:
-                candidates[article, day] = saved
-        loaded = {}
-        for (article, day), saved in candidates.items():
-            if day not in loaded:
-                loaded[day] = (metrics.get_history(store, "advertising", day, day), metrics.get_history(store, "orders", day, day))
-            (ads, ad_days), (orders, order_days) = loaded[day]
-            source = saved["source"]
-            v = dict(source["values"])
-            count = sum(int(r.get("orders_count") or 0) for r in orders if r["article"] == article) if day in order_days else v.get("orders_count")
-            cancellations = sum(int(r.get("cancel_count") or 0) for r in orders if r["article"] == article) if day in order_days else v.get("cancel_count")
-            spend = sum(float(r.get("spend") or 0) for r in ads if r["article"] == article) if day in ad_days else v.get("advertising_spend")
-            if count == v.get("orders_count") and (cancellations or 0) == (v.get("cancel_count") or 0) and spend == v.get("advertising_spend") and saved["revision"]:
-                continue
-            daily_economics.refresh_metrics(
-                ("YANDEX MARKET", store, article, day),
-                {"orders_count": count, "cancel_count": cancellations, "advertising_spend": spend},
-                {"received_at": daily_economics.now(), "orders": [r for r in orders if r["article"] == article], "advertising": [r for r in ads if r["article"] == article]},
-            )
-            completed += 1
+    with hold(YANDEX_ECONOMICS.refresh_lock, wait=True):
+        for store in stores:
+            for day in daily_economics.completed_yandex_days(store, today):
+                completed += _close_store_day(store, day.isoformat())
     return {"closed": completed}
+
+
+def _close_store_day(store: str, day: str) -> int:
+    from app.repositories import daily_economics
+
+    candidates = daily_economics.day_records(
+        "YANDEX MARKET",
+        store,
+        day,
+        compact=True,
+        inputs_only=True,
+        day_input_bases=YANDEX_ECONOMICS.day_input_bases,
+    )
+    if not candidates:
+        return 0
+    ads, ad_days = metrics.get_history(store, "advertising", day, day)
+    orders, order_days = metrics.get_history(store, "orders", day, day)
+    ads_by_article = defaultdict(list)
+    orders_by_article = defaultdict(list)
+    for row in ads:
+        ads_by_article[row["article"]].append(row)
+    for row in orders:
+        orders_by_article[row["article"]].append(row)
+    completed = 0
+    for article, saved in candidates.items():
+        values = saved["source"]["values"]
+        article_orders = orders_by_article[article]
+        article_ads = ads_by_article[article]
+        count = (
+            sum(int(row.get("orders_count") or 0) for row in article_orders)
+            if day in order_days
+            else values.get("orders_count")
+        )
+        cancellations = (
+            sum(int(row.get("cancel_count") or 0) for row in article_orders)
+            if day in order_days
+            else values.get("cancel_count")
+        )
+        spend = (
+            sum(float(row.get("spend") or 0) for row in article_ads)
+            if day in ad_days
+            else values.get("advertising_spend")
+        )
+        if (
+            count == values.get("orders_count")
+            and (cancellations or 0) == (values.get("cancel_count") or 0)
+            and spend == values.get("advertising_spend")
+            and saved["revision"]
+        ):
+            continue
+        daily_economics.refresh_metrics(
+            ("YANDEX MARKET", store, article, day),
+            {"orders_count": count, "cancel_count": cancellations, "advertising_spend": spend},
+            {"received_at": daily_economics.now(), "orders": article_orders, "advertising": article_ads},
+        )
+        completed += 1
+    return completed
 
 
 def bootstrap_1c(stores):

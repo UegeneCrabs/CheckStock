@@ -170,7 +170,11 @@ def recalculate(values: OzonCalculatorValues) -> OzonCalculatorValues:
             else values.storage_amount,
         }
     )
-    spend = clicks.amount + orders.amount if clicks.amount is not None and orders.amount is not None else None
+    spend = (
+        clicks.amount + orders.amount + other_spend
+        if clicks.amount is not None and orders.amount is not None and other_spend is not None
+        else None
+    )
     total_drr = (
         values.total_drr
         if values.total_drr_manual
@@ -190,7 +194,7 @@ def recalculate(values: OzonCalculatorValues) -> OzonCalculatorValues:
         week = values.advertising_week
         weekly_spend = week.spend if week is not None else None
         if week is not None and week.other_spend is not None:
-            weekly_spend = spend + week.other_spend if spend is not None else None
+            weekly_spend = spend
         advertising_amount = (
             advertising_per_unit(
                 weekly_spend,

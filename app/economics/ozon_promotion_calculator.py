@@ -20,14 +20,8 @@ def boost_percent(request: OzonPromotionCalculationRequest, settings: OzonBoostS
     price = request.price
     minimum = request.product.price_min_elastic
     maximum = request.product.price_max_elastic
-    limit = minimum or request.product.max_action_price
+    limit = promotion_price_limit(request.product)
     if price is None or limit is None or limit.currency != request.currency:
-        return None
-    if (
-        minimum is not None
-        and maximum is not None
-        and (minimum.currency != maximum.currency or minimum.amount < maximum.amount)
-    ):
         return None
     if price <= 0 or price > limit.amount:
         return Decimal(0)
@@ -52,7 +46,7 @@ def boost_percent(request: OzonPromotionCalculationRequest, settings: OzonBoostS
 
 
 def eligible_price(request: OzonPromotionCalculationRequest) -> bool | None:
-    limit = request.product.price_min_elastic or request.product.max_action_price
+    limit = promotion_price_limit(request.product)
     if request.price is None or limit is None or limit.currency != request.currency:
         return None
     return 0 < request.price <= limit.amount
@@ -94,16 +88,17 @@ def calculate(
     )
 
 
-def promotion_price_limit(product: OzonActionProduct, currency: str) -> OzonPromotionMoney | None:
+def promotion_price_limit(product: OzonActionProduct) -> OzonPromotionMoney | None:
     minimum, maximum = product.price_min_elastic, product.price_max_elastic
-    limits = tuple(value for value in (minimum, product.max_action_price) if value is not None)
-    if not limits or any(value.currency != currency for value in limits):
-        return None
     if (minimum is None) != (maximum is None):
         return None
-    if minimum and maximum and (minimum.currency != maximum.currency or maximum.amount > minimum.amount):
+    if (
+        minimum is not None
+        and maximum is not None
+        and (minimum.currency != maximum.currency or maximum.amount > minimum.amount)
+    ):
         return None
-    return min(limits, key=lambda value: value.amount)
+    return minimum if minimum is not None else product.max_action_price
 
 
 def calculate_table(
@@ -121,15 +116,16 @@ def calculate_table(
             values=table.values,
             prices=table.prices,
         )
-        limit = promotion_price_limit(item.product, table.currency)
+        limit = promotion_price_limit(item.product)
+        if limit is not None and limit.currency != table.currency:
+            limit = None
         result = None
         if limit and limit.currency == table.currency == OZON_PROMOTIONS.currency and limit.amount > 0:
             if limit.amount not in results:
                 at_limit = scenario.model_copy(update={"price": limit.amount})
                 results[limit.amount] = result_at_price(at_limit, price_calculator)
             result = results[limit.amount]
-        price = scenario.price
-        eligible = 0 < price <= limit.amount if limit is not None and price is not None else None
+        eligible = eligible_price(scenario)
         boost = boost_percent(scenario, settings) if eligible else None
         if eligible is False:
             boost = Decimal(0)

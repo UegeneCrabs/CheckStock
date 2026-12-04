@@ -1,7 +1,23 @@
 (function () {
     'use strict';
     function known(value) { return value != null && value !== '' && Number.isFinite(Number(value)); }
-    window.CheckStockYandexTotals = function (products, legacy) {
+    function offerDrr(advertising) {
+        var rows = advertising.filter(function (row) { return known(row.sales_spend); });
+        if (!rows.length) return null;
+        function groupDrr(costKey, baseKey, ratioKey) {
+            var spend = rows.reduce(function (s, row) { return s + Number(row[costKey]); }, 0);
+            var base = rows.reduce(function (s, row) { return s + Number(row[baseKey]); }, 0);
+            if (!spend) return [];
+            return [base > 0 && rows.every(function (row) { return known(row[ratioKey]); })
+                ? Math.round(spend / base * 10000) / 100 : null];
+        }
+        var ratios = groupDrr('sales_spend', 'sales_revenue', 'sales_drr')
+            .concat(groupDrr('impression_spend', 'impressions_order_basis', 'impressions_drr'));
+        if (ratios.includes(null)) return null;
+        return ratios.reduce(function (s, value) { return s + value; }, 0) / (ratios.length || 1);
+    }
+    window.CheckStockYandexOfferDrr = offerDrr;
+    window.CheckStockYandexTotals = function (products, legacy, splitYandex) {
         var result = {0: {title: 'Количество товаров'}};
         function articleCount(rows) {
             return new Set(rows.map(function (p) {
@@ -95,18 +111,27 @@
             var values = (p.ym_economics || {}).values || {};
             return known(values.buyout_percent) ? Number(values.buyout_percent) : p.advertising.buyout_percent;
         }
-        var adRows = products.filter(function (p) { return known(p.advertising.spend); });
-        var drrRows = products.filter(function (p) {
-            return known(p.advertising.drr_spend) && known(p.advertising.orders_amount) &&
-                (Number(p.advertising.orders_amount) === 0 || known(buyout(p)));
-        });
-        var totalSpend = drrRows.reduce(function (s, p) { return s + Number(p.advertising.drr_spend); }, 0);
-        var boughtTurnover = drrRows.reduce(function (s, p) {
-            return s + (Number(p.advertising.orders_amount) === 0 ? 0 : Number(p.advertising.orders_amount) * Number(buyout(p)) / 100);
-        }, 0);
-        metric(7, drrRows, boughtTurnover > 0 ? totalSpend / boughtTurnover * 100 : null,
-            'percent', 'ДРР: расходы на рекламу / Σ(сумма заказов после отмен × процент выкупа / 100) × 100%. Учитываются только дни, за которые есть и заказы, и реклама.',
-            function (p) { return !p.advertising.drr_coverage || !p.advertising.drr_coverage.complete; });
+        function drrPartial(p) { return !p.advertising.drr_coverage || !p.advertising.drr_coverage.complete; }
+        if (splitYandex) {
+            var splitRows = products.filter(function (p) { return known(p.advertising.sales_spend); });
+            metric(7, splitRows, offerDrr(splitRows.map(function (p) { return p.advertising; })),
+                'percent', 'Среднее ДРР групп с расходами. Расходы и оборот суммируются внутри каждой группы.',
+                drrPartial);
+            sum(27, function (p) { return p.stock.sellable; }, '', 'Доступный остаток FBS и FBY без резерва.');
+            sum(28, function (p) { return p.advertising.delivered; }, '', 'Доставлено товаров за период.',
+                function (p) { return p.advertising.drr_coverage; });
+        } else {
+            var drrRows = products.filter(function (p) {
+                return known(p.advertising.drr_spend) && known(p.advertising.orders_amount) &&
+                    (Number(p.advertising.orders_amount) === 0 || known(buyout(p)));
+            });
+            var totalSpend = drrRows.reduce(function (s, p) { return s + Number(p.advertising.drr_spend); }, 0);
+            var boughtTurnover = drrRows.reduce(function (s, p) {
+                return s + (Number(p.advertising.orders_amount) === 0 ? 0 : Number(p.advertising.orders_amount) * Number(buyout(p)) / 100);
+            }, 0);
+            metric(7, drrRows, boughtTurnover > 0 ? totalSpend / boughtTurnover * 100 : null,
+                'percent', 'Расходы на рекламу относительно оборота с учётом выкупа.', drrPartial);
+        }
         sum(8, function (p) { return p.advertising.spend; }, 'money', 'Общие расходы на рекламу.', function (p) { return p.advertising.coverage; });
         var clicks = products.filter(function (p) { return known(p.advertising.clicks) && known(p.advertising.impressions) && known(legacy ? p.advertising.click_spend : p.advertising.spend); });
         var adsPartial = function (p) { var coverage = legacy ? p.advertising.traffic_coverage : p.advertising.coverage; return !coverage || !coverage.complete; };

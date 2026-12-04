@@ -1,5 +1,7 @@
 import hashlib
-import os
+import sys
+import time
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
@@ -8,7 +10,7 @@ from app.core.constants import (
     LOCKS,
     DatabaseDialect,
 )
-from app.infrastructure.database import database_for_path
+from app.infrastructure.database import DatabaseConnection, database_for_path
 from app.repositories import core
 
 
@@ -18,10 +20,10 @@ class SyncJobBusyError(RuntimeError):
 
 
 class _PostgresLock:
-    def __init__(self, connection, key: int):
+    def __init__(self, connection: DatabaseConnection, key: int) -> None:
         self.connection, self.key = connection, key
 
-    def close(self):
+    def close(self) -> None:
         try:
             self.connection.execute("SELECT pg_advisory_unlock(?)", (self.key,))
             self.connection.commit()
@@ -33,7 +35,7 @@ def lock_digest(name: str) -> bytes:
     return hashlib.sha256((LOCKS.namespace + name).encode()).digest()
 
 
-def acquire(name: str, *, detached: bool = True):
+def acquire(name: str, *, detached: bool = True) -> _PostgresLock | BinaryIO:
     digest = lock_digest(name)
     database = database_for_path(core.DB_PATH)
     if database.dialect_name == DatabaseDialect.POSTGRESQL:
@@ -42,13 +44,12 @@ def acquire(name: str, *, detached: bool = True):
         try:
             if detached:
                 connection.detach()
-            acquired = connection.execute("SELECT pg_try_advisory_lock(?) AS acquired", (key,)).fetchone()[
-                "acquired"
-            ]
+            row = connection.execute("SELECT pg_try_advisory_lock(?) AS acquired", (key,)).fetchone()
+            acquired = bool(row and row["acquired"])
             connection.commit()
             if not acquired:
                 raise SyncJobBusyError()
-        except Exception:
+        except BaseException:
             connection.close()
             raise
         return _PostgresLock(connection, key)
@@ -65,7 +66,7 @@ def acquire_file(name: str, database_path: Path) -> BinaryIO:
         handle.flush()
     handle.seek(0)
     try:
-        if os.name == "nt":
+        if sys.platform == "win32":
             import msvcrt
 
             msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, LOCKS.file_length_bytes)
@@ -80,8 +81,15 @@ def acquire_file(name: str, database_path: Path) -> BinaryIO:
 
 
 @contextmanager
-def hold(name: str):
-    handle = acquire(name)
+def hold(name: str, *, wait: bool = False) -> Iterator[None]:
+    while True:
+        try:
+            handle = acquire(name)
+            break
+        except SyncJobBusyError:
+            if not wait:
+                raise
+            time.sleep(LOCKS.retry_seconds)
     try:
         yield
     finally:

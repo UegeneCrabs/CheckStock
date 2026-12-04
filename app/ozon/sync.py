@@ -2,6 +2,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 
 from app import db
+from app.core.constants import OZON_STOCK_SOURCE, OzonStockScheme
 from app.core.logging_config import tagged_logger
 from app.core.stores import STORES
 from app.ozon import api as ozon_api
@@ -15,7 +16,7 @@ MARKETPLACE = "OZON"
 _DB_LOCK = db.WRITE_LOCK
 
 
-SCHEMES = ("fbo", "fbs", "rfbs")
+SCHEMES = tuple(scheme.value for scheme in OzonStockScheme)
 
 
 def _store_label(store_slug: str) -> str:
@@ -208,7 +209,7 @@ def sync_all(store_slugs: tuple[str, ...] | None = None) -> dict:
             slug = future_to_slug[future]
             try:
                 report[slug]["ozon"] = {"ok": True, "count": future.result()}
-                db.record_sync_health(slug, MARKETPLACE, "stocks", True, None, _now())
+                db.record_sync_health(slug, MARKETPLACE, OZON_STOCK_SOURCE, True, None, _now())
             except Exception as e:
                 logger.exception(
                     "Ozon %s: остатки не выгружены — %s",
@@ -216,6 +217,6 @@ def sync_all(store_slugs: tuple[str, ...] | None = None) -> dict:
                     _error_message(e),
                 )
                 report[slug]["ozon"] = {"ok": False, "error": _error_message(e)}
-                db.record_sync_health(slug, MARKETPLACE, "stocks", False, _error_message(e), _now())
+                db.record_sync_health(slug, MARKETPLACE, OZON_STOCK_SOURCE, False, _error_message(e), _now())
 
     return report

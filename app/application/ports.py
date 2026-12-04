@@ -116,6 +116,7 @@ from app.dto.ozon_price_changes import (
     OzonPriceChangeReceipt,
 )
 from app.dto.ozon_prices import SellerPriceItem
+from app.dto.ozon_promotion_entry import OzonEntryOperation
 from app.dto.ozon_promotions import OzonBoostRecord, OzonBoostSave
 from app.dto.ozon_storage import StorageEvidence, StoragePeriod, StorageReportTicket, StorageStoreSnapshot
 from app.dto.spp_history import DailySppRow, HourlySppRow, SppHistoryQuery
@@ -252,6 +253,18 @@ class OzonPriceChangeClient(Protocol):
     async def price(self, article: str, product_id: int) -> SellerPriceItem: ...
 
     async def update(self, payload: OzonPriceChangePayload) -> OzonPriceChangeReceipt: ...
+
+
+class OzonPromotionEntryStore(Protocol):
+    async def create(self, operation: OzonEntryOperation) -> None: ...
+
+    async def get(self, operation_id: UUID) -> OzonEntryOperation: ...
+
+    async def history(self, store: str, article: str, user_id: int) -> tuple[OzonEntryOperation, ...]: ...
+
+    async def save(self, operation: OzonEntryOperation, *, release: bool = False) -> None: ...
+
+    async def claim(self, operation: OzonEntryOperation) -> bool: ...
 
 
 class StorageSource(Protocol):

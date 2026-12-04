@@ -4,6 +4,7 @@ import json
 from datetime import date, timedelta
 
 from app.repositories.core import WRITE_LOCK, get_connection
+from app.yandex.advertising_metrics import BREAKDOWN_SOURCE, SHELF_SOURCE
 
 MARKETPLACE = "YANDEX MARKET"
 ORDER_HISTORY_DAYS = 21
@@ -15,12 +16,21 @@ def get_snapshots(store_slug: str) -> dict[str, dict]:
             "SELECT * FROM unit_economics_yandex_snapshots WHERE store_slug=?",
             (store_slug,),
         ).fetchall()
-    result = {}
-    for row in rows:
-        snapshot = dict(row)
-        snapshot["data"] = json.loads(snapshot.pop("data_json") or "null")
-        result[snapshot["source"]] = snapshot
-    return result
+    return {row["source"]: _decode_snapshot(dict(row)) for row in rows}
+
+
+def get_snapshot(store_slug: str, source: str) -> dict:
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM unit_economics_yandex_snapshots WHERE store_slug=? AND source=?",
+            (store_slug, source),
+        ).fetchone()
+    return _decode_snapshot(dict(row)) if row else {}
+
+
+def _decode_snapshot(snapshot: dict) -> dict:
+    snapshot["data"] = json.loads(snapshot.pop("data_json") or "null")
+    return snapshot
 
 
 def save_snapshot(
@@ -98,7 +108,7 @@ def days_between(start: str, end: str) -> list[str]:
 
 
 def _replace_daily(conn, store: str, source: str, rows: list[dict], start: str, end: str, now: str):
-    if source not in {"orders", "advertising"}:
+    if source not in {"orders", "advertising", BREAKDOWN_SOURCE, SHELF_SOURCE}:
         raise ValueError("Неизвестный источник дневной истории")
     days = days_between(start, end)
     encoded = []
@@ -129,6 +139,14 @@ def save_daily(store: str, source: str, rows: list[dict], start: str, end: str, 
     """Replace only a fully downloaded window, including successful empty days."""
     with WRITE_LOCK, get_connection() as conn:
         _replace_daily(conn, store, source, rows, start, end, now)
+        conn.commit()
+
+
+def save_advertising_day(store: str, rows: list[dict], day: str, now: str) -> None:
+    """Track split coverage even when the new reports legitimately contain no rows."""
+    with WRITE_LOCK, get_connection() as conn:
+        _replace_daily(conn, store, "advertising", rows, day, day, now)
+        _replace_daily(conn, store, BREAKDOWN_SOURCE, [], day, day, now)
         conn.commit()
 
 
@@ -209,6 +227,14 @@ def get_buyout_settings(store: str) -> dict:
             (store, MARKETPLACE),
         ).fetchone()
     return dict(row) if row else {"buyout_period_days": 14, "default_buyout_percent": None}
+
+
+def buyout_window_matches(snapshot: dict, days: int) -> bool:
+    return (
+        snapshot.get("data") is not None
+        and (date.fromisoformat(snapshot["period_to"]) - date.fromisoformat(snapshot["period_from"])).days + 1
+        == days
+    )
 
 
 def save_buyout_settings(

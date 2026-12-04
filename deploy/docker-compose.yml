@@ -4,6 +4,7 @@ services:
   db:
     image: postgres:17-alpine
     restart: unless-stopped
+    shm_size: ${CHECKSTOCK_POSTGRES_SHM_SIZE:-1gb}
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-checkstock}
       POSTGRES_USER: ${POSTGRES_USER:-checkstock}

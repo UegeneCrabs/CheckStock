@@ -21,6 +21,7 @@ from app.application.ozon_limits import OzonLimitsService
 from app.application.ozon_logistics import OzonLogisticsService
 from app.application.ozon_margin_service import OzonMarginService
 from app.application.ozon_price_changes import OzonPriceChangeService
+from app.application.ozon_promotion_entry import OzonPromotionEntryService
 from app.application.ozon_promotions import OzonPromotionsService
 from app.application.ozon_related import OzonRelatedService
 from app.application.ozon_reports import OzonReportsService
@@ -35,7 +36,15 @@ from app.application.wb_standard_costs import WbStandardCostsService
 from app.application.yandex_analytics import YandexAnalyticsService
 from app.application.yandex_price_history import YandexPriceHistoryService
 from app.config import settings
-from app.core.constants import OZON_PRICE_CHANGES, OZON_PRICES, TIME, Marketplace
+from app.core.constants import (
+    OZON_PRICE_CHANGES,
+    OZON_PRICES,
+    OZON_PROMOTIONS,
+    TIME,
+    Marketplace,
+    OzonPriceSource,
+    OzonPromotionStatus,
+)
 from app.core.domain import MOSCOW_TIMEZONE
 from app.dto.google_stock_report import (
     StockTable,
@@ -46,12 +55,14 @@ from app.dto.google_stock_report import (
 from app.dto.orders import OrderPeriod
 from app.dto.ozon_buyout import OzonBuyoutEvidence
 from app.dto.ozon_economics import OzonProductsQuery
-from app.dto.ozon_logistics import ReturnsFilter
+from app.dto.ozon_logistics import LogisticsEvidence, LogisticsPeriod, ReturnsFilter
 from app.dto.ozon_price_changes import OzonPriceChangeBusyError, OzonPriceChangeEvidence
-from app.dto.ozon_prices import PriceValues
+from app.dto.ozon_prices import PriceIdentity, PriceValues, WebsiteEvidence
+from app.dto.ozon_promotion_entry import OzonEntryBusyError, OzonEntryEvidence, OzonEntryRefreshedPrices
 from app.dto.ozon_related import OzonModelProducts
 from app.dto.ozon_tariffs import OzonCategorySelection, OzonProductCategorySelection
 from app.dto.wb_hourly_prices import WbSellerPrice, WbStorefrontResult
+from app.economics.ozon_commissions import snapshot as commission_snapshot
 from app.economics.wb.prices import calculate_wallet_price
 from app.exports.project_sheet import stock_table
 from app.infrastructure.async_logistics_repository import AsyncLogisticsRepository
@@ -72,7 +83,9 @@ from app.infrastructure.ozon_history_repository import OzonHistoryRepository
 from app.infrastructure.ozon_limits_repository import OzonLimitsRepository
 from app.infrastructure.ozon_margin_repository import OzonMarginRepository
 from app.infrastructure.ozon_price_changes_repository import OzonPriceChangeRepository
+from app.infrastructure.ozon_promotion_entry_repository import OzonPromotionEntryRepository
 from app.infrastructure.ozon_reports_repository import OzonReportsRepository
+from app.infrastructure.ozon_stock_repository import OzonStockRepository
 from app.infrastructure.ozon_tariff_catalog import INDEX as OZON_TARIFF_INDEX
 from app.infrastructure.spp_history_repository import SqlAlchemySppHistoryRepository
 from app.infrastructure.stock_repository import SqlAlchemyStockUnitOfWork
@@ -95,7 +108,7 @@ from app.ozon.async_logistics import AsyncLogisticsClient
 from app.ozon.async_price_changes import AsyncPriceChangeClient
 from app.ozon.async_promotions import AsyncPromotionsClient
 from app.ozon.async_storage import AsyncStorageClient
-from app.ozon.price_normalizer import fbo_commission_observation
+from app.ozon.price_normalizer import fbo_commission_observation, seller_observation, website_observation
 from app.ozon.tokens import get_order_credentials
 from app.repositories import core
 from app.stock.inbound_supplies import build_service as build_inbound_service
@@ -236,10 +249,18 @@ def ozon_logistics_client(resources: "AsyncResources", store: str) -> AsyncLogis
 
 
 def ozon_logistics_service(resources: "AsyncResources", store: str) -> OzonLogisticsService:
+    client = ozon_logistics_client(resources, store)
+
+    async def evidence(period: LogisticsPeriod, articles: tuple[str, ...]) -> LogisticsEvidence:
+        paused = await OzonStockRepository(resources.database).paused_products((store,))
+        return await client.evidence(
+            period, articles, excluded_articles=frozenset(item.article for item in paused)
+        )
+
     return OzonLogisticsService(
         store,
         AsyncLogisticsRepository(resources.database),
-        ozon_logistics_client(resources, store).evidence,
+        evidence,
         lambda: datetime.now(UTC),
     )
 
@@ -265,7 +286,60 @@ def ozon_related_service(resources: "AsyncResources", store: str) -> OzonRelated
     async def models(articles: tuple[str, ...]) -> OzonModelProducts:
         return await resources.ozon_related.load(store, get_order_credentials(store), articles)
 
-    return OzonRelatedService(lambda: resources.catalog.ozon_products(store), models)
+    return OzonRelatedService(lambda: resources.catalog.ozon_products(store, working_only=True), models)
+
+
+def ozon_promotion_entry_service(resources: "AsyncResources", store: str) -> OzonPromotionEntryService:
+    @asynccontextmanager
+    async def lock(article: str) -> AsyncIterator[None]:
+        try:
+            async with hold(OZON_PROMOTIONS.entry_lock_prefix + store + ":" + article, resources.database):
+                yield
+        except SyncJobBusyError:
+            raise OzonEntryBusyError() from None
+
+    async def refresh(evidence: OzonEntryEvidence) -> OzonEntryRefreshedPrices:
+        now = datetime.now(UTC)
+        seller = seller_observation(evidence.prices, now)
+        websites = tuple(
+            WebsiteEvidence(
+                product_id=evidence.identity.id,
+                action_id=item.action.id,
+                source=OzonPriceSource.PRODUCTS
+                if item.status == OzonPromotionStatus.PARTICIPATING
+                else OzonPriceSource.CANDIDATES,
+                received_at=now,
+                prices=item.product.website_prices.prices_by_schema[scheme.value.upper()],
+                scheme=scheme,
+            )
+            for item in evidence.promotions.items
+            if item.product and item.product.website_prices
+            for scheme in OZON_PRICES.website_schemes
+            if scheme.value.upper() in item.product.website_prices.prices_by_schema
+        )
+        website = website_observation(
+            PriceIdentity(product_id=evidence.identity.id, offer_id=evidence.identity.offer_id), websites, now
+        )
+        commission = fbo_commission_observation(evidence.prices, now)
+        await resources.prices.save(store, (seller, website))
+        await resources.commissions.save(store, (commission,))
+        values = PriceValues.model_validate(
+            {change.field.value: change.value for change in (*seller.changes, *website.changes)}
+        )
+        return OzonEntryRefreshedPrices(
+            prices=values, commission=commission_snapshot(commission.value, values.seller_price, now)
+        )
+
+    return OzonPromotionEntryService(
+        OzonPromotionEntryRepository(resources.database),
+        AsyncPromotionsClient(resources.http, get_order_credentials(store)),
+        ozon_promotions_service(resources, store),
+        OzonCabinetRepository(resources.database).boost_settings,
+        ozon_tariff_service(resources, store).calculate,
+        lock,
+        refresh,
+        lambda: datetime.now(UTC),
+    )
 
 
 def ozon_promotions_service(resources: "AsyncResources", store: str) -> OzonPromotionsService:
@@ -273,7 +347,7 @@ def ozon_promotions_service(resources: "AsyncResources", store: str) -> OzonProm
     scope = sha256(f"{store}:{credentials.client_id}:{credentials.api_key}".encode()).hexdigest()
     return OzonPromotionsService(
         AsyncPromotionsClient(resources.http, credentials),
-        lambda: resources.catalog.ozon_products(store),
+        lambda: resources.catalog.ozon_products(store, working_only=True),
         resources.ozon_promotions_cache,
         scope,
         lambda: datetime.now(UTC),

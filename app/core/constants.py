@@ -23,6 +23,18 @@ class StockTransitKind(StrEnum):
     FBO_SHIPMENT = "fbo_shipment"
 
 
+class StockErrorCode(StrEnum):
+    INBOUND_ONLY_FULFILLMENT = "stock_fulfillment_inbound_only"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class FulfillmentPolicyConfig:
+    inbound_only: tuple[str, ...] = ("ДЕТСКИЙ МИР", "АВИТО")
+
+
+FULFILLMENT_POLICY: Final = FulfillmentPolicyConfig()
+
+
 class FboStockState(StrEnum):
     PENDING = "pending"
     ACTIVE = "active"
@@ -47,6 +59,7 @@ class FboStockAction(StrEnum):
 
 
 class FboStockErrorCode(StrEnum):
+    INBOUND_ONLY_FULFILLMENT = StockErrorCode.INBOUND_ONLY_FULFILLMENT
     INVALID_FULFILLMENT = "fbo_invalid_fulfillment"
     FULFILLMENT_REQUIRED = "fbo_fulfillment_required"
     FULFILLMENT_LOCKED = "fbo_fulfillment_locked"
@@ -231,6 +244,28 @@ class OrderScheme(StrEnum):
     FBS = "fbs"
 
 
+class OzonStockScheme(StrEnum):
+    FBO = "fbo"
+    FBS = "fbs"
+    RFBS = "rfbs"
+
+
+class OzonProductWorkState(StrEnum):
+    ACTIVE = "active"
+    NO_STOCK = "no_stock"
+    NOT_FOUND = "not_found"
+
+
+class OzonStockView(StrEnum):
+    WORKING = "working"
+    IN_STOCK = "in_stock"
+    ALL = "all"
+    OUT_OF_STOCK = "out_of_stock"
+
+
+OZON_STOCK_SOURCE: Final = "stocks"
+
+
 class OrderSyncStage(StrEnum):
     CREDENTIALS = "credentials"
     LOAD = "load"
@@ -337,6 +372,7 @@ class OzonOrdersConfig:
     retry_days: int = 7
     lock_prefix: str = "ozon-orders:"
     pending_batch_size: int = 100
+    pending_index: str = "idx_sales_order_lines_pending"
 
 
 OZON_ORDERS: Final = OzonOrdersConfig()
@@ -404,6 +440,11 @@ class OzonPromotionsConfig:
     cache_size: int = 128
     currency: str = "RUB"
     settings_scope: str = "__ozon_promotions__"
+    update_path: str = "/v1/actions/products/update"
+    entry_lock_prefix: str = "ozon-promotion-entry:"
+    entry_history_limit: int = 10
+    entry_reason_max_length: int = 1000
+    entry_write_attempts: int = 1
 
 
 OZON_PROMOTIONS: Final = OzonPromotionsConfig()
@@ -420,6 +461,55 @@ class OzonPromotionIssue(StrEnum):
     UNAVAILABLE = "unavailable"
     INCOMPLETE = "incomplete"
     TIMEOUT = "timeout"
+
+
+class OzonEntryState(StrEnum):
+    PREPARED = "prepared"
+    BLOCKED = "blocked"
+    CHECKING = "checking"
+    SENDING = "sending"
+    VERIFYING = "verifying"
+    UNCERTAIN = "uncertain"
+    SUCCEEDED = "succeeded"
+    REJECTED = "rejected"
+    CHANGED = "changed"
+    EXPIRED = "expired"
+    ALREADY = "already_participating"
+    FAILED = "failed"
+
+
+class OzonEntryIssue(StrEnum):
+    ACTION_UNAVAILABLE = "action_unavailable"
+    NOT_CANDIDATE = "not_candidate"
+    INCOMPLETE = "incomplete"
+    STOCK_UNKNOWN = "stock_unknown"
+    NO_STOCK = "no_stock"
+    QUARANTINED = "quarantined"
+    FROZEN = "frozen"
+    ENDED = "ended"
+    PRICE_UNAVAILABLE = "price_unavailable"
+    CURRENCY = "currency"
+    PRICE_LIMIT = "price_limit"
+    STOCK_REQUIRED = "stock_required"
+    STOCK_LIMIT = "stock_limit"
+    STOCK_UNSUPPORTED = "stock_unsupported"
+    ACCESS_DENIED = "access_denied"
+    UNAVAILABLE = "unavailable"
+    BUSY = "busy"
+    EXPIRED = "expired"
+    CHANGED = "changed"
+    REJECTED = "rejected"
+    WRITE_UNCERTAIN = "write_uncertain"
+    VERIFY_FAILED = "verify_failed"
+    INTERRUPTED = "interrupted"
+
+
+OZON_ENTRY_PENDING: Final = (
+    OzonEntryState.CHECKING,
+    OzonEntryState.SENDING,
+    OzonEntryState.VERIFYING,
+    OzonEntryState.UNCERTAIN,
+)
 
 
 class OzonLogisticsState(StrEnum):
@@ -912,6 +1002,70 @@ class OzonCabinetConfig:
 OZON_CABINET: Final = OzonCabinetConfig()
 
 
+class OzonBuyoutStage(StrEnum):
+    PRODUCT_PRIMARY = "product_primary"
+    PRODUCT_BACKUP = "product_backup"
+    CATEGORY_PRIMARY = "category_primary"
+    CATEGORY_BACKUP = "category_backup"
+    CABINET_DEFAULT = "cabinet_default"
+    MISSING = "missing"
+
+
+class OzonCancellationStage(StrEnum):
+    BEFORE_DELIVERY = "before_delivery"
+    AFTER_HANDOFF = "after_handoff"
+    UNKNOWN = "unknown"
+
+
+class OzonCancellationEvidence(StrEnum):
+    VERIFIED_EVENT = "verified_event"
+    FBS_MARKER_AND_ACCEPTANCE = "fbs_marker_and_acceptance"
+    FBS_MARKER_AND_RETURN = "fbs_marker_and_return"
+    FBS_MARKER_UNCONFIRMED = "fbs_marker_unconfirmed"
+    ABSENT = "absent"
+
+
+class OzonUnifiedBuyoutIssue(StrEnum):
+    ORDER_DAYS_MISSING = "order_days_missing"
+    ORDER_CONFLICT = "order_conflict"
+    CANCELLATION_STAGE_UNKNOWN = "cancellation_stage_unknown"
+    RETURNS_INCOMPLETE = "returns_incomplete"
+    RETURN_UNMATCHED = "return_unmatched"
+    RETURN_CONFLICT = "return_conflict"
+    RETURNS_EXCEED_DELIVERED = "returns_exceed_delivered"
+    CATEGORIES_INCOMPLETE = "categories_incomplete"
+    CATEGORY_UNKNOWN = "category_unknown"
+    MINIMUM_DELIVERIES = "minimum_deliveries"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OzonUnifiedBuyoutConfig:
+    formula_version: int = 3
+    backup_period_days: int = 60
+    minimum_delivered_units: int = 10
+    file_format_version: int = 1
+    capture_interval: float = 0.8
+    cancellation_return_type: str = "Cancellation"
+    in_transit_statuses: frozenset[str] = frozenset(
+        {
+            "acceptance_in_progress",
+            "arbitration",
+            "awaiting_approve",
+            "awaiting_deliver",
+            "awaiting_packaging",
+            "awaiting_passport_data",
+            "awaiting_registration",
+            "client_arbitration",
+            "delivering",
+            "driver_pickup",
+            "sent_by_seller",
+        }
+    )
+
+
+OZON_UNIFIED_BUYOUT: Final = OzonUnifiedBuyoutConfig()
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OzonStockAnalyticsConfig:
     path: str = "/v1/analytics/stocks"
@@ -1131,6 +1285,7 @@ class OzonApiLimitsConfig:
     aggregate_budget_scope_prefix: str = "aggregate-budget:v1:"
     budget_cleanup_scope: str = "budget-cleanup"
     budget_retention_days: int = 30
+    budget_store_time_index: str = "idx_ozon_budget_store_time"
     legacy_batch_size: int = 400
     seller_scope_prefix: str = "seller:"
     method_scope_prefix: str = "seller-method:"
@@ -1416,6 +1571,7 @@ class LockConfig:
     postgres_byte_order: Literal["little", "big"] = "big"
     file_length_bytes: int = 1
     initialization_name: str = "application_initialization"
+    background_indexes_name: str = "background_query_indexes"
     retry_seconds: float = 1.0
 
 
@@ -2357,6 +2513,17 @@ class UiAuthConstants:
 UI_AUTH: Final = UiAuthConstants()
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class UiEconomicsConstants:
+    proxy_prefix: str = "/static/checkstock-ui"
+    ozon_path: str = "/api/unit-economics-1c/ozon"
+    context_path: str = "/api/ui/context"
+    comments_path: str = "/api/unit-economics-1c/product-comments/OZON"
+
+
+UI_ECONOMICS: Final = UiEconomicsConstants()
+
+
 class UiAuthError(StrEnum):
     AUTH_REQUIRED = "auth_required"
     INVALID_CREDENTIALS = "invalid_credentials"
@@ -2384,6 +2551,7 @@ class WebErrorCode(StrEnum):
     INVALID_PRICE_CALCULATION = "invalid_price_calculation"
     INVALID_CALCULATOR_SCENARIO = "invalid_calculator_scenario"
     OZON_CATEGORY_UNAVAILABLE = "ozon_category_unavailable"
+    OZON_PRODUCT_NO_STOCK = "ozon_product_no_stock"
     OZON_RELATED_UNAVAILABLE = "ozon_related_unavailable"
     OZON_PROMOTIONS_UNAVAILABLE = "ozon_promotions_unavailable"
     OZON_PROMOTIONS_ACCESS_DENIED = "ozon_promotions_access_denied"
@@ -2555,6 +2723,17 @@ class WebConstants:
 
 
 WEB: Final = WebConstants()
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class YandexEconomicsConfig:
+    refresh_lock: str = "yandex-economics-observations"
+    day_input_bases: frozenset[str] = frozenset({"today_prices", "today_observations"})
+    day_sources_index: str = "idx_yandex_economics_sources_store_source"
+    daily_index: str = "idx_yandex_economics_daily_store_day"
+
+
+YANDEX_ECONOMICS: Final = YandexEconomicsConfig()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

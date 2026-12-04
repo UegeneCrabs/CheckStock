@@ -5,14 +5,20 @@ from app.dto.orders import OzonArticleIndex, OzonCatalogArticle
 from app.dto.ozon_related import OzonRelatedItem, OzonRelatedProducts
 from app.infrastructure.async_database import AsyncDatabase, table_for
 from app.infrastructure.orm import StockItemRecord
+from app.infrastructure.ozon_stock_repository import OzonStockRepository
 
 
 class AsyncCatalogRepository:
     def __init__(self, database: AsyncDatabase):
         self.database = database
 
-    async def ozon_products(self, store_slug: str) -> OzonRelatedProducts:
+    async def ozon_products(self, store_slug: str, *, working_only: bool = False) -> OzonRelatedProducts:
         table = table_for(StockItemRecord)
+        paused = (
+            {item.article for item in await OzonStockRepository(self.database).paused_products((store_slug,))}
+            if working_only
+            else set()
+        )
         async with self.database.transaction() as connection:
             rows = await connection.execute(
                 select(table.c.article, table.c.name, table.c.image_url)
@@ -25,7 +31,11 @@ class AsyncCatalogRepository:
                 .order_by(table.c.name, table.c.article)
             )
             return OzonRelatedProducts(
-                items=tuple(OzonRelatedItem.model_validate(row) for row in rows.mappings())
+                items=tuple(
+                    OzonRelatedItem.model_validate(row)
+                    for row in rows.mappings()
+                    if row.article not in paused
+                )
             )
 
     async def get_ozon_articles(self, store_slug: str) -> OzonArticleIndex:

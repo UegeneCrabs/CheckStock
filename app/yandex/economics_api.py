@@ -199,7 +199,7 @@ def refresh_store(store):
         return {"updated": 0, "missing": {}, **selection}
     refresh_seller_prices(store, articles=articles)
     campaigns, _ = store_campaigns(store, tokens.get_api_key(store))
-    cache, groups, errors = context(store), defaultdict(list), {}
+    cache, groups, errors = context(store, include_day_inputs=False), defaultdict(list), {}
     for article in sorted(articles):
         for scheme in (shared.SCHEME,):
             values = effective(store, article, scheme, state_cache=cache)["values"]

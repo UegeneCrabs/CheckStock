@@ -18,10 +18,12 @@ from app.infrastructure import ozon_logistics_orm as ozon_logistics_orm
 from app.infrastructure import ozon_margin_orm as ozon_margin_orm
 from app.infrastructure import ozon_price_changes_orm as ozon_price_changes_orm
 from app.infrastructure import ozon_prices_orm as ozon_prices_orm
+from app.infrastructure import ozon_promotion_entry_orm as ozon_promotion_entry_orm
 from app.infrastructure import ozon_storage_orm as ozon_storage_orm
 from app.infrastructure import wb_standard_costs_orm as wb_standard_costs_orm
 from app.infrastructure import yandex_analytics_orm as yandex_analytics_orm
 from app.infrastructure import yandex_economics_orm as yandex_economics_orm
+from app.infrastructure.background_indexes import ensure_background_indexes
 from app.infrastructure.database import Database, DatabaseConnection, database_for_path
 from app.infrastructure.orm import FulfillmentRecord, OrmBase, StockItemRecord
 from app.infrastructure.ozon_source_revisions import migrate_source_revisions
@@ -47,6 +49,7 @@ def init_db() -> None:
     _migrate_ozon_price_change_reservations(database)
     migrate_order_warehouses(database)
     _migrate_ozon_funnel_metrics(database)
+    ensure_background_indexes(database)
     _migrate_ephemerides_applied_goals(database)
     _migrate_marketplace_warehouse_quantities(database)
     _migrate_wb_hourly_spp_percent(database)

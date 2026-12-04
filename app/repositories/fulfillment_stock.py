@@ -1,6 +1,6 @@
 import hashlib
 
-from app.core.constants import Marketplace
+from app.core.constants import OZON_STOCK_SOURCE, Marketplace
 from app.core.domain import DEFAULT_MARKETPLACE
 from app.core.errors import StockValidationError
 from app.core.export_journal import diagnostic
@@ -124,6 +124,8 @@ def record_sync_health(
         """,
         (store_slug, marketplace, scope, 1 if ok else 0, error, checked_at),
     )
+    if marketplace == Marketplace.OZON and scope == OZON_STOCK_SOURCE:
+        advance_store_revision_sync(conn, store_slug)
     conn.commit()
     conn.close()
     if not ok:

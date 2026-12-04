@@ -1,0 +1,174 @@
+.content:has(> .ozon-economics) {
+    width: 100%;
+    max-width: none;
+    padding: 0;
+}
+
+.app-shell > .workspace:has(.ozon-economics) {
+    box-sizing: border-box;
+    height: 100dvh;
+    min-height: 100dvh;
+}
+
+.content .ozon-economics {
+    box-sizing: border-box;
+    min-width: 0;
+    width: 100%;
+    height: calc(100dvh - var(--app-header-height));
+}
+.content .ozon-economics:has(.uec-page) { overflow-y: auto; }
+
+.ozon-skeleton {
+    display: grid;
+    gap: 12px;
+    min-width: 36px;
+    padding: 4px 0;
+}
+
+.ozon-skeleton i {
+    width: 100%;
+    min-height: 14px;
+    border-radius: 6px;
+    background: linear-gradient(100deg, #e8edf4 25%, #f6f8fb 47%, #e8edf4 70%);
+    background-size: 220% 100%;
+    animation: ozon-skeleton 1.45s ease-in-out infinite;
+}
+
+@keyframes ozon-skeleton {
+    from { background-position: 100% 0; }
+    to { background-position: -100% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ozon-skeleton i { animation: none; }
+}
+
+.ozon-error,
+.ozon-warning {
+    color: #a63833;
+}
+
+.ozon-error {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    margin: 8px 0;
+}
+
+.ozon-warning,
+.ozon-partial { font-size: 12px; }
+.ozon-partial { color: #9b6a0e; }
+.ozon-fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.ozon-sort,
+.ozon-filter {
+    border: 0;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    padding: 0 3px;
+}
+.ozon-sort:disabled,
+.ozon-filter:disabled { cursor: default; opacity: .65; }
+.ozon-filter-input { width: 100%; }
+.ozon-economics .ue1c-subhead-row th { position: relative; }
+.ozon-economics .ue1c-column-resize { touch-action: none; }
+.ozon-economics .ue1c-table-wrap { overflow: auto; }
+
+.ozon-economics .ozon-drawer {
+    border: 0;
+    color: inherit;
+    max-width: min(100vw, 920px);
+    max-height: calc(100dvh - var(--app-header-height));
+    margin: 0 0 0 auto;
+    padding: 0;
+    inset: var(--app-header-height) 0 0 auto;
+}
+.ozon-drawer::backdrop { background: rgb(15 23 42 / 42%); }
+.ozon-calculator-help { margin: auto; }
+.ozon-calculator-help .ue1c-close { float: right; }
+.ozon-economics .ozon-drawer .ue1c-drawer-head {
+    grid-template-columns: 52px minmax(0, 1fr) 34px;
+}
+.ozon-drawer .ozon-price-save-history { margin-inline: 16px; }
+
+.ozon-drawer .ue1c-drawer-tabs { flex-wrap: wrap; }
+.ozon-drawer .ue1c-drawer-body > [hidden] { display: none; }
+.ozon-drawer .ue1c-drawer-body { padding: 16px; }
+.ozon-drawer .ue1c-drawer-body .ue1c-calculator-results { align-content: start; }
+
+.ozon-inline,
+.ozon-extra {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin: 12px 0;
+}
+.ozon-inline label,
+.ozon-extra label { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ozon-inline input,
+.ozon-extra input { max-width: 125px; }
+.ozon-extra select { max-width: min(100%, 390px); }
+.ozon-inline input,
+.ozon-inline select,
+.ozon-extra input,
+.ozon-extra select,
+.ozon-filter-input {
+    color: inherit;
+    background: var(--surface, #fff);
+    border: 1px solid var(--border, #d6dfeb);
+    padding: 6px;
+    border-radius: 6px;
+}
+.ozon-preview,
+.ozon-operation { margin: 10px 0; }
+.ozon-price-form { padding: 0 16px 16px; overflow: auto; }
+.ozon-price-form > label { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+.ozon-preview { padding: 12px; border: 1px solid var(--border, #d6dfeb); border-radius: 9px; }
+.ozon-detail-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ozon-detail-table td,
+.ozon-detail-table th,
+.ozon-preview td,
+.ozon-preview th { padding: 6px; text-align: left; border-bottom: 1px solid var(--border, #d6dfeb); }
+.ozon-chart { width: 100%; height: auto; display: block; }
+.ozon-chart-values { display: flex; flex-wrap: wrap; gap: 5px 14px; padding: 8px 12px; font-size: 11px; }
+.ozon-history .ue1c-chart-card > details,
+.ozon-history .ue1c-chart-card > p { margin-block: 8px; }
+.ozon-related { padding: 0; list-style: none; }
+.ozon-related li { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
+.ozon-promotion-timeline { margin: 12px 0; }
+.ozon-promotion-timeline button {
+    width: 100%;
+    display: grid;
+    grid-template-columns: minmax(100px, 30%) 1fr;
+    align-items: center;
+    text-align: left;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+}
+.ozon-promotion-timeline i { height: 8px; border-radius: 8px; background: #a0acc0; }
+.ozon-promotion-timeline i.candidate { background: #1683ec; }
+.ozon-promotion-timeline i.participating { background: #329b70; }
+
+@media (max-width: 680px) {
+    .content .ozon-economics { padding-top: 10px; }
+    .ozon-economics .ozon-drawer { width: 100%; inset: 0; max-height: 100dvh; }
+    .ozon-drawer .ue1c-drawer-body { padding: 10px; }
+    .ozon-drawer .ozon-detail-table { display: block; overflow-x: auto; }
+}
+
+.ozon-comment-filter.tf-popover {
+    inset: 0 auto auto 0;
+    margin: 0;
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
+    text-align: left;
+    text-transform: none;
+    font-weight: 400;
+    letter-spacing: normal;
+}
+.ozon-comment-filter.tf-popover:not(:popover-open) { display: none; }

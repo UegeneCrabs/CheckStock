@@ -33,7 +33,7 @@
 <!-- endtemplate -->
 
 <!-- template: hourly-d-table -->
-<section class="ue1cs-field-group ue1cs-hourly-d"><div class="ue1cs-field-group-head"><strong>Коэф D по часам</strong><span>Для анализатора WB: ТО прогноз = ТО факт × D. Коэффициент действует с указанного часа до следующего по московскому времени. С 00:00 до 07:59 используется D = 1.</span></div><table><thead><tr><th scope="col">Время (МСК)</th><th scope="col">Коэф D</th></tr></thead><tbody>{{{rows}}}</tbody></table></section>
+<section class="ue1cs-field-group ue1cs-hourly-d"><div class="ue1cs-field-group-head"><strong>Коэф D по часам</strong><span>Для анализатора WB: ТО прогноз = ТО факт / D. При D = 0 прогноз неизвестен. Коэффициент действует с указанного часа до следующего по московскому времени. С 00:00 до 07:59 используется D = 1.</span></div><table><thead><tr><th scope="col">Время (МСК)</th><th scope="col">Коэф D</th></tr></thead><tbody>{{{rows}}}</tbody></table></section>
 <!-- endtemplate -->
 
 <!-- template: hourly-d-row -->

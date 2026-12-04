@@ -41,6 +41,7 @@ window.OzonPromotionsUI = (() => {
         const context = () => calculationContext(root, session);
         session.table = window.OzonPromotionTable.mount(root, {
             context,
+            product,
             currency: product.price?.seller_price?.currency || 'RUB',
             reload: () => load(root, session),
         });

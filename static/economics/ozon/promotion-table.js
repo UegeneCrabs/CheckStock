@@ -154,11 +154,13 @@ window.OzonPromotionTable = (() => {
             timer = setTimeout(async () => {
                 try {
                     for (let index = 0; index < items.length; index += batchSize) {
-                        const response = await fetch('/api/unit-economics-1c/ozon/promotions/table', {
+                        const query = new URLSearchParams({ store: options.product.store_slug, article: options.product.article });
+                        const response = await fetch('/api/unit-economics-1c/ozon/promotions/table?' + query, {
                             method: 'POST', signal,
                             headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Requested-With': 'fetch' },
                             body: JSON.stringify({ ...context, items: items.slice(index, index + batchSize), currency: options.currency }),
                         });
+                        if (response.status === 409) throw new Error('Работа с товаром приостановлена до появления остатка.');
                         if (!response.ok || response.redirected) throw new Error();
                         const values = await response.json();
                         if (signal.aborted) return;
@@ -166,7 +168,7 @@ window.OzonPromotionTable = (() => {
                     }
                 } catch (error) {
                     if (signal.aborted) return;
-                    status.append(node('span', 'Не удалось рассчитать показатели. '), button('Пересчитать', () => {
+                    status.append(node('span', (error.message || 'Не удалось рассчитать показатели.') + ' '), button('Пересчитать', () => {
                         status.replaceChildren();
                         refresh(options.context(), true);
                     }));

@@ -40,6 +40,7 @@ from app.infrastructure.orm import (
 )
 from app.infrastructure.ozon_list_revision import advance_store_revision_sync
 from app.stock.catalog_identity import display_barcode
+from app.stock.fulfillment_policy import require_outbound_fulfillment
 
 
 class SqlAlchemyStockRepository:
@@ -102,6 +103,8 @@ class SqlAlchemyStockRepository:
         return StockQuantity(record.quantity if record else 0)
 
     def increment(self, command: StockIncrement) -> None:
+        if command.quantity < 0:
+            require_outbound_fulfillment(command.fulfillment)
         if command.marketplace == Marketplace.OZON:
             self.ozon_stores_changed.add(command.store_slug)
         query = StockQuantityQuery(
@@ -361,6 +364,7 @@ class SqlAlchemyStockRepository:
             raise StockValidationError("Перемещение не найдено")
         if batch.kind == FBO_STOCK.batch_kind:
             raise StockValidationError(FboStockErrorCode.MANUAL_DISABLED)
+        require_outbound_fulfillment(batch.to_fulfillment)
         if batch.status not in {"received", "partial"}:
             raise StockValidationError("В партии нет принятого товара для возврата в путь")
 

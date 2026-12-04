@@ -34,6 +34,7 @@ TARGET_NAMESPACE = "ozon.reports.target_price.v1"
 FULL_NAMESPACE = "ozon.products.full.v1"
 DETAIL_NAMESPACE = "ozon.product.detail.v1"
 LIST_NAMESPACE = "ozon.products.list.v1"
+METRICS_NAMESPACE = "ozon.products.metrics.v1"
 HISTORY_NAMESPACE = "ozon.history.v1"
 PROFIT_NAMESPACE = "ozon.reports.unit_profit.v1"
 _history_adapter = TypeAdapter(OzonHistory)
@@ -467,7 +468,8 @@ class OzonListCache:
                     adapter,
                     model,
                     level,
-                    threaded_json=self.threaded_json and namespace in (FULL_NAMESPACE, LIST_NAMESPACE),
+                    threaded_json=self.threaded_json
+                    and namespace in (FULL_NAMESPACE, LIST_NAMESPACE, METRICS_NAMESPACE),
                 )
                 if namespace == FULL_NAMESPACE:
                     encoded = encoded.for_cache(self.identity_limit)
@@ -491,7 +493,11 @@ class OzonListCache:
             if self.today() != day:
                 raise CacheInvalidated
             cache_state(
-                {LIST_NAMESPACE: "product_list", TARGET_NAMESPACE: "target_price"}.get(namespace, "products"),
+                {
+                    LIST_NAMESPACE: "product_list",
+                    METRICS_NAMESPACE: "product_metrics",
+                    TARGET_NAMESPACE: "target_price",
+                }.get(namespace, "products"),
                 result.state if cache.limits.ttl else CacheState.BYPASS,
             )
             return result

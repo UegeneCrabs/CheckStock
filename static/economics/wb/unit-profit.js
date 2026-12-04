@@ -290,6 +290,10 @@
             group.columns.forEach(function (column) {
                 if (column.help) column.help = column.help.replace(/WB/g, 'ЯМ');
                 if (column.key === 'stock_fbo') column.label = 'FBY';
+                if (column.key === 'drr') {
+                    column.label = 'Общий ДРР';
+                    column.help = 'Среднее по группам с расходами. Буст продаж — по доставкам с бустом, буст показов — по обороту с учётом выкупа.';
+                }
             });
         });
     }
@@ -786,6 +790,9 @@
             : total.advertising_spend
               ? (config.marketplace === 'YM' ? null : 100)
               : 0;
+        if (config.marketplace === 'YM') {
+            total.drr = window.CheckStockYandexOfferDrr(rows.map(function (row) { return row.advertising_drr || {}; }));
+        }
         if (config.marketplace === 'OZON') {
             var buyoutRows = rows.filter(function (row) { return row.buyout_percent != null && row.buyout_orders_count != null; });
             var buyoutWeight = buyoutRows.reduce(function (sum, row) { return sum + Number(row.buyout_orders_count); }, 0);

@@ -89,7 +89,9 @@ def calculate_row(row, state, cabinet, saved, weekly, *, overrides=None):
     roi = product.get("target_roi_percent", cabinet_roi)
     notes = []
     if not weekly["complete"]:
-        notes.append(f"Заказы и реклама загружены за {weekly['days']} из 7 дней.")
+        notes.append(f"Разбивка рекламы загружена за {weekly['days']} из 7 дней.")
+        if weekly["missing_orders_dates"]:
+            notes.append("Не загружены заказы за " + ", ".join(weekly["missing_orders_dates"]) + ".")
     if not row["margin_complete"]:
         notes.append("История прибыли неполная: " + ", ".join(row["margin_missing_days"]))
     if state.get("tariff", {}).get("approximate"):

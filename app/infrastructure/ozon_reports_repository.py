@@ -31,6 +31,7 @@ from app.infrastructure.orm import (
 from app.infrastructure.ozon_economics_repository import OzonEconomicsRepository
 from app.infrastructure.ozon_list_revision import advance_store_revision
 from app.infrastructure.ozon_product_scope import OzonProductKeys, product_key_filters
+from app.infrastructure.ozon_stock_repository import OzonStockRepository
 
 
 class OzonReportsRepository:
@@ -39,6 +40,10 @@ class OzonReportsRepository:
         self.inbound = inbound
 
     async def catalog(self, stores: tuple[str, ...]) -> tuple[OzonReportCatalogItem, ...]:
+        paused = {
+            (item.store_slug, item.article)
+            for item in await OzonStockRepository(self.database).paused_products(stores)
+        }
         catalog = table_for(StockItemRecord)
         source = table_for(UnitEconomics1CSourceValueRecord)
         async with self.database.transaction() as connection:
@@ -60,6 +65,7 @@ class OzonReportsRepository:
             return tuple(
                 OzonReportCatalogItem(**row, store_name=str(STORES[row["store_slug"]]["name"]))
                 for row in rows.mappings()
+                if (row.store_slug, row.article) not in paused
             )
 
     async def has_product(self, store: str, article: str) -> bool:
@@ -95,20 +101,11 @@ class OzonReportsRepository:
             turnover_source=source,
         )
         turnover = source.view(request)
-        catalog = table_for(StockItemRecord)
+        identities = tuple(
+            OzonReportIdentity(store_slug=product.store_slug, article=product.article)
+            for product in products.products
+        )
         async with self.database.transaction() as connection:
-            identities = tuple(
-                OzonReportIdentity.model_validate(row)
-                for row in (
-                    await connection.execute(
-                        select(catalog.c.store_slug, catalog.c.article).where(
-                            catalog.c.marketplace == Marketplace.OZON,
-                            catalog.c.store_slug.in_(stores),
-                            catalog.c.is_service == 0,
-                        )
-                    )
-                ).mappings()
-            )
             stocked: set[tuple[str, str]] = set()
             for model in (MarketplaceStockDailyHistoryRecord, FulfillmentStockDailyHistoryRecord):
                 table = table_for(model)

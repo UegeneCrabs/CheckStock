@@ -396,6 +396,7 @@ class Settings(BaseModel):
     )
     ozon_promotions_cache_seconds: int = Field(default=300, ge=0)
     ozon_promotions_timeout_seconds: int = Field(default=60, ge=1)
+    ozon_promotion_entry_preview_seconds: int = Field(default=180, ge=10)
     ozon_price_change_preview_seconds: int = Field(default=180, ge=10)
     ozon_price_change_verify_attempts: int = Field(default=3, ge=1, le=10)
     ozon_price_change_verify_interval_seconds: float = Field(default=2, ge=0, le=30)

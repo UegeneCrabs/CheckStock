@@ -12,10 +12,11 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.access import auth
 from app.config import settings
-from app.core.constants import UI_AUTH, HTTPMethod, HTTPStatus, UiAuthError
+from app.core.constants import UI_AUTH, UI_ECONOMICS, HTTPMethod, HTTPStatus, UiAuthError
 from app.core.logging_config import new_request_id, request_id_context, tagged_logger
 from app.dto.identity import SessionToken
 from app.dto.ui import UiSessionError
+from app.web.routers.ui_auth import session_token as ui_session_token
 
 PUBLIC_PATHS = {"/healthz", "/readyz", "/login", "/logout"}
 QUIET_PATH_PREFIXES = ("/static/",)
@@ -32,6 +33,23 @@ class AuthenticationMiddleware:
             return
         request = Request(scope, receive)
         path = request.url.path
+        origin = settings.ui_origin
+        ui_host = origin is not None and request.headers.getlist("host") == [urlsplit(origin).netloc]
+        via_ui_proxy = path.startswith(f"{UI_ECONOMICS.proxy_prefix}/api/")
+        if via_ui_proxy:
+            path = path.removeprefix(UI_ECONOMICS.proxy_prefix)
+        is_ui_economics = path in (
+            UI_ECONOMICS.context_path,
+            UI_ECONOMICS.comments_path,
+            UI_ECONOMICS.ozon_path,
+        ) or path.startswith(f"{UI_ECONOMICS.ozon_path}/")
+        if via_ui_proxy and not (ui_host and is_ui_economics):
+            await JSONResponse(
+                {"detail": UiAuthError.NOT_FOUND},
+                status_code=HTTPStatus.NOT_FOUND,
+                headers={"Cache-Control": "no-store"},
+            )(scope, receive, send)
+            return
 
         async def forward(control: str | None = None) -> None:
             async def send_with_policy(message: Message) -> None:
@@ -42,12 +60,7 @@ class AuthenticationMiddleware:
             await self.app(scope, receive, send_with_policy if control else send)
 
         if path == UI_AUTH.prefix or path.startswith(f"{UI_AUTH.prefix}/"):
-            origin = settings.ui_origin
-            if (
-                path not in UI_AUTH.paths
-                or origin is None
-                or request.headers.getlist("host") != [urlsplit(origin).netloc]
-            ):
+            if path not in UI_AUTH.paths or not ui_host:
                 error = UiSessionError(detail=UiAuthError.NOT_FOUND)
                 response = JSONResponse(error.model_dump(mode="json"), status_code=HTTPStatus.NOT_FOUND)
             elif request.method == HTTPMethod.POST and request.headers.getlist("origin") != [origin]:
@@ -77,14 +90,31 @@ class AuthenticationMiddleware:
             await forward("no-store")
             return
         if path in PUBLIC_PATHS or path.startswith("/static/"):
+            request.state.user = None
             await forward()
             return
-        try:
-            token = SessionToken(value=request.cookies.get(auth.SESSION_COOKIE, ""))
-        except ValidationError:
-            user = None
+        use_ui_session = ui_host and is_ui_economics
+        if use_ui_session:
+            if request.method not in (HTTPMethod.GET, HTTPMethod.HEAD, HTTPMethod.OPTIONS) and (
+                request.headers.getlist("origin") != [origin]
+            ):
+                await JSONResponse(
+                    {"detail": UiAuthError.INVALID_ORIGIN},
+                    status_code=HTTPStatus.FORBIDDEN,
+                    headers={"Cache-Control": "no-store"},
+                )(scope, receive, send)
+                return
+            token = ui_session_token(request)
         else:
-            user = await run_in_threadpool(request.app.state.container.identity.user_for_token, token)
+            try:
+                token = SessionToken(value=request.cookies.get(auth.SESSION_COOKIE, ""))
+            except ValidationError:
+                token = None
+        user = (
+            await run_in_threadpool(request.app.state.container.identity.user_for_token, token)
+            if token
+            else None
+        )
         request.state.user = user
         if user is None or not user.is_active:
             wants_json = (
@@ -92,13 +122,19 @@ class AuthenticationMiddleware:
                 or request.headers.get("x-requested-with") == "fetch"
             )
             denied: Response
-            if wants_json or request.method != "GET":
-                denied = JSONResponse({"ok": False, "error": "Требуется вход в систему"}, status_code=401)
+            if use_ui_session or wants_json or request.method != "GET":
+                denied = JSONResponse(
+                    {"ok": False, "error": "Требуется вход в систему"},
+                    status_code=401,
+                    headers={"Cache-Control": "no-store"} if use_ui_session else None,
+                )
             else:
                 denied = RedirectResponse("/login", status_code=303)
             await denied(scope, receive, send)
             return
-        private = path.startswith(
+        if via_ui_proxy:
+            scope = {**scope, "path": path}
+        private = use_ui_session or path.startswith(
             (
                 "/analytics/",
                 "/api/analytics/",

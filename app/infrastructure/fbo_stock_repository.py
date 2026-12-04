@@ -48,6 +48,7 @@ from app.infrastructure.orm import (
 )
 from app.infrastructure.ozon_list_revision import advance_store_revision
 from app.stock.fbo_availability import movement_availability
+from app.stock.fulfillment_policy import can_dispatch_from, outbound_fulfillments
 
 MOVEMENTS = table_for(FboSupplyMovementRecord)
 LINKS = table_for(FboSupplyBatchRecord)
@@ -107,7 +108,7 @@ class FboStockRepository:
                 ),
                 legacy=evidence.legacy,
                 linked_batch_ids=tuple(linked),
-                fulfillments=evidence.fulfillments,
+                fulfillments=outbound_fulfillments(evidence.fulfillments),
                 supply_refreshing=bool(sync and sync.status == "running"),
                 supply_last_attempt=sync.last_attempt if sync else None,
             )
@@ -328,6 +329,8 @@ class FboStockUnitOfWork:
 
     async def _stock_delta(self, allocation: FboAllocation, quantity: int, now: str) -> None:
         if quantity < 0:
+            if not can_dispatch_from(allocation.fulfillment):
+                raise FboStockError(FboStockErrorCode.INBOUND_ONLY_FULFILLMENT)
             changed = await self.connection.scalar(
                 update(STOCK)
                 .where(

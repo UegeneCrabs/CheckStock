@@ -3,8 +3,9 @@
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timedelta
+from typing import Any
 
-from app.core.constants import InboundAvailability
+from app.core.constants import OZON_STOCK_SOURCE, InboundAvailability
 from app.core.domain import MOSCOW_TIMEZONE
 from app.core.stores import STORES
 from app.dto.inbound_supplies import InboundSnapshot
@@ -33,11 +34,12 @@ def load_products(
     include_legacy_metrics: bool = True,
     fulfillment_totals: Mapping[tuple[str, str], int] | None = None,
     selected: OzonProductKeys | None = None,
-) -> list[dict]:
+    excluded: OzonProductKeys = frozenset(),
+) -> list[dict[str, Any]]:
     today = today or datetime.now(MOSCOW_TIMEZONE).date()
     period_to = period_to or today - timedelta(days=1)
     period_from = period_from or period_to - timedelta(days=6)
-    products: list[dict] = []
+    products: list[dict[str, Any]] = []
     health = unit_economics_data_errors.source_states(store_slugs, MARKETPLACE)
     if article:
         requested = frozenset((store, article) for store in store_slugs)
@@ -111,10 +113,12 @@ def load_products(
             if inbound_snapshots is not None
             else stock_sheet_inbound.load(slug, MARKETPLACE, aliases)
         )
-        stock_source = health.get(slug, {}).get("stocks") or {}
+        stock_source = health.get(slug, {}).get(OZON_STOCK_SOURCE) or {}
         source_error = (health.get(slug, {}).get("unit_economics_1c_source") or {}).get("error")
         for item in catalog:
             sku = str(item["article"])
+            if (slug, sku) in excluded:
+                continue
             quantities = stock_quantities(
                 OzonStockEvidence.model_validate(
                     {

@@ -13,6 +13,7 @@ from app.dto.ozon_prices import (
     WebsiteEvidence,
 )
 from app.infrastructure.async_resources import AsyncResources
+from app.infrastructure.ozon_stock_repository import OzonStockRepository
 from app.jobs import async_locks
 from app.ozon import tokens
 from app.ozon.async_prices import AsyncPricesClient
@@ -29,6 +30,8 @@ logger = tagged_logger(__name__, "economics", "ozon", "ozon_prices")
 async def website_observations(
     client: AsyncPricesClient, identities: tuple[PriceIdentity, ...]
 ) -> tuple[PriceObservation, ...]:
+    if not identities:
+        return ()
     actions = await client.action_ids()
     evidence: dict[int, list[WebsiteEvidence]] = {item.product_id: [] for item in identities}
     candidates = set(evidence)
@@ -81,19 +84,27 @@ async def sync_store(store: str, resources: AsyncResources) -> PriceSyncResult:
         closed = await repository.close_days(store, datetime.now(UTC))
         closed_commissions = await resources.commissions.close_days(store, datetime.now(UTC))
         commission_count = 0
-        identities = {item.product_id: item for item in await repository.catalog(store)}
+        paused = {
+            item.article for item in await OzonStockRepository(resources.database).paused_products((store,))
+        }
+        identities = {
+            item.product_id: item for item in await repository.catalog(store) if item.offer_id not in paused
+        }
+        if not identities:
+            return PriceSyncResult(stores=1, closed_days=closed, closed_commission_days=closed_commissions)
         client = AsyncPricesClient(resources.http, tokens.get_order_credentials(store))
         errors: list[str] = []
         seen: set[int] = set()
         try:
-            async for page in client.seller_pages():
+            async for page in client.seller_pages(tuple(item.offer_id for item in identities.values())):
                 observations: list[PriceObservation] = []
                 for item in page.items:
                     if item.product_id in seen:
                         raise ValueError("Ozon seller prices repeated product_id")
                     seen.add(item.product_id)
-                    identity = PriceIdentity(product_id=item.product_id, offer_id=item.offer_id)
-                    identities[item.product_id] = identity
+                    identity = identities.get(item.product_id)
+                    if identity is None or identity.offer_id != item.offer_id:
+                        raise ValueError("Ozon returned seller prices outside the requested catalog")
                     observations.append(seller_observation(item, page.received_at))
                 await repository.save(store, tuple(observations))
                 commission_count += await resources.commissions.save(

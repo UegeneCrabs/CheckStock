@@ -34,6 +34,7 @@ from app.dto.stock import (
     TransitActionResult,
 )
 from app.stock.catalog_identity import CatalogIndex, CatalogMatchError
+from app.stock.fulfillment_policy import require_outbound_fulfillment
 
 
 class StockMovementService:
@@ -176,6 +177,7 @@ class StockMovementService:
         return result
 
     def ship(self, command: ShipmentCommand, *, unit_of_work: StockUnitOfWork) -> StockMovementItems:
+        require_outbound_fulfillment(command.fulfillment)
         entries = self._resolve_entries(
             unit_of_work.repository,
             ResolveStockEntriesCommand(
@@ -219,6 +221,7 @@ class StockMovementService:
         )
 
     def ship_to_fbo(self, command: FboShipmentCommand, *, unit_of_work: StockUnitOfWork) -> TransferResult:
+        require_outbound_fulfillment(command.fulfillment)
         if command.to_trash:
             raise StockValidationError("Отгрузка на склады FBO не может быть списанием в мусорку")
         entries = self._resolve_entries(
@@ -276,6 +279,7 @@ class StockMovementService:
     ) -> StockMovementItems:
         """Allocate free FF units to FBS; the warehouse's physical location is unchanged."""
 
+        require_outbound_fulfillment(command.fulfillment)
         if command.to_trash:
             raise StockValidationError("Перемещение на FBS не может быть списанием в мусорку")
 
@@ -322,6 +326,7 @@ class StockMovementService:
 
     @staticmethod
     def _validate_transfer_route(command: TransferStockCommand) -> None:
+        require_outbound_fulfillment(command.from_fulfillment)
         if (
             command.from_fulfillment == command.to_fulfillment
             and command.from_marketplace is command.to_marketplace

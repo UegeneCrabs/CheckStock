@@ -12,6 +12,7 @@ from app.dto.fbo_stock import (
     FboTarget,
 )
 from app.dto.inbound_supplies import InboundSupply
+from app.stock.fulfillment_policy import can_dispatch_from
 
 
 def supply_shortages(
@@ -89,7 +90,9 @@ def can_select_fulfillment(target: FboTarget, movement: FboMovement) -> bool:
     if movement.posted_at or movement.allocations or supply.archived or supply.unavailable:
         return False
     if target.marketplace == Marketplace.OZON:
-        return supply.status == FBO_STOCK.ozon_data_filling
+        return supply.status == FBO_STOCK.ozon_data_filling or (
+            is_active(target, supply) and has_confirmed_items(supply)
+        )
     return is_active(target, supply) and has_confirmed_items(supply)
 
 
@@ -195,7 +198,7 @@ def movement_availability(target: FboTarget, movement: FboMovement, evidence: Fb
         evidence.confirmed
         and not current.supply.unavailable
         and current.supply.stage not in {FBO_STOCK.stage_unknown, FBO_STOCK.stage_cancelled}
-        and bool(fulfillment)
+        and can_dispatch_from(fulfillment)
         and fulfillment in evidence.fulfillments
         and (not sources or sources == {fulfillment})
         and valid_items

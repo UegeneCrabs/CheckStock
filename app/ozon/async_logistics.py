@@ -68,7 +68,13 @@ class AsyncLogisticsClient(AsyncSellerApi):
                 await asyncio.sleep(settings.ozon_logistics_request_interval_seconds)
         return tuple(returns)
 
-    async def evidence(self, period: LogisticsPeriod, articles: tuple[str, ...]) -> LogisticsEvidence:
+    async def evidence(
+        self,
+        period: LogisticsPeriod,
+        articles: tuple[str, ...],
+        *,
+        excluded_articles: frozenset[str] = frozenset(),
+    ) -> LogisticsEvidence:
         since = datetime.combine(period.start, time.min, TIME.moscow_timezone)
         until = datetime.combine(period.day, time.min, TIME.moscow_timezone) - timedelta(microseconds=1)
         postings = await self.postings(OrderScheme.FBO, since.isoformat(), until.isoformat())
@@ -93,13 +99,16 @@ class AsyncLogisticsClient(AsyncSellerApi):
         dimensions_available = True
         requested_articles = tuple(
             sorted(
-                set(articles)
-                | {
-                    product.offer_id
-                    for posting in postings
-                    for product in (posting.products or ())
-                    if product.offer_id
-                }
+                (
+                    set(articles)
+                    | {
+                        product.offer_id
+                        for posting in postings
+                        for product in (posting.products or ())
+                        if product.offer_id
+                    }
+                )
+                - excluded_articles
             )
         )
         try:

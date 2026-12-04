@@ -25,6 +25,7 @@ from app.repositories import unit_economics_yandex as repository
 from app.repositories import yandex_report_limits as report_limits
 from app.yandex import api, tokens
 from app.yandex.accounts import resolve_business_id
+from app.yandex.advertising_metrics import BREAKDOWN_SOURCE, IMPRESSIONS, SALES, SHELF_SOURCE, FormatMetrics
 
 logger = tagged_logger(__name__, "yandex", "unit_economics_sync")
 SYNC_INTERVAL_SECONDS = {
@@ -44,7 +45,7 @@ _REPORT_INTERVALS = {
     "goods-feedback": 600,
 }
 # Poll the same generated report for ten minutes, without spending generation quota again.
-_EXTENDED_REPORT_POLLING = {"goods-feedback", "boost-consolidated", "shows-boost"}
+_EXTENDED_REPORT_POLLING = {"goods-feedback", "boost-consolidated", "shows-boost", "shelf-statistics"}
 _STORE_LOCKS = {(slug, source): Lock() for slug in STORES for source in SOURCES}
 
 
@@ -237,6 +238,61 @@ def _advertising_number(row: dict, field: str) -> float:
     return _number(value)
 
 
+def _optional_advertising_number(row: dict[str, object], field: str) -> float | None:
+    value = row.get(field)
+    if value in (None, "", "-", "—"):
+        return None
+    return _number(value)
+
+
+def _optional_advertising_count(row: dict[str, object], field: str) -> int | None:
+    value = _optional_advertising_number(row, field)
+    if value is None:
+        return None
+    if not value.is_integer():
+        raise ValueError(f"В рекламном отчёте ЯМ нецелое значение {field}")
+    return int(value)
+
+
+def _offer_advertising_metrics(row: dict[str, object], kind: str) -> FormatMetrics:
+    sales = kind == SALES
+    return {
+        "spend": _advertising_number(row, "billedAmount" if sales else "cost"),
+        "impressions": int(_advertising_number(row, "showsWithFee" if sales else "shows")),
+        "clicks": int(_advertising_number(row, "clicksVendorWithFee" if sales else "clicks")),
+        "ordered": _optional_advertising_count(row, "orderItemsWithFee" if sales else "orderedCount"),
+        "attributed_amount": _optional_advertising_number(
+            row, "ordersGvmDeliveredWithFee" if sales else "orderedAmount"
+        ),
+        "attributed_delivered": _optional_advertising_count(row, "orderItemsDeliveredWithFee")
+        if sales
+        else None,
+        "delivered": _optional_advertising_count(row, "orderItemsDelivered") if sales else None,
+        "delivered_amount": _optional_advertising_number(row, "ordersGvmDelivered") if sales else None,
+        "title": str(row.get("offerName") or ""),
+        "campaigns": [str(row["salesCampaignNames"])] if row.get("salesCampaignNames") else [],
+    }
+
+
+def _sum_if_known[T: (int, float)](left: T | None, right: T | None) -> T | None:
+    return left + right if left is not None and right is not None else None
+
+
+def _merge_offer_advertising(left: FormatMetrics, right: FormatMetrics) -> FormatMetrics:
+    return {
+        "spend": left["spend"] + right["spend"],
+        "impressions": left["impressions"] + right["impressions"],
+        "clicks": left["clicks"] + right["clicks"],
+        "ordered": _sum_if_known(left["ordered"], right["ordered"]),
+        "attributed_amount": _sum_if_known(left["attributed_amount"], right["attributed_amount"]),
+        "attributed_delivered": _sum_if_known(left["attributed_delivered"], right["attributed_delivered"]),
+        "delivered": _sum_if_known(left["delivered"], right["delivered"]),
+        "delivered_amount": _sum_if_known(left["delivered_amount"], right["delivered_amount"]),
+        "title": left["title"] or right["title"],
+        "campaigns": list(dict.fromkeys(left["campaigns"] + right["campaigns"])),
+    }
+
+
 def load_advertising(api_key: str, business_id: int, start: date, end: date) -> list[dict]:
     payload: dict[str, int | str] = {
         "businessId": business_id,
@@ -251,26 +307,76 @@ def load_advertising(api_key: str, business_id: int, start: date, end: date) -> 
         "business_shows_boost_consolidated_offers",
         "offerId",
     )
-    grouped = defaultdict(lambda: {"spend": 0.0, "impressions": 0, "clicks": 0})
-    for report, rows, identifier, spend, impressions, clicks in (
-        ("boost-consolidated", boost, "shopSku", "billedAmount", "showsWithFee", "clicksVendorWithFee"),
-        ("shows-boost", shows, "offerId", "cost", "shows", "clicks"),
+    grouped: dict[str, dict[str, FormatMetrics]] = defaultdict(dict)
+    for kind, rows, identifier in (
+        (SALES, boost, "shopSku"),
+        (IMPRESSIONS, shows, "offerId"),
     ):
         for index, row in enumerate(rows, start=1):
-            item = grouped[str(row[identifier]).strip()]
-            for metric, field in (("spend", spend), ("impressions", impressions), ("clicks", clicks)):
-                try:
-                    value = _advertising_number(row, field)
-                except (KeyError, ValueError) as error:
-                    raise ValueError(
-                        f"В отчёте ЯМ {report} отсутствует или некорректен показатель {field} "
-                        f"за {start} — {end}, строка {index}"
-                    ) from error
-                item[metric] += value if metric == "spend" else int(value)
+            article = str(row.get(identifier) or "").strip()
+            try:
+                if not article:
+                    raise ValueError("Отсутствует SKU")
+                item = _offer_advertising_metrics(row, kind)
+                previous = grouped[article].get(kind)
+                grouped[article][kind] = (
+                    item if previous is None else _merge_offer_advertising(previous, item)
+                )
+            except (KeyError, ValueError) as error:
+                raise ValueError(f"Отчёт ЯМ {kind} за {start} — {end}, строка {index}: {error}") from error
     return [
-        {"article": article, **values, "spend": round(values["spend"], 2)}
-        for article, values in grouped.items()
+        {
+            "article": article,
+            **formats,
+            "spend": round(sum(item["spend"] for item in formats.values()), 2),
+            "impressions": sum(item["impressions"] for item in formats.values()),
+            "clicks": sum(item["clicks"] for item in formats.values()),
+        }
+        for article, formats in grouped.items()
     ]
+
+
+def load_shelves(api_key: str, business_id: int, start: date, end: date) -> list[dict]:
+    rows = load_report(
+        api_key,
+        "shelf-statistics",
+        {
+            "businessId": business_id,
+            "dateFrom": start.isoformat(),
+            "dateTo": end.isoformat(),
+            "attributionType": "CLICKS",
+        },
+        "shelfs_statistics_summary",
+        "incutId",
+        strict_rows=True,
+    )
+    return [
+        {
+            "article": str(row["incutId"]),
+            "day": date.fromisoformat(str(row["date"])).isoformat(),
+            "title": str(row.get("title") or row["incutId"]),
+            "spend": _optional_advertising_number(row, "realCost"),
+            "impressions": _optional_advertising_count(row, "impressions"),
+            "clicks": _optional_advertising_count(row, "clicks"),
+            "ordered": _optional_advertising_count(row, "ordered"),
+            "attributed_amount": _optional_advertising_number(row, "orderedAmount"),
+        }
+        for row in rows
+    ]
+
+
+def refresh_shelves(store: str, api_key: str, business_id: int, start: date, end: date) -> None:
+    loaded = repository.loaded_day_times(store, SHELF_SOURCE, start.isoformat(), end.isoformat())
+    now = datetime.now(UTC)
+    if len(loaded) == (end - start).days + 1 and all(
+        now - datetime.fromisoformat(updated) < timedelta(hours=4) for updated in loaded.values()
+    ):
+        return
+    try:
+        rows = load_shelves(api_key, business_id, start, end)
+        repository.save_daily(store, SHELF_SOURCE, rows, start.isoformat(), end.isoformat(), now.isoformat())
+    except (api.YandexApiError, OSError, KeyError, ValueError, RuntimeError, zipfile.BadZipFile) as error:
+        repository.record_error(store, SHELF_SOURCE, str(error)[:700], now.isoformat())
 
 
 def load_orders(store_slug: str, api_key: str, business_id: int, start: date, end: date) -> list[dict]:
@@ -459,14 +565,16 @@ def _sync_store(
             rows = load_buyout(api_key, business_id, start, end)
         else:
             start, end = today - timedelta(days=7), today
-            loaded = repository.loaded_day_times(store_slug, source, start.isoformat(), end.isoformat())
+            loaded = repository.loaded_day_times(
+                store_slug, BREAKDOWN_SOURCE, start.isoformat(), end.isoformat()
+            )
             refresh_days = advertising_refresh_days(loaded, today, datetime.now(UTC))
             for day in refresh_days:
                 current = date.fromisoformat(day)
                 daily = [
                     {**row, "day": day} for row in load_advertising(api_key, business_id, current, current)
                 ]
-                repository.save_daily(store_slug, source, daily, day, day, datetime.now(UTC).isoformat())
+                repository.save_advertising_day(store_slug, daily, day, datetime.now(UTC).isoformat())
             rows, _ = repository.get_history(store_slug, source, start.isoformat(), end.isoformat())
         repository.save_snapshot(
             store_slug, source, rows, start.isoformat(), end.isoformat(), datetime.now(UTC).isoformat()
@@ -490,6 +598,7 @@ def _sync_store(
                 result["subsidy_backfill"] = [first.isoformat(), last.isoformat()]
         if source == "advertising":
             result.update(refreshed_days=refresh_days, cached_days=8 - len(refresh_days))
+            refresh_shelves(store_slug, api_key, business_id, start, end)
         return result
     except Exception as error:
         message = str(error)[:700]

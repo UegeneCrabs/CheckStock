@@ -164,6 +164,8 @@ class OzonProductListItem(DtoModel):
     advertising: OzonListAdvertising
     stock: OzonListStock
     data_issues: tuple[OzonDataIssue, ...]
+    stock_paused: bool = False
+    calculation_incomplete: bool = False
 
 
 class OzonProductList(DtoModel):

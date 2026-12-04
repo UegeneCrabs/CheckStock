@@ -13,8 +13,12 @@ def money(value: Decimal | None) -> Decimal | None:
     return value.quantize(_MONEY_QUANTUM, ROUND_HALF_UP) if value is not None else None
 
 
+def missing_unit_inputs(inputs: OzonMarginInputs) -> tuple[str, ...]:
+    return tuple(key for key in type(inputs).model_fields if getattr(inputs, key) is None)
+
+
 def unit_margin(inputs: OzonMarginInputs) -> OzonMarginResult:
-    missing = tuple(key for key in type(inputs).model_fields if getattr(inputs, key) is None)
+    missing = missing_unit_inputs(inputs)
     if missing:
         return OzonMarginResult(missing=missing)
     price = money(inputs.seller_price)

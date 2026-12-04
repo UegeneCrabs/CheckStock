@@ -6,7 +6,7 @@ Reads never capture.
 
 import hashlib
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from app.economics.daily_calculation import calculate
 from app.repositories.core import WRITE_LOCK, get_connection
@@ -88,20 +88,25 @@ def from_wb(row):
     return {**payload, "revision": 0, "token": "legacy:" + digest(dict(row))}
 
 
-def from_yandex(row, *, day_input=False):
-    data = json.loads(row["payload_json"])
+def from_yandex(row, *, day_input=False, compact=False, inputs_only=False, payload=None):
+    data = json.loads(row["payload_json"]) if payload is None else payload
     values = dict(data.get("values") if day_input else data.get("inputs") or {})
     if not day_input:
         values.update(orders_count=data.get("orders_count"), advertising_spend=data.get("advertising_spend"))
     source = observation(
         values,
         origins=data.get("origins"),
-        raw=data,
+        raw={} if compact else data,
         captured_at=row["updated_at"] if day_input else row["captured_at"],
         version=data.get("version") if day_input else data.get("calculation_version"),
         basis="legacy",
     )
-    return {**resolved("YANDEX MARKET", source), "revision": 0, "token": "legacy:" + digest(dict(row))}
+    result = (
+        {"source": source, "overrides": {}, "values": values, "result": {}, "version": source["version"]}
+        if inputs_only
+        else resolved("YANDEX MARKET", source)
+    )
+    return {**result, "revision": 0, "token": "legacy:" + digest(dict(row))}
 
 
 def _legacy(conn, key):
@@ -218,7 +223,30 @@ def records(marketplace, stores, start, end, *, articles=None, compact=False, in
     return result
 
 
-def day_records(marketplace, store, day, *, articles=None):
+def completed_yandex_days(store: str, before: date) -> tuple[date, ...]:
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT day FROM economics_daily WHERE marketplace=? AND store_slug=? AND day<? "
+            "UNION SELECT day FROM yandex_economics_daily WHERE store_slug=? AND scheme='COMMON' AND day<? "
+            "UNION SELECT SUBSTR(source,11,10) AS day FROM yandex_economics_sources "
+            "WHERE store_slug=? AND source LIKE ? AND SUBSTR(source,11,10)<? ORDER BY day",
+            (
+                "YANDEX MARKET",
+                store,
+                before.isoformat(),
+                store,
+                before.isoformat(),
+                store,
+                "day-input:%:COMMON",
+                before.isoformat(),
+            ),
+        )
+        return tuple(date.fromisoformat(row["day"]) for row in rows)
+
+
+def day_records(
+    marketplace, store, day, *, articles=None, compact=False, inputs_only=False, day_input_bases=None
+):
     """Bulk reads, including real legacy records. No synthetic backfill on GET."""
     if articles is not None and not articles:
         return {}
@@ -230,7 +258,8 @@ def day_records(marketplace, store, day, *, articles=None):
     with get_connection() as conn:
         if marketplace == "WB":
             rows = conn.execute(
-                "SELECT * FROM unit_economics_1c_daily_margin_snapshots WHERE store_slug=? AND day=?" + article_filter,
+                "SELECT * FROM unit_economics_1c_daily_margin_snapshots WHERE store_slug=? AND day=?"
+                + article_filter,
                 (store, day, *article_parameters),
             ).fetchall()
             result = {r["article"]: from_wb(r) for r in rows}
@@ -238,14 +267,31 @@ def day_records(marketplace, store, day, *, articles=None):
             rows = conn.execute(
                 "SELECT * FROM yandex_economics_sources WHERE store_slug=? AND source=?" + article_filter,
                 (store, "day-input:" + day + ":COMMON", *article_parameters),
-            ).fetchall()
-            result = {r["article"]: from_yandex(r, day_input=True) for r in rows}
+            )
+            result = {}
+            for row in rows:
+                payload = json.loads(row["payload_json"])
+                if day_input_bases is not None and payload.get("basis") not in day_input_bases:
+                    continue
+                result[row["article"]] = from_yandex(
+                    row, day_input=True, compact=compact, inputs_only=inputs_only, payload=payload
+                )
             rows = conn.execute(
-                "SELECT * FROM yandex_economics_daily WHERE store_slug=? AND day=? AND scheme='COMMON'" + article_filter,
+                "SELECT * FROM yandex_economics_daily WHERE store_slug=? AND day=? AND scheme='COMMON'"
+                + article_filter,
                 (store, day, *article_parameters),
-            ).fetchall()
-            result.update({r["article"]: from_yandex(r) for r in rows})
-    result.update({r["article"]: r for r in records(marketplace, (store,), day, day, articles=articles)})
+            )
+            result.update(
+                {r["article"]: from_yandex(r, compact=compact, inputs_only=inputs_only) for r in rows}
+            )
+    result.update(
+        {
+            r["article"]: r
+            for r in records(
+                marketplace, (store,), day, day, articles=articles, compact=compact, inputs_only=inputs_only
+            )
+        }
+    )
     return result
 
 

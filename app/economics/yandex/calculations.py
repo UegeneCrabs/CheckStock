@@ -17,7 +17,8 @@ from app.repositories import (
     yandex_storefront,
 )
 from app.stock.catalog_identity import display_barcode
-from app.yandex.order_basis import drr_percent, net_amount, net_count
+from app.yandex.advertising_metrics import BREAKDOWN_SOURCE, AdvertisingBasis, offer_bases
+from app.yandex.order_basis import net_count
 
 MARKETPLACE = "YANDEX MARKET"
 
@@ -87,6 +88,7 @@ def catalog_product(
         or dict.fromkeys(
             (
                 "total",
+                "sellable",
                 "fbs",
                 "fbo",
                 "fulfillment",
@@ -189,7 +191,12 @@ def load_products(
                 glue_groups[group_id].append(
                     {"article": str(item["article"]), "name": str(item.get("name") or item["article"])}
                 )
-        stocks = {row["article"]: row for row in db.get_stock_items(slug, MARKETPLACE, ("fbs", "fbo"))}
+        stocks = {
+            row["article"]: row
+            for row in db.get_stock_items(
+                slug, MARKETPLACE, ("fbs", "fbo"), article=article or None, include_yandex_sellable=True
+            )
+        }
         snapshots = read(repository.get_snapshots, slug)
         product_statuses = yandex_product_statuses.get_statuses(slug)
         source_values = read(yandex_source_values.get_values, slug)
@@ -252,30 +259,20 @@ def load_products(
             ads_coverage = _coverage(
                 set(repository.days_between(start.isoformat(), end.isoformat())), start, end
             )
-        matching_days = loaded_orders & (set(ads_coverage["dates"]) if legacy_ads else loaded_ads)
-        # Aggregated legacy advertising cannot be apportioned over missing order days.
-        if legacy_ads and not turnover_coverage["complete"]:
-            matching_days = set()
-        drr_coverage = _coverage(matching_days, start, end)
-        drr_spend = defaultdict(float)
+        breakdown_days = (
+            set(read(repository.loaded_day_times, slug, BREAKDOWN_SOURCE, start.isoformat(), end.isoformat()))
+            & loaded_ads
+        )
+        drr_coverage = _coverage(breakdown_days, start, end)
+        advertising_bases = offer_bases(daily_ads, orders, breakdown_days, loaded_orders)
         ads = defaultdict(lambda: {"spend": 0.0, "impressions": 0, "clicks": 0})
         for row in daily_ads:
-            if (legacy_ads and drr_coverage["complete"]) or row.get("day") in matching_days:
-                drr_spend[row["article"]] += float(row.get("spend") or 0)
             for key in ("spend", "impressions", "clicks"):
                 ads[row["article"]][key] += row.get(key) or 0
         buyout_settings = read(repository.get_buyout_settings, slug)
         buyout_snapshot = snapshots.get("buyout") or {}
         buyout_days = int(buyout_settings["buyout_period_days"])
-        buyout_available = (
-            buyout_snapshot.get("data") is not None
-            and (
-                date.fromisoformat(buyout_snapshot["period_to"])
-                - date.fromisoformat(buyout_snapshot["period_from"])
-            ).days
-            + 1
-            == buyout_days
-        )
+        buyout_available = repository.buyout_window_matches(buyout_snapshot, buyout_days)
         buyouts = (
             {row["article"]: row for row in buyout_snapshot.get("data") or []} if buyout_available else {}
         )
@@ -287,6 +284,11 @@ def load_products(
             source_stock = stocks.get(sku) or {}
             fbs = max(int(source_stock.get("fbs_stock") or 0), 0)
             fbo = max(int(source_stock.get("fbo_stock") or 0), 0)
+            fbs_sellable = source_stock.get("fbs_sellable")
+            fbo_sellable = source_stock.get("fbo_sellable")
+            sellable = (
+                fbs_sellable + fbo_sellable if fbs_sellable is not None and fbo_sellable is not None else None
+            )
             ff = max(int(source_stock.get("ff_available") or 0), 0)
             total = fbs + fbo + ff
             rows = by_article[sku]
@@ -306,6 +308,7 @@ def load_products(
                 )
             stock = {
                 "total": total,
+                "sellable": sellable,
                 "fbs": fbs,
                 "fbo": fbo,
                 "fulfillment": ff,
@@ -330,16 +333,21 @@ def load_products(
             closed_rows = [row for row in rows if start.isoformat() <= row["day"] <= end.isoformat()]
             order_amount = round(sum(float(row.get("orders_amount") or 0) for row in closed_rows), 2)
             cancel_amount = round(sum(float(row.get("cancel_amount") or 0) for row in closed_rows), 2)
-            if not include_inactive and not article and not has_activity(stock, order_amount - cancel_amount):
+            ad_basis = advertising_bases.get(sku, AdvertisingBasis())
+            if (
+                not include_inactive
+                and not article
+                and not has_activity(stock, order_amount - cancel_amount)
+                and not ad_basis.deliveries
+                and not ads.get(sku, {}).get("spend")
+            ):
                 continue
-            drr_amount = round(
-                sum(net_amount(row) for row in closed_rows if row["day"] in matching_days),
-                2,
-            )
             raw_buyout = (buyouts.get(sku) or {}).get("buyout_percent", 0.0) if buyout_available else None
             buyout_percent = unit_economics_1c.resolve_buyout_percent(
                 raw_buyout, buyout_settings["default_buyout_percent"]
             )
+            sales_drr, impressions_drr, combined = ad_basis.ratios(buyout_percent)
+            has_breakdown = bool(breakdown_days)
             economics = {
                 "turnover": round(order_amount - cancel_amount, 2) if turnover_coverage["days"] else None,
                 "turnover_coverage": turnover_coverage if turnover_coverage["days"] else None,
@@ -350,8 +358,18 @@ def load_products(
             ad = {
                 **dict.fromkeys(("drr", "spend", "ctr", "cpc")),
                 **period,
-                "orders_amount": drr_amount if drr_coverage["days"] else None,
-                "drr_spend": round(drr_spend[sku], 2) if drr_coverage["days"] else None,
+                "orders_amount": ad_basis.order_amount if has_breakdown else None,
+                "sales_spend": round(ad_basis.sales_spend, 2) if has_breakdown else None,
+                "sales_revenue": round(ad_basis.sales_revenue, 2) if has_breakdown else None,
+                "sales_drr": sales_drr if has_breakdown else None,
+                "impression_spend": round(ad_basis.impression_spend, 2) if has_breakdown else None,
+                "impressions_drr": impressions_drr if has_breakdown else None,
+                "impressions_order_basis": ad_basis.order_amount * buyout_percent / 100
+                if has_breakdown
+                else None,
+                "delivered": ad_basis.deliveries if has_breakdown else None,
+                "boosted_deliveries": ad_basis.boosted_deliveries if has_breakdown else None,
+                "per_delivery": ad_basis.per_delivery(buyout_percent) if has_breakdown else None,
                 "drr_coverage": drr_coverage,
                 "buyout_percent": buyout_percent,
                 "raw_buyout_percent": raw_buyout,
@@ -372,9 +390,7 @@ def load_products(
                         "clicks": clicks,
                         "ctr": round(clicks / impressions * 100, 2) if impressions else 0.0,
                         "cpc": round(spend / clicks, 2) if clicks else 0.0,
-                        "drr": drr_percent(drr_spend[sku], drr_amount * buyout_percent / 100)
-                        if drr_coverage["days"]
-                        else None,
+                        "drr": combined if has_breakdown else None,
                     }
                 )
             products.append(
@@ -416,6 +432,8 @@ def load_products(
             for label, coverage in (("заказов", turnover_coverage), ("рекламы", ads_coverage)):
                 if not coverage["complete"]:
                     errors.append(f"Не все дни {label} загружены: {', '.join(coverage['missing_dates'])}")
+            if not drr_coverage["complete"]:
+                errors.append("Нет разбивки рекламы за дни: " + ", ".join(drr_coverage["missing_dates"]))
             if inbound_partial:
                 errors.append(inbound_message)
             if not stock_coverage["complete"]:

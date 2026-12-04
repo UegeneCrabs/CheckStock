@@ -171,12 +171,14 @@ window.OzonPricesUI = (() => {
             const controller = new AbortController();
             session.controller = controller;
             try {
-                const response = await window.fetch('/api/unit-economics-1c/ozon/prices/calculate', {
+                const query = new URLSearchParams({ store: session.helpProduct.store_slug, article: session.helpProduct.article });
+                const response = await window.fetch('/api/unit-economics-1c/ozon/prices/calculate?' + query, {
                     method: 'POST', signal: controller.signal,
                     headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Requested-With': 'fetch' },
                     body: JSON.stringify({ values: session.values, initialize: !session.initialized, edits: session.edits,
                         tariff_id: session.tariffId || null, product_tariff_id: session.productTariffId || null }),
                 });
+                if (response.status === 409) throw new Error('Работа с товаром приостановлена до появления остатка.');
                 if (!response.ok) throw new Error('Не удалось пересчитать цены. Проверьте значения: скидка до 100%, комиссия в рублях не больше цены с акциями.');
                 const result = await response.json();
                 if (sessions.get(root) !== session || sequence !== session.sequence) return;

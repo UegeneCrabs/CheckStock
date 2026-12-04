@@ -46,6 +46,22 @@ if ((${#deployed_tags[@]})); then
 fi
 echo "Checking current Compose configuration: $old_compose_file"
 "${compose[@]}" config --quiet </dev/null
+ui_origin="$("${compose[@]}" config --environment </dev/null | sed -n 's/^CHECKSTOCK_UI_ORIGIN=//p')"
+if [[ -n "$ui_origin" ]]; then
+  [[ "$ui_origin" =~ ^https://[^/@?#[:space:]]+$ ]] || {
+    echo 'Set CHECKSTOCK_UI_ORIGIN to the HTTPS origin of the React subdomain, without a path' >&2
+    exit 1
+  }
+  command -v curl >/dev/null || { echo 'Install curl to verify the React subdomain' >&2; exit 1; }
+  ui_curl=(curl --disable --globoff --proto '=https' --silent --show-error --connect-timeout 5 --max-time 15)
+  echo "Checking TLS for React at $ui_origin"
+  "${ui_curl[@]}" --head --output /dev/null "$ui_origin/" </dev/null || {
+    echo 'React TLS check failed; verify DNS, the Nginx virtual host and its certificate before deploying' >&2
+    exit 1
+  }
+else
+  echo 'React subdomain check disabled: set CHECKSTOCK_UI_ORIGIN in the server .env to enable it'
+fi
 db_id="$("${compose[@]}" ps -q db)"
 [[ -n "$db_id" && "$(docker inspect --format '{{.State.Health.Status}}' "$db_id")" == healthy ]] || {
   echo 'Database is not healthy' >&2; exit 1;
@@ -131,6 +147,41 @@ service_running() {
   return 1
 }
 
+check_react_ui() {
+  local index home stock ozon_page entry asset session api
+  local module='<script[[:space:]][^>]*src="(/assets/[^"[:space:]]+\.js)"'
+  if ! index="$("${compose[@]}" exec -T app cat /app/static/checkstock-ui/index.html </dev/null)" ||
+      [[ ! "$index" =~ $module ]]; then
+    echo 'React index with a JavaScript entry point is missing from the app container' >&2
+    return 1
+  fi
+  entry="${BASH_REMATCH[1]}"
+  if ! home="$("${ui_curl[@]}" --fail "$ui_origin/" </dev/null)" ||
+      ! stock="$("${ui_curl[@]}" --fail "$ui_origin/stock" </dev/null)" ||
+      ! ozon_page="$("${ui_curl[@]}" --fail "$ui_origin/sales/unit-economics-1c/ozon" </dev/null)" ||
+      [[ "$home" != "$index" || "$stock" != "$index" || "$ozon_page" != "$index" ]]; then
+    echo 'The React subdomain must serve the deployed index at /, /stock and the Ozon economics route' >&2
+    return 1
+  fi
+  asset="$("${ui_curl[@]}" --head --output /dev/null --write-out '%{http_code} %{content_type}' "$ui_origin$entry" </dev/null)" || return 1
+  case "$asset" in
+    '200 text/javascript'*|'200 application/javascript'*) ;;
+    *) echo "React JavaScript $entry returned $asset" >&2; return 1 ;;
+  esac
+  session="$("${ui_curl[@]}" --output /dev/null --write-out '%{http_code} %{content_type}' "$ui_origin/api/auth/session" </dev/null)" || return 1
+  if [[ "$session" != '401 application/json'* ]]; then
+    echo "React session returned $session; expected HTTP 401 JSON for an anonymous request. Verify CHECKSTOCK_UI_ORIGIN and the Nginx Host header" >&2
+    return 1
+  fi
+  api="$("${ui_curl[@]}" --output /dev/null --write-out '%{http_code} %{content_type}' \
+    "$ui_origin/static/checkstock-ui/api/unit-economics-1c/ozon/catalog" </dev/null)" || return 1
+  if [[ "$api" != '401 application/json'* ]]; then
+    echo "React Ozon catalog returned $api; expected HTTP 401 JSON for an anonymous request" >&2
+    return 1
+  fi
+  echo "React index, JavaScript, session and the Ozon API verified at $ui_origin"
+}
+
 rollback() {
   local status=$? rollback_failed=0
   trap - ERR
@@ -142,6 +193,12 @@ rollback() {
   if ((rollback_failed == 0)); then
     compose=("${old_compose[@]}")
     "${compose[@]}" config --quiet </dev/null || rollback_failed=1
+  fi
+  if ((rollback_failed == 0)); then
+    "${compose[@]}" up -d --no-deps db </dev/null || rollback_failed=1
+    if ((rollback_failed == 0)); then
+      wait_healthy db 24 || rollback_failed=1
+    fi
   fi
   if ((rollback_failed == 0)); then
     "${compose[@]}" build app </dev/null || rollback_failed=1
@@ -182,12 +239,21 @@ compose=(docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/d
 deploy_stage='validation of release Compose configuration'
 echo 'Checking release Compose configuration'
 "${compose[@]}" config --quiet </dev/null
+deploy_stage='legacy Yandex collector retirement'
+legacy_project="$(docker inspect --format '{{ index .Config.Labels "com.docker.compose.project" }}' "$db_id")"
+bash deploy/retire-yandex-parser.sh "$legacy_project" </dev/null
+
 deploy_stage='release image build'
 echo 'Building release image on server'
 "${compose[@]}" build app </dev/null
 deploy_stage='API and MCP storage preparation'
 echo 'Stopping API/OAuth writers before preparing persistent credentials'
 "${compose[@]}" stop app scheduler </dev/null
+deploy_stage='PostgreSQL container configuration'
+echo 'Applying PostgreSQL configuration while retaining the existing data volume'
+"${compose[@]}" up -d --no-deps db </dev/null
+wait_healthy db 24
+deploy_stage='API and MCP storage preparation'
 "${compose[@]}" run --rm --no-deps -T --user 0:0 --entrypoint python app \
   -m scripts.ops.prepare_agent_storage --uid 10001 --gid 10001 --apply </dev/null
 deploy_stage='Ozon order processing dates'
@@ -208,6 +274,10 @@ echo 'Grafana dashboard mounts match release files'
 
 deploy_stage='app healthcheck'
 wait_healthy app 24
+if [[ -n "$ui_origin" ]]; then
+  deploy_stage='React subdomain verification'
+  check_react_ui
+fi
 deploy_stage='scheduler healthcheck'
 wait_healthy scheduler 30
 deploy_stage='watchdog running check'

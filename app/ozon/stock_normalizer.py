@@ -1,16 +1,20 @@
-from datetime import UTC
+from datetime import UTC, datetime
 
 from app.dto.ozon_stock import OzonStockEvidence, OzonStockQuantities
 
 
+def snapshot_covers(catalog: datetime | None, checked: datetime | None) -> bool:
+    if checked is None or catalog is None:
+        return False
+    checked = checked if checked.tzinfo is not None else checked.replace(tzinfo=UTC)
+    catalog = catalog if catalog.tzinfo is not None else catalog.replace(tzinfo=UTC)
+    return checked >= catalog
+
+
 def quantities(evidence: OzonStockEvidence) -> OzonStockQuantities:
-    checked = evidence.source_checked_at
-    catalog = evidence.catalog_observed_at
-    confirmed = False
-    if evidence.source_ok and checked is not None and catalog is not None:
-        checked = checked if checked.tzinfo is not None else checked.replace(tzinfo=UTC)
-        catalog = catalog if catalog.tzinfo is not None else catalog.replace(tzinfo=UTC)
-        confirmed = checked >= catalog
+    confirmed = evidence.source_ok and snapshot_covers(
+        evidence.catalog_observed_at, evidence.source_checked_at
+    )
     seller = (evidence.fbs, evidence.rfbs)
     return OzonStockQuantities(
         fbs=sum(max(value or 0, 0) for value in seller)

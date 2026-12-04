@@ -20,6 +20,7 @@ from app.dto.ozon_price_changes import (
 from app.dto.ozon_prices import PriceIdentity, PriceObservation, PriceValues, SellerPriceItem, WebsiteEvidence
 from app.dto.ozon_promotions import OzonPromotionItem
 from app.economics.ozon_price_calculator import calculate
+from app.economics.ozon_promotion_calculator import promotion_price_limit
 from app.ozon.price_normalizer import seller_observation, website_observation
 
 
@@ -155,22 +156,16 @@ def plan(request: OzonPriceChangeRequest, evidence: OzonPriceChangeEvidence) -> 
         )
     impacts: list[OzonPriceChangeImpact] = []
     for item in evidence.promotions.items:
-        limits = (
-            tuple(
-                value.amount
-                for value in (item.product.max_action_price, item.product.price_min_elastic)
-                if value is not None
-            )
-            if item.product
-            else ()
-        )
+        limit = promotion_price_limit(item.product) if item.product is not None else None
         impacts.append(
             OzonPriceChangeImpact(
                 action_id=item.action.id,
                 title=item.action.title,
                 current_status=item.status,
-                expected_participation=price <= min(limits)
-                if limits and item.action.is_voucher_action is False
+                expected_participation=price <= limit.amount
+                if limit is not None
+                and limit.currency == prices.currency_code
+                and item.action.is_voucher_action is False
                 else None,
             )
         )
