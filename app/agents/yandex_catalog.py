@@ -1,8 +1,10 @@
 """Yandex field contracts, separate from the WB calculation vocabulary."""
 
 from app.agents.yandex_reports import ECONOMIC, SHARED
+from app.core.constants import AGENT_ANALYZER_PRO
 
 NOTES = {
+    AGENT_ANALYZER_PRO: "Анализатор Яндекс Маркета. Корзины привязаны к исходной дате отчёта Маркета. Границы суток неизвестны, данные предварительные. Прогноз относится к текущему московскому дню.",
     "advertising": "Сохранённая дневная реклама Яндекс Маркета. group_by=article или day. Суммы относятся к загруженным дням; пропуски указаны в context.missing_days, context.complete=false. Пустая выборка не подтверждает отсутствие расходов.",
     "prices": "Только текущие цены витрины: продавца, покупателя и с Яндекс Пэй. Фильтр дат не поддерживается; устаревшая цена может быть null.",
     "profit": "Расчёт сайта Яндекс Маркета за период. expected_buyout_amount — ожидаемый оборот выкупов, не подтверждённая выручка. При неполной марже margin и roi равны null; report_margin и report_roi сохраняют частичный расчёт сайта.",
@@ -23,6 +25,23 @@ KEEP = {
     "economics-history": "article day date label orders_count turnover_rub buyout_percent advertising_rub drr_percent margin_rub margin_complete messages stock_units fbs_units fbo_units fulfillment_units",
 }
 EXTRA = {
+    AGENT_ANALYZER_PRO: [
+        (
+            "traffic[].cart_source",
+            "Дата, время получения и качество исходной строки корзин",
+            "object|null",
+            "",
+        ),
+        ("traffic[].ctr_quality", "Полнота и свежесть дневного CTR", "object|null", ""),
+        ("period_ctr_quality", "Полнота и свежесть CTR периода", "object|null", ""),
+        ("stock_days_quality", "Полнота и свежесть оценки запаса", "object|null", ""),
+        (
+            "forecast_unavailable_reason",
+            "Причина отсутствия прогноза, если её предоставляет Анализатор",
+            "str|null",
+            "",
+        ),
+    ],
     "prices": [
         ("seller_price", "Цена продавца", "number|null", "₽"),
         ("buyer_price", "Цена покупателя", "number|null", "₽"),
@@ -133,7 +152,7 @@ def guide(name, base):
                 if f["name"] not in {"orders_updated_at", "buyouts_updated_at"}
             ],
         }
-    if name not in ECONOMIC | SHARED:
+    if name not in ECONOMIC | SHARED and name != AGENT_ANALYZER_PRO:
         return None
     fields = [dict(f) for f in base["fields"] if name not in KEEP or f["name"] in KEEP[name].split()]
     additions = list(EXTRA.get(name, []))

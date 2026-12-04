@@ -49,7 +49,7 @@ def agent_content(template: str, active: str) -> str:
         "agents/navigation.html",
         **{
             key.replace("-", "_") + "_current": 'aria-current="page"' if key == active else ""
-            for key in ("keys", "catalog", "instructions", "gpt", "claude", "gpt-mcp")
+            for key in ("keys", "catalog", "instructions", "claude", "gpt-mcp")
         },
     )
     return fill_template(template, agent_navigation=navigation)
@@ -94,14 +94,6 @@ async def catalog_data(response: Response, user: Owner):
 
     response.headers["Cache-Control"] = "no-store"
     return await employee_catalog(user)
-
-
-@router.get("/ai-agents/gpt", response_class=HTMLResponse)
-async def gpt_page(request: Request, user: Owner):
-    return HTMLResponse(
-        render_page("CheckStock — GPT", "ai_agents", agent_content("agents/index.html", "gpt"), user),
-        headers={"Cache-Control": "no-store"},
-    )
 
 
 @router.get("/ai-agents/instructions", response_class=HTMLResponse)

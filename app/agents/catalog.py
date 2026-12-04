@@ -1,9 +1,39 @@
 from app.agents.ozon_catalog import TITLES as OZON_TITLES
 from app.agents.ozon_reports import SPECS as OZON_SPECS
-from app.core.constants import AGENT_YANDEX_PRICE_HISTORY
+from app.core.constants import AGENT_ANALYZER_PRO, AGENT_YANDEX_PRICE_HISTORY
 
 # Fields describe the main response fields, not an exhaustive schema for every view.
 DOCS = {
+    AGENT_ANALYZER_PRO: (
+        "Анализатор ПРО",
+        "Корзины и рекламный CTR по дням, CTR выбранного периода, прогноз ТО на сегодня и запас в днях. Показатели совпадают с серверным расчётом Анализатора на сайте. Неделя выбирает период трафика.",
+        "article:Точный артикул товара:str|name:Название товара:str|"
+        "metric_article:Артикул для учёта рекламы и корзин внутри магазина. Для WB общий для размеров карточки:str|"
+        "traffic:Дневные показатели за четыре даты Анализатора:array|"
+        "traffic[].day:Дата показателя:date|traffic[].carts:Все добавления в корзину, шт.:integer|null|"
+        "traffic[].impressions:Рекламные показы:number|null|traffic[].clicks:Рекламные клики:number|null|"
+        "traffic[].ctr_percent:Рекламный CTR за день, %:number|null|"
+        "period_ctr_percent:Рекламный CTR выбранного периода, %:number|null|"
+        "period_impressions:Показы, учтённые в накопительном CTR:number|null|"
+        "period_clicks:Клики, учтённые в накопительном CTR:number|null|"
+        "turnover_today_rub:Валовой ТО заказов на сегодня, ₽:number|null|"
+        "turnover_forecast_rub:Прогноз валового ТО заказов на сегодня, ₽:number|null|"
+        "forecast_coefficient:Действующий почасовой коэффициент D:number|null|"
+        "stock_units:Текущий сток на схемах площадки, шт.:number|null|"
+        "stock_partial:Остаток по одной из схем неизвестен:bool|"
+        "average_daily_orders:Средний дневной спрос предыдущей завершённой недели, шт.:number|null|"
+        "demand_period_complete:Данных о спросе достаточно для расчёта:bool|"
+        "stock_days:Оценка запаса в днях:number|null|"
+        "context.week:Понедельник выбранной недели:date|"
+        "context.ctr_period_from:Начало периода накопительного CTR:date|"
+        "context.ctr_period_to:Конец периода накопительного CTR:date|"
+        "context.demand_period_from:Начало окна спроса для расчёта запаса:date|"
+        "context.demand_period_to:Конец окна спроса для расчёта запаса:date|"
+        "context.turnover_day:Московская дата факта и прогноза ТО:date|"
+        "context.coefficient_hour:Час МСК коэффициента D:integer|"
+        "context.coefficient_valid_until:Время смены расчётного часа:datetime|null|"
+        "context.metric_identity:Как учитывать рекламу и корзины внутри магазина, по карточке WB или полному артикулу:str",
+    ),
     AGENT_YANDEX_PRICE_HISTORY: (
         "Яндекс Маркет — история цен по дням",
         "Сохранённые дневные снимки экономики: цена продавца, покупателя с СПП и с Яндекс Пэй. Это не средние за день и не обязательно цены на конец дня.",
@@ -231,10 +261,10 @@ async def employee_catalog(user):
     from app.access.resources import store_marketplace_pairs
     from app.agents.catalog_fields import ENVELOPE
     from app.agents.marketplaces import supports
-    from app.web.routers.agent_analytics import action_schema
+    from app.web.routers.agent_analytics import analytics_schema
     from app.web.routers.agent_full import SPECS, capabilities
 
-    schema = await action_schema()
+    schema = await analytics_schema()
     available = await capabilities(user)
     scopes = {item["report"]: item["scopes"] for item in available["reports"]}
     common = [{"store": store, "marketplace": mp} for store, mp in store_marketplace_pairs(user)]

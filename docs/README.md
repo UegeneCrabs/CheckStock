@@ -103,7 +103,7 @@
 - [Почасовая и дневная история СПП WB](agent-spp-history.md)
 - [Рейтинг склейки WB: сравнение и дневная история через API/MCP](agent-wb-rating.md)
 
-- [API аналитики CheckStock](chatgpt-analytics.md) — полная инструкция MCP и компактная версия для GPT с Actions.
+- [API аналитики CheckStock](chatgpt-analytics.md) — каталог отчётов и инструкция MCP.
 - [Каталог по маркетплейсам](chatgpt-analytics.md#каталог-по-площадкам) и [общие/отдельные правила ИИ](chatgpt-analytics.md#общая-инструкция-ии-агентов) — просмотр WB, Яндекса и Ozon при едином MCP-подключении.
 - [Подключение Claude и ChatGPT через MCP](claude-mcp.md)
 - [Автоматическое продление MCP](claude-mcp.md#автоматическое-продление-mcp) — refresh token для доступа только на чтение, ротация и переход старых подключений.
