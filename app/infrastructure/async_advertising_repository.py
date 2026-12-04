@@ -1,10 +1,14 @@
+from collections.abc import Sequence
 from datetime import UTC, datetime
+from functools import partial
 from uuid import uuid4
 
 from sqlalchemy import JSON, bindparam, case, cast, delete, func, insert, select, tuple_
 from sqlalchemy.sql.elements import BindParameter
 
+from app.application.json_representation import joined_thread
 from app.core.constants import OZON_ADVERTISING, AdvertisingSource, AdvertisingState, DatabaseDialect
+from app.core.request_profile import current_profile, stage
 from app.dto.ozon_advertising import (
     AdvertisingPeriod,
     AdvertisingSnapshot,
@@ -24,6 +28,19 @@ from app.infrastructure.ozon_advertising_orm import (
     OzonAdvertisingResponseRecord,
     OzonAdvertisingSourceRecord,
 )
+from app.infrastructure.ozon_list_revision import advance_store_revision
+
+
+def decode_legacy_reports(payloads: Sequence[str]) -> tuple[AdvertisingSourceStatus, ...]:
+    with stage("advertising.legacy_decode"):
+        reports = tuple(AdvertisingSourceStatus.model_validate_json(payload) for payload in payloads)
+    if (profile := current_profile.get()) is not None and not profile.closed:
+        profile.cache_metrics["advertising_legacy_rows"] = len(payloads)
+        profile.cache_metrics["advertising_legacy_bytes"] = sum(len(payload.encode()) for payload in payloads)
+        profile.cache_metrics["advertising_legacy_facts"] = sum(
+            len(report.snapshot.facts) for report in reports if report.snapshot is not None
+        )
+    return reports
 
 
 class AsyncAdvertisingRepository:
@@ -65,6 +82,7 @@ class AsyncAdvertisingRepository:
                 )
             status_table = table_for(OzonAdvertisingSourceRecord)
             await connection.execute(upsert(connection, status_table, self._values(state), self._keys()))
+            await advance_store_revision(connection, snapshot.store_slug)
 
     @staticmethod
     def _keys() -> tuple[str, ...]:
@@ -96,7 +114,9 @@ class AsyncAdvertisingRepository:
             if previous:
                 saved = AdvertisingSourceStatus.model_validate_json(previous)
                 state = state.model_copy(update={"snapshot": saved.snapshot})
-            await connection.execute(upsert(connection, table, self._values(state), self._keys()))
+            if state.model_dump_json() != previous:
+                await connection.execute(upsert(connection, table, self._values(state), self._keys()))
+                await advance_store_revision(connection, state.store_slug)
 
     async def load(
         self, stores: tuple[str, ...], period: AdvertisingPeriod
@@ -110,7 +130,8 @@ class AsyncAdvertisingRepository:
                     table.c.period_to == period.end.isoformat(),
                 )
             )
-            return tuple(AdvertisingSourceStatus.model_validate_json(row.payload) for row in rows)
+            payloads = tuple(row.payload for row in rows)
+        return await joined_thread(partial(decode_legacy_reports, payloads))
 
     async def report(self, store: str, key: str) -> SavedPerformanceReport | None:
         table = table_for(OzonAdvertisingReportRecord)
@@ -239,7 +260,7 @@ class AsyncAdvertisingRepository:
                 state = payload["state"].as_string()
                 version = payload["snapshot"]["synced_at"].as_string()
                 attempt = payload["attempted_at"].as_string()
-            keys = [item.legacy_signature() for item in covered]
+            keys = list(dict.fromkeys(item.legacy_signature() for item in covered))
             pk = (table.c.store_slug, table.c.source, table.c.period_from, table.c.period_to)
             signature = tuple_(*pk, func.coalesce(version, ""), func.coalesce(attempt, ""))
             inline = len(keys) > OZON_ADVERTISING.max_bound_report_versions
@@ -247,13 +268,16 @@ class AsyncAdvertisingRepository:
                 "accepted_versions", keys, expanding=True, literal_execute=inline
             )
             windows: BindParameter[list[tuple[str, ...]]] = bindparam(
-                "accepted_windows", [key[:4] for key in keys], expanding=True, literal_execute=inline
+                "accepted_windows",
+                list(dict.fromkeys(key[:4] for key in keys)),
+                expanding=True,
+                literal_execute=inline,
             )
             keep = (func.coalesce(state, "") != AdvertisingState.READY) | signature.not_in(signatures)
             statement = statement.where(case((tuple_(*pk).in_(windows), keep), else_=True))
         async with self.database.transaction() as connection:
-            rows = await connection.execute(statement)
-            return tuple(AdvertisingSourceStatus.model_validate_json(row.payload) for row in rows)
+            payloads: tuple[str, ...] = tuple((await connection.scalars(statement)).all())
+        return await joined_thread(partial(decode_legacy_reports, payloads))
 
     async def record_report(self, store: str, key: str, uuid: str, *, pending: bool) -> None:
         table = table_for(OzonAdvertisingReportRecord)

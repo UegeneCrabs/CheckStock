@@ -1,0 +1,661 @@
+{
+  "ok": true,
+  "products": [
+    {
+      "id": "ozon:trusthome:one",
+      "marketplace": "OZON",
+      "store_slug": "trusthome",
+      "store_name": "TRUSTHOME",
+      "article": "one",
+      "name": "Товар",
+      "barcode": "123",
+      "image_url": null,
+      "mp_sku": null,
+      "mp_product_id": "123",
+      "rating": null,
+      "reviews_count": null,
+      "tag": null,
+      "tag_data": {
+        "goal_week": null,
+        "goal_day": null,
+        "status": null,
+        "ends": null,
+        "code": null,
+        "fact": null,
+        "plan": null
+      },
+      "is_new": true,
+      "sales_days": 1,
+      "newness": {
+        "first_order_day": "2026-12-02",
+        "first_stock_day": null,
+        "observed_since": "2026-12-02",
+        "observed_days": 1,
+        "is_new": true,
+        "threshold_days": 21
+      },
+      "price": {
+        "current": null,
+        "with_spp": null
+      },
+      "current_economics": {
+        "turnover": null,
+        "turnover_coverage": {
+          "days": 0,
+          "expected_days": 1,
+          "complete": false,
+          "stale": false
+        },
+        "margin": null,
+        "roi": null,
+        "orders": null,
+        "day_profit": null,
+        "expected_buyouts": null,
+        "day_purchase_value": null,
+        "purchase_value": "200.00",
+        "buyout_percent": 80.0,
+        "advertising_spend": null,
+        "period_to": "2026-12-03",
+        "complete": false,
+        "daily_complete": false,
+        "calculation": {
+          "day": "2026-12-03",
+          "missing": [
+            "advertising_amount",
+            "orders_count",
+            "advertising_spend"
+          ],
+          "issues": [
+            "buyout_default",
+            "advertising_partial"
+          ]
+        }
+      },
+      "economics_7d": {
+        "period_from": "2026-11-26",
+        "period_to": "2026-12-02",
+        "turnover": 10000.0,
+        "margin": 0.0,
+        "roi": null,
+        "complete": false,
+        "turnover_coverage": {
+          "days": 7,
+          "expected_days": 7,
+          "complete": true,
+          "stale": false
+        },
+        "margin_coverage": {
+          "days": 6,
+          "expected_days": 7,
+          "complete": false,
+          "stale": false,
+          "missing_dates": [
+            "2026-12-02"
+          ]
+        },
+        "roi_coverage": {
+          "days": 6,
+          "expected_days": 7,
+          "complete": false,
+          "stale": false,
+          "missing_dates": [
+            "2026-12-02"
+          ]
+        },
+        "purchase_value": "0",
+        "roi_purchase_value": "0",
+        "diagnostic_days": [
+          {
+            "days": [
+              "2026-12-02"
+            ],
+            "missing": [
+              "seller_price",
+              "purchase",
+              "fulfillment",
+              "commission_amount",
+              "logistics_amount",
+              "storage_amount",
+              "advertising_amount",
+              "acquiring_amount",
+              "team_amount",
+              "unallocated_amount",
+              "vat_amount",
+              "usn_amount",
+              "snapshot",
+              "buyout_percent"
+            ],
+            "issues": []
+          }
+        ]
+      },
+      "advertising": {
+        "drr": 1.8,
+        "spend": 144.0,
+        "ctr": null,
+        "cpc": null,
+        "click_spend": "0",
+        "impressions": 0,
+        "clicks": 0,
+        "coverage": {
+          "days": 7,
+          "expected_days": 7,
+          "complete": true,
+          "stale": false
+        },
+        "traffic_coverage": {
+          "days": 6,
+          "expected_days": 7,
+          "complete": false,
+          "stale": false
+        },
+        "drr_coverage": {
+          "days": 7,
+          "expected_days": 7,
+          "complete": true,
+          "stale": false
+        },
+        "drr_basis": {
+          "turnover": "10000.0",
+          "spend": "144",
+          "buyout_percent": 80.0,
+          "buyout": {
+            "default_applied": true,
+            "stale": false,
+            "period_from": "2026-11-03",
+            "period_to": "2026-12-02"
+          },
+          "drr": 1.8,
+          "coverage": {
+            "days": 7,
+            "expected_days": 7,
+            "complete": true,
+            "stale": false
+          }
+        },
+        "spend_summary": {
+          "amount": "144",
+          "complete": true,
+          "stale": false
+        }
+      },
+      "stock": {
+        "total": null,
+        "fbs": null,
+        "fbo": null,
+        "fulfillment": null,
+        "fulfillment_locations": [],
+        "inbound": null,
+        "inbound_partial": true,
+        "inbound_state": "unavailable",
+        "days": null,
+        "state": null,
+        "period_days": 21,
+        "orders_21d": null,
+        "average_daily_orders": null,
+        "coverage": {
+          "days": 7,
+          "expected_days": 21,
+          "complete": false,
+          "stale": false
+        }
+      },
+      "data_issues": [
+        {
+          "code": "source_error",
+          "source": null,
+          "field": null,
+          "detail": "Не загружены остатки товара Ozon"
+        },
+        {
+          "code": "source_error",
+          "source": null,
+          "field": null,
+          "detail": "В данных 1С Ozon не заполнены тег"
+        },
+        {
+          "code": "source_error",
+          "source": null,
+          "field": null,
+          "detail": "Нет полного свежего снимка поставок Ozon"
+        },
+        {
+          "code": "orders_unavailable",
+          "source": null,
+          "field": null,
+          "detail": null
+        }
+      ]
+    },
+    {
+      "id": "ozon:trusthome:partial",
+      "marketplace": "OZON",
+      "store_slug": "trusthome",
+      "store_name": "TRUSTHOME",
+      "article": "partial",
+      "name": "partial",
+      "barcode": "partial",
+      "image_url": null,
+      "mp_sku": null,
+      "mp_product_id": null,
+      "rating": null,
+      "reviews_count": null,
+      "tag": null,
+      "tag_data": {
+        "goal_week": null,
+        "goal_day": null,
+        "status": null,
+        "ends": null,
+        "code": null,
+        "fact": null,
+        "plan": null
+      },
+      "is_new": null,
+      "sales_days": null,
+      "newness": {
+        "first_order_day": null,
+        "first_stock_day": null,
+        "observed_since": null,
+        "observed_days": null,
+        "is_new": null,
+        "threshold_days": 21
+      },
+      "price": {
+        "current": null,
+        "with_spp": null
+      },
+      "current_economics": {
+        "turnover": null,
+        "turnover_coverage": {
+          "days": 0,
+          "expected_days": 1,
+          "complete": false,
+          "stale": false
+        },
+        "margin": null,
+        "roi": null,
+        "orders": null,
+        "day_profit": null,
+        "expected_buyouts": null,
+        "day_purchase_value": null,
+        "purchase_value": null,
+        "buyout_percent": 80.0,
+        "advertising_spend": null,
+        "period_to": "2026-12-03",
+        "complete": false,
+        "daily_complete": false,
+        "calculation": {
+          "day": "2026-12-03",
+          "missing": [
+            "seller_price",
+            "purchase",
+            "fulfillment",
+            "commission_amount",
+            "logistics_amount",
+            "storage_amount",
+            "advertising_amount",
+            "acquiring_amount",
+            "team_amount",
+            "unallocated_amount",
+            "vat_amount",
+            "usn_amount",
+            "orders_count",
+            "advertising_spend"
+          ],
+          "issues": [
+            "buyout_default",
+            "advertising_partial"
+          ]
+        }
+      },
+      "economics_7d": {
+        "period_from": "2026-11-26",
+        "period_to": "2026-12-02",
+        "turnover": 0.0,
+        "margin": 0.0,
+        "roi": null,
+        "complete": true,
+        "turnover_coverage": {
+          "days": 7,
+          "expected_days": 7,
+          "complete": true,
+          "stale": false
+        },
+        "margin_coverage": {
+          "days": 7,
+          "expected_days": 7,
+          "complete": true,
+          "stale": false,
+          "missing_dates": []
+        },
+        "roi_coverage": {
+          "days": 7,
+          "expected_days": 7,
+          "complete": true,
+          "stale": false,
+          "missing_dates": []
+        },
+        "purchase_value": "0",
+        "roi_purchase_value": "0",
+        "diagnostic_days": []
+      },
+      "advertising": {
+        "drr": null,
+        "spend": 0.0,
+        "ctr": null,
+        "cpc": null,
+        "click_spend": "0",
+        "impressions": 0,
+        "clicks": 0,
+        "coverage": {
+          "days": 7,
+          "expected_days": 7,
+          "complete": true,
+          "stale": false
+        },
+        "traffic_coverage": {
+          "days": 7,
+          "expected_days": 7,
+          "complete": true,
+          "stale": false
+        },
+        "drr_coverage": {
+          "days": 7,
+          "expected_days": 7,
+          "complete": true,
+          "stale": false
+        },
+        "drr_basis": {
+          "turnover": "0",
+          "spend": "0",
+          "buyout_percent": 80.0,
+          "buyout": {
+            "default_applied": true,
+            "stale": false,
+            "period_from": "2026-11-03",
+            "period_to": "2026-12-02"
+          },
+          "drr": null,
+          "coverage": {
+            "days": 7,
+            "expected_days": 7,
+            "complete": true,
+            "stale": false
+          }
+        },
+        "spend_summary": {
+          "amount": "0",
+          "complete": true,
+          "stale": false
+        }
+      },
+      "stock": {
+        "total": 1,
+        "fbs": null,
+        "fbo": null,
+        "fulfillment": 1,
+        "fulfillment_locations": [
+          {
+            "name": "FF",
+            "quantity": 1
+          }
+        ],
+        "inbound": null,
+        "inbound_partial": true,
+        "inbound_state": "unavailable",
+        "days": null,
+        "state": null,
+        "period_days": 21,
+        "orders_21d": null,
+        "average_daily_orders": null,
+        "coverage": {
+          "days": 7,
+          "expected_days": 21,
+          "complete": false,
+          "stale": false
+        }
+      },
+      "data_issues": [
+        {
+          "code": "source_error",
+          "source": null,
+          "field": null,
+          "detail": "Остатки Ozon FBS/FBO загружены не полностью"
+        },
+        {
+          "code": "source_error",
+          "source": null,
+          "field": null,
+          "detail": "Товар не найден в листах OZON таблицы 1С"
+        },
+        {
+          "code": "source_error",
+          "source": null,
+          "field": null,
+          "detail": "Нет полного свежего снимка поставок Ozon"
+        },
+        {
+          "code": "orders_unavailable",
+          "source": null,
+          "field": null,
+          "detail": null
+        }
+      ]
+    },
+    {
+      "id": "ozon:trusthome:inactive",
+      "marketplace": "OZON",
+      "store_slug": "trusthome",
+      "store_name": "TRUSTHOME",
+      "article": "inactive",
+      "name": "inactive",
+      "barcode": "inactive",
+      "image_url": null,
+      "mp_sku": null,
+      "mp_product_id": null,
+      "rating": null,
+      "reviews_count": null,
+      "tag": null,
+      "tag_data": {
+        "goal_week": null,
+        "goal_day": null,
+        "status": null,
+        "ends": null,
+        "code": null,
+        "fact": null,
+        "plan": null
+      },
+      "is_new": null,
+      "sales_days": null,
+      "newness": {
+        "first_order_day": null,
+        "first_stock_day": null,
+        "observed_since": null,
+        "observed_days": null,
+        "is_new": null,
+        "threshold_days": 21
+      },
+      "price": {
+        "current": null,
+        "with_spp": null
+      },
+      "current_economics": {
+        "turnover": null,
+        "turnover_coverage": {
+          "days": 0,
+          "expected_days": 1,
+          "complete": false,
+          "stale": false
+        },
+        "margin": null,
+        "roi": null,
+        "orders": null,
+        "day_profit": null,
+        "expected_buyouts": null,
+        "day_purchase_value": null,
+        "purchase_value": null,
+        "buyout_percent": 80.0,
+        "advertising_spend": null,
+        "period_to": "2026-12-03",
+        "complete": false,
+        "daily_complete": false,
+        "calculation": {
+          "day": "2026-12-03",
+          "missing": [
+            "seller_price",
+            "purchase",
+            "fulfillment",
+            "commission_amount",
+            "logistics_amount",
+            "storage_amount",
+            "advertising_amount",
+            "acquiring_amount",
+            "team_amount",
+            "unallocated_amount",
+            "vat_amount",
+            "usn_amount",
+            "orders_count",
+            "advertising_spend"
+          ],
+          "issues": [
+            "buyout_default",
+            "advertising_partial"
+          ]
+        }
+      },
+      "economics_7d": {
+        "period_from": "2026-11-26",
+        "period_to": "2026-12-02",
+        "turnover": 0.0,
+        "margin": 0.0,
+        "roi": null,
+        "complete": true,
+        "turnover_coverage": {
+          "days": 7,
+          "expected_days": 7,
+          "complete": true,
+          "stale": false
+        },
+        "margin_coverage": {
+          "days": 7,
+          "expected_days": 7,
+          "complete": true,
+          "stale": false,
+          "missing_dates": []
+        },
+        "roi_coverage": {
+          "days": 7,
+          "expected_days": 7,
+          "complete": true,
+          "stale": false,
+          "missing_dates": []
+        },
+        "purchase_value": "0",
+        "roi_purchase_value": "0",
+        "diagnostic_days": []
+      },
+      "advertising": {
+        "drr": null,
+        "spend": 0.0,
+        "ctr": null,
+        "cpc": null,
+        "click_spend": "0",
+        "impressions": 0,
+        "clicks": 0,
+        "coverage": {
+          "days": 7,
+          "expected_days": 7,
+          "complete": true,
+          "stale": false
+        },
+        "traffic_coverage": {
+          "days": 7,
+          "expected_days": 7,
+          "complete": true,
+          "stale": false
+        },
+        "drr_coverage": {
+          "days": 7,
+          "expected_days": 7,
+          "complete": true,
+          "stale": false
+        },
+        "drr_basis": {
+          "turnover": "0",
+          "spend": "0",
+          "buyout_percent": 80.0,
+          "buyout": {
+            "default_applied": true,
+            "stale": false,
+            "period_from": "2026-11-03",
+            "period_to": "2026-12-02"
+          },
+          "drr": null,
+          "coverage": {
+            "days": 7,
+            "expected_days": 7,
+            "complete": true,
+            "stale": false
+          }
+        },
+        "spend_summary": {
+          "amount": "0",
+          "complete": true,
+          "stale": false
+        }
+      },
+      "stock": {
+        "total": null,
+        "fbs": null,
+        "fbo": null,
+        "fulfillment": null,
+        "fulfillment_locations": [],
+        "inbound": null,
+        "inbound_partial": true,
+        "inbound_state": "unavailable",
+        "days": null,
+        "state": null,
+        "period_days": 21,
+        "orders_21d": null,
+        "average_daily_orders": null,
+        "coverage": {
+          "days": 7,
+          "expected_days": 21,
+          "complete": false,
+          "stale": false
+        }
+      },
+      "data_issues": [
+        {
+          "code": "source_error",
+          "source": null,
+          "field": null,
+          "detail": "Не загружены остатки товара Ozon"
+        },
+        {
+          "code": "source_error",
+          "source": null,
+          "field": null,
+          "detail": "Товар не найден в листах OZON таблицы 1С"
+        },
+        {
+          "code": "source_error",
+          "source": null,
+          "field": null,
+          "detail": "Нет полного свежего снимка поставок Ozon"
+        },
+        {
+          "code": "orders_unavailable",
+          "source": null,
+          "field": null,
+          "detail": null
+        }
+      ]
+    }
+  ],
+  "period_days": 7,
+  "period_from": "2026-11-26",
+  "period_to": "2026-12-02",
+  "period_mode": "custom",
+  "last_complete_day": "2026-12-02"
+}

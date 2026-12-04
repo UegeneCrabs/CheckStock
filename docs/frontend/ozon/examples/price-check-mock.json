@@ -1,0 +1,163 @@
+{
+  "id": "b58f8601-e0c8-4544-a10f-3c9e8916eecc",
+  "store": "trusthome",
+  "article": "one",
+  "state": "succeeded",
+  "target_field": "seller_price",
+  "target_price": "950.00",
+  "user_name": "stage19-fixture",
+  "plan": {
+    "price": "950",
+    "previous_price": "1000.00",
+    "old_price": "1300.00",
+    "min_price": "500.00",
+    "currency": "RUB",
+    "prediction": {
+      "base_price": "950.00",
+      "seller_price": "950.00",
+      "black_price": null,
+      "green_price": null,
+      "action_discount_percent": "0E-8",
+      "spp_percent": null,
+      "wallet_percent": null,
+      "commission_percent": null,
+      "commission_amount": null,
+      "regular_commission_percent": null,
+      "commission_mode": "automatic"
+    },
+    "impacts": [],
+    "previous_prices": {
+      "black_price": {
+        "amount": null,
+        "currency": null,
+        "received_at": "2026-12-03T20:03:37.277080Z",
+        "attempted_at": "2026-12-03T20:03:37.277080Z",
+        "source": null,
+        "scheme": null,
+        "action_ids": [],
+        "state": "missing",
+        "stale": false
+      },
+      "green_price": {
+        "amount": null,
+        "currency": null,
+        "received_at": "2026-12-03T20:03:37.277080Z",
+        "attempted_at": "2026-12-03T20:03:37.277080Z",
+        "source": null,
+        "scheme": null,
+        "action_ids": [],
+        "state": "missing",
+        "stale": false
+      },
+      "base_price": {
+        "amount": "1000.00",
+        "currency": "RUB",
+        "received_at": "2026-12-03T20:03:37.277080Z",
+        "attempted_at": "2026-12-03T20:03:37.277080Z",
+        "source": "/v5/product/info/prices",
+        "scheme": null,
+        "action_ids": [],
+        "state": "available",
+        "stale": false
+      },
+      "seller_price": {
+        "amount": "1000.00",
+        "currency": "RUB",
+        "received_at": "2026-12-03T20:03:37.277080Z",
+        "attempted_at": "2026-12-03T20:03:37.277080Z",
+        "source": "/v5/product/info/prices",
+        "scheme": null,
+        "action_ids": [],
+        "state": "available",
+        "stale": false
+      }
+    }
+  },
+  "observed": {
+    "identity": {
+      "id": 1230,
+      "offer_id": "one",
+      "name": "Fixture item",
+      "stocks": {
+        "has_stock": true
+      },
+      "is_archived": false,
+      "is_autoarchived": false
+    },
+    "prices": {
+      "product_id": 1230,
+      "offer_id": "one",
+      "price": {
+        "price": "950",
+        "marketing_seller_price": "950",
+        "currency_code": "RUB",
+        "old_price": "1300.00",
+        "min_price": "500.00",
+        "auto_action_enabled": null,
+        "auto_add_to_ozon_actions_list_enabled": null
+      },
+      "commissions": {
+        "sales_percent_fbo": "15"
+      }
+    },
+    "promotions": {
+      "product_id": 1230,
+      "items": [],
+      "complete": true,
+      "checked_at": "2026-12-03T20:03:37.406093Z"
+    },
+    "received_at": "2026-12-03T20:03:37.405883Z"
+  },
+  "issue": null,
+  "errors": [],
+  "refreshed": {
+    "black_price": {
+      "amount": null,
+      "currency": null,
+      "received_at": "2026-12-03T20:03:37.405883Z",
+      "attempted_at": "2026-12-03T20:03:37.405883Z",
+      "source": null,
+      "scheme": null,
+      "action_ids": [],
+      "state": "missing",
+      "stale": false
+    },
+    "green_price": {
+      "amount": null,
+      "currency": null,
+      "received_at": "2026-12-03T20:03:37.405883Z",
+      "attempted_at": "2026-12-03T20:03:37.405883Z",
+      "source": null,
+      "scheme": null,
+      "action_ids": [],
+      "state": "missing",
+      "stale": false
+    },
+    "base_price": {
+      "amount": "950",
+      "currency": "RUB",
+      "received_at": "2026-12-03T20:03:37.405883Z",
+      "attempted_at": "2026-12-03T20:03:37.405883Z",
+      "source": "/v5/product/info/prices",
+      "scheme": null,
+      "action_ids": [],
+      "state": "available",
+      "stale": false
+    },
+    "seller_price": {
+      "amount": "950",
+      "currency": "RUB",
+      "received_at": "2026-12-03T20:03:37.405883Z",
+      "attempted_at": "2026-12-03T20:03:37.405883Z",
+      "source": "/v5/product/info/prices",
+      "scheme": null,
+      "action_ids": [],
+      "state": "available",
+      "stale": false
+    }
+  },
+  "sent_at": "2026-12-03T20:03:37.379621Z",
+  "created_at": "2026-12-03T20:03:37.275910Z",
+  "updated_at": "2026-12-03T20:03:37.448906Z",
+  "expires_at": "2026-12-03T20:06:37.275910Z"
+}

@@ -1,12 +1,16 @@
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
+from typing import Final
 
 from app.core.constants import OZON_MARGIN, OZON_SCENARIO
 from app.dto.ozon_margin import OzonMarginDay, OzonMarginInputs, OzonMarginResult, OzonMarginSnapshot
 
+_MONEY_QUANTUM: Final = Decimal(OZON_SCENARIO.money_quantum)
+_MISSING_INPUTS: Final = OzonMarginInputs(unallocated_amount=None)
+
 
 def money(value: Decimal | None) -> Decimal | None:
-    return value.quantize(Decimal(OZON_SCENARIO.money_quantum), ROUND_HALF_UP) if value is not None else None
+    return value.quantize(_MONEY_QUANTUM, ROUND_HALF_UP) if value is not None else None
 
 
 def unit_margin(inputs: OzonMarginInputs) -> OzonMarginResult:
@@ -47,12 +51,6 @@ def day_margin(
     *,
     issues: tuple[str, ...] = (),
 ) -> OzonMarginDay:
-    inputs = OzonMarginInputs.model_validate(
-        {
-            key: money(getattr(snapshot.inputs, key)) if snapshot else None
-            for key in OzonMarginInputs.model_fields
-        }
-    )
     buyout = snapshot.buyout_percent if snapshot else None
     expected = (
         Decimal(0)
@@ -61,16 +59,23 @@ def day_margin(
         if orders is not None and buyout is not None
         else None
     )
-    inputs = inputs.model_copy(
-        update={
-            "advertising_amount": advertising_per_unit(
-                spend, Decimal(orders) if orders is not None else None, buyout
-            )
+    advertising = advertising_per_unit(spend, Decimal(orders) if orders is not None else None, buyout)
+    if snapshot is not None:
+        rounded = {
+            key: money(getattr(snapshot.inputs, key))
+            for key in OzonMarginInputs.model_fields
+            if key != "advertising_amount"
         }
-    )
-    result = unit_margin(inputs)
-    baseline = unit_margin(inputs.model_copy(update={"advertising_amount": Decimal(0)}))
-    missing = list(result.missing)
+        rounded["advertising_amount"] = advertising
+        inputs = snapshot.inputs.model_copy(update=rounded)
+    else:
+        inputs = (
+            _MISSING_INPUTS
+            if advertising is None
+            else _MISSING_INPUTS.model_copy(update={"advertising_amount": advertising})
+        )
+    result = unit_margin(inputs) if expected != 0 else None
+    missing = list(result.missing) if result is not None else []
     if snapshot is None:
         missing.append(OZON_MARGIN.snapshot_missing)
     if orders is None:
@@ -83,8 +88,14 @@ def day_margin(
     if expected == 0:
         profit = money(-spend) if spend is not None else None
         missing = [OZON_MARGIN.advertising_missing] if spend is None else []
-    elif expected is not None and baseline.margin is not None and spend is not None:
-        profit = money(baseline.margin * expected - spend)
+    elif expected is not None and spend is not None and result is not None:
+        baseline = (
+            result
+            if inputs.advertising_amount == 0
+            else unit_margin(inputs.model_copy(update={"advertising_amount": Decimal(0)}))
+        )
+        if baseline.margin is not None:
+            profit = money(baseline.margin * expected - spend)
     return OzonMarginDay(
         day=day,
         inputs=inputs,
@@ -93,9 +104,9 @@ def day_margin(
         advertising_spend=spend,
         expected_buyouts=expected,
         profit=profit,
-        margin=result.margin if expected != 0 else None,
-        margin_percent=result.margin_percent if expected != 0 else None,
-        roi=result.roi if expected != 0 else None,
+        margin=result.margin if result is not None else None,
+        margin_percent=result.margin_percent if result is not None else None,
+        roi=result.roi if result is not None else None,
         purchase_value=money(inputs.purchase * expected)
         if inputs.purchase is not None and expected is not None
         else Decimal(0)

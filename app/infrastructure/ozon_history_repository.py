@@ -152,10 +152,10 @@ class OzonHistoryRepository:
             )
             funnel: dict[date, list[OzonAnalyticsFunnelValue]] = defaultdict(list)
             complete_days: set[date] = set()
-            for row in funnel_rows:
-                source_day = date.fromisoformat(row.source_day)
-                funnel[source_day].append(OzonAnalyticsFunnelValue.model_validate_json(row.product))
-                if row.complete:
+            for funnel_row in funnel_rows:
+                source_day = date.fromisoformat(funnel_row.source_day)
+                funnel[source_day].append(OzonAnalyticsFunnelValue.model_validate_json(funnel_row.product))
+                if funnel_row.complete:
                     complete_days.add(source_day)
             lines = table_for(SalesOrderLineRecord)
             sold_day = func.substr(lines.c.sold_at, 1, 10)
@@ -183,7 +183,8 @@ class OzonHistoryRepository:
                 )
             )
         turnover = await AsyncTurnoverRepository(self.database).load(
-            OzonProductsQuery(stores=(query.store,), article=query.article, period_from=start, period_to=end)
+            OzonProductsQuery(stores=(query.store,), article=query.article, period_from=start, period_to=end),
+            today=end,
         )
         period = AdvertisingPeriod(start=start, end=end)
         advertising = await article_advertising_history(

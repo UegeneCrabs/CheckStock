@@ -60,6 +60,7 @@ class InboundSupplySnapshotRecord(OrmBase):
     store_slug: Mapped[str] = mapped_column(String, primary_key=True)
     marketplace: Mapped[str] = mapped_column(String, primary_key=True)
     payload_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    payload_version: Mapped[str | None] = mapped_column(String)
     status: Mapped[str] = mapped_column(String, nullable=False, default="never", server_default="never")
     last_attempt: Mapped[str | None] = mapped_column(String)
     last_success: Mapped[str | None] = mapped_column(String)

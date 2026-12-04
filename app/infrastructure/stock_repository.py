@@ -38,12 +38,14 @@ from app.infrastructure.orm import (
     TrashStockRecord,
     UnitEconomics1CSourceValueRecord,
 )
+from app.infrastructure.ozon_list_revision import advance_store_revision_sync
 from app.stock.catalog_identity import display_barcode
 
 
 class SqlAlchemyStockRepository:
     def __init__(self, session: Session) -> None:
         self._session = session
+        self.ozon_stores_changed: set[str] = set()
 
     def catalog(self, query: CatalogQuery) -> CatalogItems:
         article_aliases: dict[str, list[str]] = {}
@@ -100,6 +102,8 @@ class SqlAlchemyStockRepository:
         return StockQuantity(record.quantity if record else 0)
 
     def increment(self, command: StockIncrement) -> None:
+        if command.marketplace == Marketplace.OZON:
+            self.ozon_stores_changed.add(command.store_slug)
         query = StockQuantityQuery(
             store_slug=command.store_slug,
             article=command.article,
@@ -416,6 +420,8 @@ class SqlAlchemyStockRepository:
             quantity = int(entry["quantity"])
             if batch.kind == "ff_transfer":
                 record = destination_records[article]
+                if record.marketplace == Marketplace.OZON:
+                    self.ozon_stores_changed.add(record.store_slug)
                 record.quantity -= quantity
                 record.updated_at = created_at.isoformat()
                 if record.quantity == 0:
@@ -588,7 +594,13 @@ class SqlAlchemyStockUnitOfWork:
     def commit(self) -> None:
         if self._session is None:
             raise RuntimeError("UnitOfWork is not active")
+        if self.repository.ozon_stores_changed:
+            self._session.flush()
+            connection = self._session.connection()
+            for store in sorted(self.repository.ozon_stores_changed):
+                advance_store_revision_sync(connection, store)
         self._session.commit()
+        self.repository.ozon_stores_changed.clear()
 
     @property
     def connection(self) -> DatabaseConnection:
@@ -602,6 +614,7 @@ class SqlAlchemyStockUnitOfWork:
     def rollback(self) -> None:
         if self._session is not None:
             self._session.rollback()
+            self.repository.ozon_stores_changed.clear()
 
     def __exit__(
         self,

@@ -256,12 +256,11 @@ class OzonProductsQuery(DtoModel):
     period_to: date
 
 
-class OzonReportRequest(DtoModel):
+class OzonProductListRequest(DtoModel):
     period_days: int = Field(default=WEB.week_days, ge=1, le=WEB.report_max_days)
     date_from: date | None = None
     date_to: date | None = None
     store: str = ""
-    article: str = ""
 
     @model_validator(mode="after")
     def valid_period(self) -> Self:
@@ -275,13 +274,31 @@ class OzonReportRequest(DtoModel):
         return self
 
     def query(self, stores: tuple[str, ...]) -> OzonProductsQuery:
-        end = self.date_to or datetime.now(TIME.moscow_timezone).date() - timedelta(days=1)
+        return self._query(stores, "")
+
+    def query_on(self, stores: tuple[str, ...], today: date) -> OzonProductsQuery:
+        return self._query(stores, "", today=today)
+
+    def _query(
+        self, stores: tuple[str, ...], article: str, *, today: date | None = None
+    ) -> OzonProductsQuery:
+        end = self.date_to or (today or datetime.now(TIME.moscow_timezone).date()) - timedelta(days=1)
         return OzonProductsQuery(
             stores=(self.store,) if self.store else stores,
-            article=self.article,
+            article=article,
             period_from=self.date_from or end - timedelta(days=self.period_days - 1),
             period_to=end,
         )
+
+
+class OzonReportRequest(OzonProductListRequest):
+    article: str = ""
+
+    def query(self, stores: tuple[str, ...]) -> OzonProductsQuery:
+        return self._query(stores, self.article)
+
+    def query_on(self, stores: tuple[str, ...], today: date) -> OzonProductsQuery:
+        return self._query(stores, self.article, today=today)
 
 
 class OzonProducts(DtoModel):

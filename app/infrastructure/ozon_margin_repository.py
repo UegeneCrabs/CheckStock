@@ -2,9 +2,9 @@ from datetime import date, datetime
 from pathlib import Path
 
 from sqlalchemy import select
-from sqlalchemy.engine import ScalarResult
 
 from app.core.constants import OZON_MARGIN, TIME, Marketplace
+from app.core.request_profile import stage
 from app.dto.ozon_advertising import AdvertisingPeriod
 from app.dto.ozon_cabinet import OzonProductGoals
 from app.dto.ozon_economics import OzonProductsQuery
@@ -23,10 +23,10 @@ from app.infrastructure.orm import StockItemRecord, UnitEconomics1CSourceValueRe
 from app.infrastructure.ozon_article_reports import article_advertising_history
 from app.infrastructure.ozon_cabinet_repository import OzonCabinetRepository
 from app.infrastructure.ozon_calendar_repository import OzonCalendarRepository
+from app.infrastructure.ozon_list_revision import advance_store_revision
 from app.infrastructure.ozon_margin_orm import OzonMarginDailyRecord
 from app.ozon.advertising_normalizer import source_days, spend_summary
 from app.ozon.advertising_read_index import AdvertisingReadIndex
-from app.ozon.cabinet_normalizer import effective_parameters
 from app.ozon.price_normalizer import price_freshness
 
 
@@ -79,9 +79,8 @@ class OzonMarginRepository:
             for v in await AsyncStorageRepository(self.database).latest(stores, day)
             for p in v.products
         }
-        cabinets = OzonCabinetRepository(self.database)
-        settings = {v.store_slug: v.values for v in await cabinets.settings(stores)}
-        buyouts = {v.store_slug: v for v in await cabinets.buyouts(stores, day)}
+        cabinets = await OzonCabinetRepository(self.database).parameters(stores, day, now)
+        default_goals = OzonProductGoals()
         return tuple(
             ozon_margin.snapshot(
                 item,
@@ -91,14 +90,7 @@ class OzonMarginRepository:
                 ),
                 logistics.get((item.store_slug, item.article), LogisticsData()),
                 storage.get((item.store_slug, item.article), StorageData()),
-                effective_parameters(
-                    settings[item.store_slug],
-                    item.article,
-                    None,
-                    OzonProductGoals(),
-                    buyouts.get(item.store_slug),
-                    now,
-                ),
+                cabinets[item.store_slug].for_product(item.article, None, default_goals),
                 now,
             )
             for item in sources
@@ -108,21 +100,29 @@ class OzonMarginRepository:
     async def history(
         self, stores: tuple[str, ...], start: date, end: date, *, article: str | None = None
     ) -> tuple[OzonMarginSnapshot, ...]:
+        snapshots = await self.read_history(stores, start, end, article=article)
+        return await OzonCalendarRepository(self.database).apply(snapshots)
+
+    async def read_history(
+        self, stores: tuple[str, ...], start: date, end: date, *, article: str | None = None
+    ) -> tuple[OzonMarginSnapshot, ...]:
+        if not stores:
+            return ()
         table = table_for(OzonMarginDailyRecord)
         statement = select(table.c.payload).where(
             table.c.store_slug.in_(stores),
             table.c.day.between(start.isoformat(), end.isoformat()),
         )
-        if article is not None:
+        if article:
             statement = statement.where(table.c.article == article)
         async with self.database.transaction() as connection:
-            payloads: ScalarResult[str] = (await connection.execute(statement)).scalars()
-            snapshots = tuple(
+            payloads: tuple[str, ...] = tuple((await connection.scalars(statement)).all())
+        with stage("margin.snapshots.decode"):
+            return tuple(
                 value
                 for payload in payloads
                 if (value := OzonMarginSnapshot.model_validate_json(payload)).version == OZON_MARGIN.version
             )
-        return await OzonCalendarRepository(self.database).apply(snapshots)
 
     async def with_daily_results(
         self, snapshots: tuple[OzonMarginSnapshot, ...], day: date
@@ -168,6 +168,7 @@ class OzonMarginRepository:
         ):
             raise ValueError("Only current-day margin inputs may be saved")
         snapshots = await self.with_daily_results(snapshots, day)
+        updated_stores: set[str] = set()
         async with self.database.transaction(write=True) as connection:
             for item in snapshots:
                 saved = (
@@ -196,3 +197,6 @@ class OzonMarginRepository:
                     )
                 )
                 await OzonCalendarRepository.observe(connection, item)
+                updated_stores.add(item.store_slug)
+            for store in sorted(updated_stores):
+                await advance_store_revision(connection, store)

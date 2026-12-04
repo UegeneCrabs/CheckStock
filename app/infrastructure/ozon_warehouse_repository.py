@@ -1,12 +1,14 @@
-import asyncio
 from collections import defaultdict
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
+from sys import getsizeof
+from types import MappingProxyType
 
-from pydantic import TypeAdapter
 from sqlalchemy import ColumnElement, case, func, select
-from sqlalchemy.ext.asyncio import AsyncConnection
 
+from app.application.loading_cache import BuildCapacity, CacheInvalidated, LoadingCache
+from app.config import Settings
 from app.core.constants import (
     INBOUND_SCHEDULE,
     OZON_WAREHOUSES,
@@ -14,6 +16,7 @@ from app.core.constants import (
     OzonHistoryPeriod,
     WarehouseGroup,
 )
+from app.core.request_profile import cache_state, current_profile, stage
 from app.dto.inbound_supplies import InboundSupply
 from app.dto.ozon_warehouses import (
     IncomingStock,
@@ -22,20 +25,26 @@ from app.dto.ozon_warehouses import (
     WarehouseEvidence,
     WarehouseOrders,
 )
+from app.dto.stock_pages import StockTarget
 from app.infrastructure.async_database import AsyncDatabase, table_for
+from app.infrastructure.inbound_read_repository import (
+    InboundContentKey,
+    InboundReadRepository,
+    inbound_limits,
+)
 from app.infrastructure.orm import (
     FulfillmentRecord,
-    FulfillmentStockRecord,
-    InboundSupplySnapshotRecord,
     MarketplaceStockRecord,
     MarketplaceWarehouseStockRecord,
     SalesOrderLineRecord,
     StockItemRecord,
     SyncHealthRecord,
 )
+from app.infrastructure.ozon_cabinet_orm import OzonEconomicsRevisionRecord
+from app.infrastructure.ozon_fulfillment_stock import read_ozon_fulfillment_stock
 from app.stock.fulfillment_names import fulfillment_lookup
 
-_SUPPLIES = TypeAdapter(tuple[InboundSupply, ...])
+_INDEX_GROUP = "ozon.inbound.warehouse_index.v1"
 
 
 def timestamp(value: str) -> datetime:
@@ -43,24 +52,37 @@ def timestamp(value: str) -> datetime:
     return stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)
 
 
-@dataclass(slots=True)
+def inbound_fresh(updated: str) -> bool:
+    return datetime.now(UTC) - timestamp(updated) <= timedelta(seconds=INBOUND_SCHEDULE.stale_after_seconds)
+
+
+@dataclass(frozen=True, slots=True)
+class WarehouseCatalogVersion:
+    store_version: str | None
+    checked_at: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class InboundIndexKey:
+    publication: InboundContentKey
+    catalog: WarehouseCatalogVersion
+
+
+@dataclass(frozen=True, slots=True)
 class InboundIndex:
-    version: str | None
-    catalog_version: str | None
-    by_article: dict[str, tuple[IncomingStock, ...]]
+    by_article: Mapping[str, tuple[IncomingStock, ...]]
     complete: bool
+    weight: int
 
 
 def index_inbound(
-    raw: str,
-    version: str | None,
-    catalog_version: str | None,
+    supplies: tuple[InboundSupply, ...],
     articles: set[str],
     aliases: dict[str, set[str]],
 ) -> InboundIndex:
     quantities: dict[str, dict[tuple[str | None, bool], int]] = defaultdict(lambda: defaultdict(int))
     complete = True
-    for supply in _SUPPLIES.validate_json(raw):
+    for supply in supplies:
         if supply.stage in ("planned", "completed", "cancelled"):
             continue
         if not supply.listed_status or not supply.composition_confirmed or supply.unavailable:
@@ -81,15 +103,15 @@ def index_inbound(
                 article = next(iter(matches))
             destination = supply.direction.strip() or None
             quantities[article][destination, bool(destination and not supply.warehouse)] += remaining
-    return InboundIndex(
-        version,
-        catalog_version,
-        {
-            article: tuple(IncomingStock(name, cluster, qty) for (name, cluster), qty in rows.items())
-            for article, rows in quantities.items()
-        },
-        complete,
+    by_article = {
+        article: tuple(IncomingStock(name, cluster, qty) for (name, cluster), qty in rows.items())
+        for article, rows in quantities.items()
+    }
+    weight = getsizeof(by_article) + sum(
+        getsizeof(article) + getsizeof(rows) + sum(getsizeof(row) + getsizeof(row.warehouse) for row in rows)
+        for article, rows in by_article.items()
     )
+    return InboundIndex(MappingProxyType(by_article), complete, weight)
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,35 +122,64 @@ class ArticleIncoming:
 
 
 class OzonWarehouseRepository:
-    def __init__(self, database: AsyncDatabase):
+    def __init__(
+        self,
+        database: AsyncDatabase,
+        inbound: InboundReadRepository | None = None,
+        config: Settings | None = None,
+    ):
         self.database = database
-        self.inbound_cache: dict[str, InboundIndex] = {}
-        self.inbound_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self.inbound_reader = inbound if inbound is not None else InboundReadRepository(database)
+        self.index_cache: LoadingCache[InboundIndexKey, InboundIndex] | None = None
+        self.timeout = config.ozon_inbound_cache_timeout if config is not None else None
+        if config is not None and config.ozon_inbound_cache_enabled and config.ozon_inbound_cache_seconds:
+            limits = replace(
+                inbound_limits(config),
+                bytes=config.ozon_inbound_index_bytes,
+                entry_bytes=config.ozon_inbound_index_entry_bytes,
+            )
+            self.index_cache = LoadingCache(
+                limits,
+                lambda value: value.weight,
+                capacity=BuildCapacity(
+                    limits.slots,
+                    limits.queue,
+                    queue_seconds=config.ozon_inbound_cache_timeout,
+                    build_seconds=config.ozon_inbound_cache_timeout,
+                ),
+            )
 
-    async def inbound(
-        self, conn: AsyncConnection, query: OzonWarehouseQuery, catalog_version: str | None
-    ) -> ArticleIncoming:
-        t = table_for(InboundSupplySnapshotRecord).c
-        cached = self.inbound_cache.get(query.store)
-        payload: ColumnElement[str | None] = t.payload_json
-        if cached and cached.version is not None and cached.catalog_version == catalog_version:
-            payload = case((t.last_success == cached.version, None), else_=payload)
-        snap = (
-            await conn.execute(
-                select(t.last_success, t.status, t.error, payload.label("payload")).where(
-                    t.store_slug == query.store, t.marketplace == Marketplace.OZON
+    async def _catalog_version(self, store: str) -> WarehouseCatalogVersion:
+        revision = table_for(OzonEconomicsRevisionRecord).c
+        health = table_for(SyncHealthRecord).c
+        async with self.database.transaction() as connection:
+            row = (
+                await connection.execute(
+                    select(
+                        select(revision.version).where(revision.store_slug == store).scalar_subquery(),
+                        select(health.checked_at)
+                        .where(
+                            health.store_slug == store,
+                            health.marketplace == Marketplace.OZON,
+                            health.scope == OZON_WAREHOUSES.catalog_scope,
+                        )
+                        .scalar_subquery(),
+                    )
                 )
-            )
-        ).first()
-        if not snap or not snap.last_success:
-            return ArticleIncoming()
-        if snap.payload is not None:
-            product = table_for(StockItemRecord).c
-            catalog = await conn.execute(
-                select(product.article, product.mp_sku, product.mp_product_id, product.barcode).where(
-                    product.store_slug == query.store, product.marketplace == Marketplace.OZON
+            ).one()
+        return WarehouseCatalogVersion(row[0], row[1])
+
+    async def _build_inbound_index(self, store: str, supplies: tuple[InboundSupply, ...]) -> InboundIndex:
+        product = table_for(StockItemRecord).c
+        async with self.database.transaction() as conn:
+            catalog = (
+                await conn.execute(
+                    select(product.article, product.mp_sku, product.mp_product_id, product.barcode).where(
+                        product.store_slug == store, product.marketplace == Marketplace.OZON
+                    )
                 )
-            )
+            ).all()
+        with stage("inbound.catalog_index"):
             articles: set[str] = set()
             aliases: dict[str, set[str]] = defaultdict(set)
             for item in catalog:
@@ -136,25 +187,60 @@ class OzonWarehouseRepository:
                 for key in (item.article.partition(" / ")[0], item.mp_sku, item.mp_product_id, item.barcode):
                     if key:
                         aliases[key].add(item.article)
-            cached = index_inbound(snap.payload, snap.last_success, catalog_version, articles, aliases)
-            self.inbound_cache[query.store] = cached
-        if cached is None:
+        with stage("inbound.warehouse_index"):
+            return index_inbound(supplies, articles, aliases)
+
+    async def inbound(
+        self, query: OzonWarehouseQuery, catalog_version: WarehouseCatalogVersion
+    ) -> ArticleIncoming:
+        target = StockTarget(store_slug=query.store, marketplace=Marketplace.OZON)
+        (observed,) = await self.inbound_reader.observations((target,), published_only=True)
+        snapshot = observed.snapshot
+        if not snapshot.last_success:
             return ArticleIncoming()
-        stamp = timestamp(snap.last_success)
-        fresh = datetime.now(UTC) - stamp <= timedelta(seconds=INBOUND_SCHEDULE.stale_after_seconds)
+
+        cache = self.index_cache
+        if cache is None:
+            index = await self._build_inbound_index(query.store, snapshot.supplies)
+        else:
+            key = InboundIndexKey(observed.key, catalog_version)
+
+            async def build() -> InboundIndex:
+                index = await self._build_inbound_index(query.store, snapshot.supplies)
+                if (
+                    not await self.inbound_reader.is_current(observed.key)
+                    or await self._catalog_version(query.store) != catalog_version
+                ):
+                    raise CacheInvalidated
+                return index
+
+            result = await cache.get_or_load(key, frozenset((_INDEX_GROUP,)), build, timeout=self.timeout)
+            index = result.value
+            cache_state("inbound_index", result.state)
+            if (profile := current_profile.get()) is not None:
+                profile.cache_metrics["inbound_index_bytes"] = cache.stats.size
+                profile.cache_metrics["inbound_index_wait_ms"] = round(result.wait_ms, 3)
         return ArticleIncoming(
-            cached.by_article.get(query.article, ()),
-            cached.complete and fresh and snap.status in ("ok", "running") and not snap.error,
-            snap.last_success,
+            index.by_article.get(query.article, ()),
+            index.complete
+            and inbound_fresh(snapshot.last_success)
+            and snapshot.status in ("ok", "running")
+            and not snapshot.error,
+            snapshot.last_success,
         )
 
+    async def close(self) -> None:
+        if self.index_cache is not None:
+            await self.index_cache.close()
+
     async def load(self, query: OzonWarehouseQuery, today: date) -> WarehouseEvidence:
-        catalog = table_for(StockItemRecord).c
+        catalog_table = table_for(StockItemRecord)
+        catalog = catalog_table.c
         stock = table_for(MarketplaceWarehouseStockRecord).c
-        ff = table_for(FulfillmentStockRecord).c
         order = table_for(SalesOrderLineRecord).c
-        health = table_for(SyncHealthRecord).c
-        totals = table_for(MarketplaceStockRecord).c
+        totals_table = table_for(MarketplaceStockRecord)
+        totals = totals_table.c
+        revision = table_for(OzonEconomicsRevisionRecord).c
 
         def start(days: int) -> str:
             return (today - timedelta(days=days)).isoformat()
@@ -163,33 +249,59 @@ class OzonWarehouseRepository:
             return func.sum(case((order.ordered_at >= start(days), order.quantity), else_=0))
 
         async with self.database.transaction() as conn:
-            product = (
+            stocks_health_table = table_for(SyncHealthRecord).alias("stocks_health")
+            stocks_health = stocks_health_table.c
+            catalog_health_table = table_for(SyncHealthRecord).alias("catalog_health")
+            catalog_health = catalog_health_table.c
+            product_rows = (
                 await conn.execute(
-                    select(catalog.mp_updated_at).where(
+                    select(
+                        catalog.mp_updated_at,
+                        stocks_health.checked_at.label("stocks_checked_at"),
+                        stocks_health.ok.label("stocks_ok"),
+                        catalog_health.checked_at.label("catalog_checked_at"),
+                        select(revision.version)
+                        .where(revision.store_slug == query.store)
+                        .scalar_subquery()
+                        .label("catalog_version"),
+                        totals.scheme,
+                        totals.quantity,
+                    )
+                    .select_from(catalog_table)
+                    .outerjoin(
+                        stocks_health_table,
+                        (stocks_health.store_slug == catalog.store_slug)
+                        & (stocks_health.marketplace == catalog.marketplace)
+                        & (stocks_health.scope == OZON_WAREHOUSES.stocks_scope),
+                    )
+                    .outerjoin(
+                        catalog_health_table,
+                        (catalog_health.store_slug == catalog.store_slug)
+                        & (catalog_health.marketplace == catalog.marketplace)
+                        & (catalog_health.scope == OZON_WAREHOUSES.catalog_scope),
+                    )
+                    .outerjoin(
+                        totals_table,
+                        (totals.store_slug == catalog.store_slug)
+                        & (totals.marketplace == catalog.marketplace)
+                        & (totals.article == catalog.article)
+                        & totals.scheme.in_((WarehouseGroup.FBO, *OZON_WAREHOUSES.seller_schemes)),
+                    )
+                    .where(
                         catalog.store_slug == query.store,
                         catalog.marketplace == Marketplace.OZON,
                         catalog.article == query.article,
                     )
                 )
-            ).first()
-            if product is None:
+            ).all()
+            if not product_rows:
                 raise LookupError(query.article)
-            health_rows = {
-                r.scope: r
-                for r in await conn.execute(
-                    select(health.scope, health.checked_at, health.ok).where(
-                        health.store_slug == query.store,
-                        health.marketplace == Marketplace.OZON,
-                        health.scope.in_((OZON_WAREHOUSES.stocks_scope, "catalog")),
-                    )
-                )
-            }
-            last = health_rows.get(OZON_WAREHOUSES.stocks_scope)
+            product = product_rows[0]
             confirmed = bool(
-                last
-                and last.ok
+                product.stocks_ok
+                and product.stocks_checked_at
                 and product.mp_updated_at
-                and timestamp(last.checked_at) >= timestamp(product.mp_updated_at)
+                and timestamp(product.stocks_checked_at) >= timestamp(product.mp_updated_at)
             )
             stock_rows = [
                 StockAtWarehouse(
@@ -210,28 +322,16 @@ class OzonWarehouseRepository:
             for location in stock_rows:
                 known[location.group] += location.quantity
             aggregate: dict[WarehouseGroup, int] = defaultdict(int)
-            for r in await conn.execute(
-                select(totals.scheme, totals.quantity).where(
-                    totals.store_slug == query.store,
-                    totals.marketplace == Marketplace.OZON,
-                    totals.article == query.article,
-                    totals.scheme.in_(("fbo", *OZON_WAREHOUSES.seller_schemes)),
-                )
-            ):
-                group = WarehouseGroup.FBO if r.scheme == WarehouseGroup.FBO else WarehouseGroup.FBS
-                aggregate[group] += r.quantity
+            for row in product_rows:
+                if row.scheme is not None:
+                    group = WarehouseGroup.FBO if row.scheme == WarehouseGroup.FBO else WarehouseGroup.FBS
+                    aggregate[group] += row.quantity
             for group, quantity in aggregate.items():
                 if quantity > known[group]:
                     stock_rows.append(StockAtWarehouse(group, "", quantity - known[group]))
             stock_rows.extend(
-                StockAtWarehouse(WarehouseGroup.FULFILLMENT, r.fulfillment, r.quantity)
-                for r in await conn.execute(
-                    select(ff.fulfillment, ff.quantity).where(
-                        ff.store_slug == query.store,
-                        ff.marketplace == Marketplace.OZON,
-                        ff.article == query.article,
-                    )
-                )
+                StockAtWarehouse(WarehouseGroup.FULFILLMENT, row.name, row.quantity)
+                for row in await read_ozon_fulfillment_stock(conn, (query.store,), query.article)
             )
             orders = tuple(
                 WarehouseOrders(WarehouseGroup(r.scheme), r.dispatch_warehouse, r.week, r.fortnight, r.month)
@@ -255,15 +355,13 @@ class OzonWarehouseRepository:
                 )
             )
             ff_names = fulfillment_lookup(list(await conn.scalars(select(FulfillmentRecord.name))))
-            catalog_health = health_rows.get("catalog")
-            async with self.inbound_locks[query.store]:
-                incoming = await self.inbound(
-                    conn, query, catalog_health.checked_at if catalog_health else None
-                )
+        incoming = await self.inbound(
+            query, WarehouseCatalogVersion(product.catalog_version, product.catalog_checked_at)
+        )
         return WarehouseEvidence(
             tuple(stock_rows),
             confirmed,
-            last.checked_at if last else None,
+            product.stocks_checked_at,
             orders,
             incoming.rows,
             incoming.complete,

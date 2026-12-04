@@ -2,7 +2,9 @@
 
 from collections.abc import Iterable, Mapping
 
+from app.core.constants import Marketplace
 from app.dto.yandex_stock import YandexWarehouseQuantities
+from app.infrastructure.ozon_list_revision import advance_store_revision_sync
 from app.repositories.core import WRITE_LOCK, get_connection
 
 
@@ -64,4 +66,6 @@ def replace_snapshot(
                     "AND scheme LIKE ? AND scheme<>?",
                     (store_slug, marketplace, scheme + "_%", scheme),
                 )
+        if marketplace == Marketplace.OZON:
+            advance_store_revision_sync(conn, store_slug)
         conn.commit()

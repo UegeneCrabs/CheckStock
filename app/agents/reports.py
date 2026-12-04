@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pydantic import JsonValue
 
 from app import db
+from app.core.constants import Marketplace
 from app.dto.agent_query import ReportQuery
 from app.repositories.core import get_connection
 
@@ -191,7 +192,12 @@ def stock_summary(query: ReportQuery) -> tuple[list[dict[str, JsonValue]], dict[
         "transit": "В пути",
         **{scheme + "_stock": label for scheme, label in schemes},
     }
-    rows = db.get_stock_items(query.store, query.marketplace, tuple(s for s, _ in schemes))
+    rows = db.get_stock_items(
+        query.store,
+        query.marketplace,
+        tuple(s for s, _ in schemes),
+        include_fulfillment=query.marketplace != Marketplace.OZON,
+    )
     ff = db.get_ff_available_totals(query.store, query.fulfillment, query.marketplace)
     transit = db.get_ff_transit_totals(query.store, query.marketplace, query.fulfillment)
     selected = {}

@@ -78,83 +78,87 @@ class OzonWarehouseService:
         evidence = await self.reader.load(query, today)
         end = today - timedelta(days=1)
         states = await self.orders.days((query.store,), today - timedelta(days=OzonHistoryPeriod.MONTH), end)
-        days = {(s.scheme, s.day) for s in states if s.ok and s.listed and s.finalized}
-        groups: dict[WarehouseGroup, dict[tuple[str | None, bool], Balance]] = {
-            group: defaultdict(Balance) for group in WarehouseGroup
+        return warehouse_result(evidence, states, today, end)
+
+
+def warehouse_result(
+    evidence: WarehouseEvidence, states: tuple[OzonOrderDayState, ...], today: date, end: date
+) -> OzonWarehouses:
+    days = {(s.scheme, s.day) for s in states if s.ok and s.listed and s.finalized}
+    groups: dict[WarehouseGroup, dict[tuple[str | None, bool], Balance]] = {
+        group: defaultdict(Balance) for group in WarehouseGroup
+    }
+
+    names: dict[tuple[WarehouseGroup, str], str] = {}
+
+    def name(group: WarehouseGroup, raw: str | None) -> str | None:
+        if not raw or not raw.strip():
+            return None
+        value = raw.strip()
+        if group == WarehouseGroup.FBS:
+            value = evidence.seller_names.get(normalize(value), value)
+        return names.setdefault((group, value.casefold()), value)
+
+    for item in evidence.stock:
+        cell = groups[item.group][name(item.group, item.name), False]
+        cell.available = (cell.available or 0) + item.quantity
+    for row in evidence.orders:
+        cell = groups[row.group][name(row.group, row.name), False]
+        cell.week += row.week
+        cell.fortnight += row.fortnight
+        cell.month += row.month
+    for incoming in evidence.incoming:
+        location = incoming.warehouse if incoming.cluster else name(WarehouseGroup.FBO, incoming.warehouse)
+        groups[WarehouseGroup.FBO][location, incoming.cluster].inbound += incoming.quantity
+
+    sections = []
+    for group, locations in groups.items():
+        covered = {
+            p: sum((group.value, today - timedelta(days=n)) in days for n in range(1, p + 1))
+            for p in OzonHistoryPeriod
         }
-
-        names: dict[tuple[WarehouseGroup, str], str] = {}
-
-        def name(group: WarehouseGroup, raw: str | None) -> str | None:
-            if not raw or not raw.strip():
-                return None
-            value = raw.strip()
-            if group == WarehouseGroup.FBS:
-                value = evidence.seller_names.get(normalize(value), value)
-            return names.setdefault((group, value.casefold()), value)
-
-        for item in evidence.stock:
-            cell = groups[item.group][name(item.group, item.name), False]
-            cell.available = (cell.available or 0) + item.quantity
-        for row in evidence.orders:
-            cell = groups[row.group][name(row.group, row.name), False]
-            cell.week += row.week
-            cell.fortnight += row.fortnight
-            cell.month += row.month
-        for incoming in evidence.incoming:
-            location = (
-                incoming.warehouse if incoming.cluster else name(WarehouseGroup.FBO, incoming.warehouse)
+        total = Balance()
+        rows = []
+        unassigned = locations.get((None, False))
+        for (warehouse, cluster), balance in locations.items():
+            total.add(balance)
+            if not any((balance.available, balance.month, balance.inbound)):
+                continue
+            values = figures(
+                balance,
+                group,
+                covered,
+                evidence.stock_confirmed and not (unassigned and unassigned.available),
+                evidence.inbound_complete,
+                bool(warehouse and not cluster and not (unassigned and unassigned.month)),
             )
-            groups[WarehouseGroup.FBO][location, incoming.cluster].inbound += incoming.quantity
-
-        sections = []
-        for group, locations in groups.items():
-            covered = {
-                p: sum((group.value, today - timedelta(days=n)) in days for n in range(1, p + 1))
-                for p in OzonHistoryPeriod
-            }
-            total = Balance()
-            rows = []
-            unassigned = locations.get((None, False))
-            for (warehouse, cluster), balance in locations.items():
-                total.add(balance)
-                if not any((balance.available, balance.month, balance.inbound)):
-                    continue
-                values = figures(
-                    balance,
-                    group,
-                    covered,
-                    evidence.stock_confirmed and not (unassigned and unassigned.available),
-                    evidence.inbound_complete,
-                    bool(warehouse and not cluster and not (unassigned and unassigned.month)),
+            if cluster:
+                values = values.model_copy(
+                    update={"available": None, "orders": dict.fromkeys(OzonHistoryPeriod)}
                 )
-                if cluster:
-                    values = values.model_copy(
-                        update={"available": None, "orders": dict.fromkeys(OzonHistoryPeriod)}
-                    )
-                rows.append(WarehouseRow(warehouse=warehouse, cluster=cluster, **values.model_dump()))
-            rows.sort(
-                key=lambda r: (
-                    r.warehouse is None,
-                    r.cluster,
-                    -(r.available or 0),
-                    (r.warehouse or "").casefold(),
-                )
+            rows.append(WarehouseRow(warehouse=warehouse, cluster=cluster, **values.model_dump()))
+        rows.sort(
+            key=lambda r: (
+                r.warehouse is None,
+                r.cluster,
+                -(r.available or 0),
+                (r.warehouse or "").casefold(),
             )
-            sections.append(
-                WarehouseSection(
-                    group=group,
-                    rows=tuple(rows),
-                    covered_days=covered,
-                    total=figures(
-                        total, group, covered, evidence.stock_confirmed, evidence.inbound_complete, True
-                    ),
-                )
-            )
-        return OzonWarehouses(
-            period_to=end,
-            stock_checked_at=evidence.stock_checked_at,
-            inbound_updated_at=evidence.inbound_updated_at,
-            inbound_complete=evidence.inbound_complete,
-            groups=tuple(sections),
         )
+        sections.append(
+            WarehouseSection(
+                group=group,
+                rows=tuple(rows),
+                covered_days=covered,
+                total=figures(
+                    total, group, covered, evidence.stock_confirmed, evidence.inbound_complete, True
+                ),
+            )
+        )
+    return OzonWarehouses(
+        period_to=end,
+        stock_checked_at=evidence.stock_checked_at,
+        inbound_updated_at=evidence.inbound_updated_at,
+        inbound_complete=evidence.inbound_complete,
+        groups=tuple(sections),
+    )

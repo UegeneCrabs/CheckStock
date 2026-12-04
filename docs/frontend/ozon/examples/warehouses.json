@@ -1,0 +1,78 @@
+{
+  "period_to": "2026-12-02",
+  "stock_checked_at": null,
+  "inbound_updated_at": null,
+  "inbound_complete": false,
+  "groups": [
+    {
+      "group": "fbo",
+      "rows": [
+        {
+          "available": null,
+          "orders": {
+            "7": 10,
+            "14": 10,
+            "30": 10
+          },
+          "inbound": null,
+          "coverage_days": null,
+          "warehouse": null,
+          "cluster": false
+        }
+      ],
+      "total": {
+        "available": null,
+        "orders": {
+          "7": 10,
+          "14": 10,
+          "30": 10
+        },
+        "inbound": null,
+        "coverage_days": null
+      },
+      "covered_days": {
+        "7": 7,
+        "14": 7,
+        "30": 7
+      }
+    },
+    {
+      "group": "fbs",
+      "rows": [],
+      "total": {
+        "available": null,
+        "orders": {
+          "7": 0,
+          "14": null,
+          "30": null
+        },
+        "inbound": null,
+        "coverage_days": null
+      },
+      "covered_days": {
+        "7": 7,
+        "14": 7,
+        "30": 7
+      }
+    },
+    {
+      "group": "ff",
+      "rows": [],
+      "total": {
+        "available": null,
+        "orders": {
+          "7": null,
+          "14": null,
+          "30": null
+        },
+        "inbound": null,
+        "coverage_days": null
+      },
+      "covered_days": {
+        "7": 0,
+        "14": 0,
+        "30": 0
+      }
+    }
+  ]
+}

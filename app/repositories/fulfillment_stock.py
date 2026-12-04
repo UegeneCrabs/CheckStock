@@ -1,9 +1,11 @@
 import hashlib
 
+from app.core.constants import Marketplace
 from app.core.domain import DEFAULT_MARKETPLACE
 from app.core.errors import StockValidationError
 from app.core.export_journal import diagnostic
 from app.infrastructure.database import DatabaseConnection, repository_connection
+from app.infrastructure.ozon_list_revision import advance_store_revision_sync
 from app.repositories.catalog import attach_barcodes, get_catalog_items
 from app.repositories.core import get_connection
 
@@ -43,6 +45,8 @@ def upsert_ff_stock(
             """,
             (store_slug, article, fulfillment, marketplace),
         )
+    if marketplace == Marketplace.OZON:
+        advance_store_revision_sync(conn, store_slug)
     conn.commit()
     conn.close()
 
@@ -77,6 +81,8 @@ def increment_ff_stock(
         """,
         (store_slug, article, fulfillment, marketplace),
     )
+    if marketplace == Marketplace.OZON:
+        advance_store_revision_sync(conn, store_slug)
     conn.commit()
     conn.close()
 
@@ -249,9 +255,11 @@ def apply_ff_import(
 ) -> None:
     """Add the full delivery quantities on every import, including repeated sources."""
     with repository_connection(connection) as conn:
+        changed = False
         for article, quantity in quantities.items():
             if quantity <= 0:
                 continue
+            changed = True
             conn.execute(
                 """
                 INSERT INTO ff_stock
@@ -283,6 +291,8 @@ def apply_ff_import(
                 updated_at,
             ),
         )
+        if changed and marketplace == Marketplace.OZON:
+            advance_store_revision_sync(conn, store_slug)
 
 
 def get_ff_available_totals(

@@ -10,7 +10,6 @@ from app.core.constants import INBOUND_SCHEDULE, WebErrorCode
 from app.core.export_journal import diagnostic
 from app.dto.inbound_supplies import InboundReport, InboundSyncRequest
 from app.dto.stock_pages import StockTarget
-from app.infrastructure.inbound_read_repository import InboundReadRepository
 from app.jobs.locks import SyncJobBusyError
 from app.jobs.tracking import queue_tracked
 from app.stock.inbound_supplies import JOB_NAME
@@ -48,7 +47,7 @@ async def inbound_data(request: Request, container: ContainerDependency, store: 
         StockTarget(store_slug=slug, marketplace=marketplace)
         for slug, marketplace in allowed_targets(request, store, mp)
     )
-    snapshots = await InboundReadRepository(request.app.state.async_resources.database).snapshots(targets)
+    snapshots = await request.app.state.async_resources.inbound.snapshots(targets)
     for snapshot in snapshots:
         diagnostic(
             "inbound_source_failed",

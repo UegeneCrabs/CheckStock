@@ -1,0 +1,167 @@
+{
+  "ok": true,
+  "marketplace": "OZON",
+  "period_from": "2026-11-26",
+  "period_to": "2026-12-02",
+  "rows": [
+    {
+      "orders_count": 10.0,
+      "cancel_count": 0.0,
+      "net_orders_count": 10.0,
+      "orders_amount": 10000.0,
+      "cancel_amount": 0.0,
+      "net_orders_amount": 10000.0,
+      "buyout_percent": 60.0,
+      "buyout_orders_count": 10.0,
+      "expected_buyout_amount": 6000.0,
+      "stock": null,
+      "stock_fbs": null,
+      "stock_fbo": null,
+      "stock_fulfillment": null,
+      "stock_days": null,
+      "stock_average_daily_orders": null,
+      "impressions": 0.0,
+      "clicks": 0.0,
+      "ctr": null,
+      "cpc": null,
+      "click_spend": 0.0,
+      "advertising_spend": 144.0,
+      "drr": 2.4,
+      "drr_spend": 144.0,
+      "margin_orders_count": 0.0,
+      "margin": 0.0,
+      "purchase_value": 0.0,
+      "roi_purchase_value": 0.0,
+      "roi": null,
+      "margin_complete": false,
+      "margin_missing_days": [
+        "2026-12-02"
+      ],
+      "margin_missing_days_count": 1,
+      "margin_expected_days": 7,
+      "margin_available_days": 6,
+      "unavailable_days": [
+        "2026-12-02"
+      ],
+      "store_slug": "tris",
+      "store_name": "TRIS",
+      "article": "one",
+      "name": "Товар",
+      "image_url": null,
+      "subject": "",
+      "manager": null,
+      "code": null,
+      "row_kind": "product",
+      "product_count": 1,
+      "stock_basis": {
+        "period_from": "2026-11-13",
+        "period_to": "2026-12-03",
+        "period_days": 21,
+        "orders_basis": "after_cancellations",
+        "orders_count": null,
+        "coverage": {
+          "dates": [
+            "2026-11-26",
+            "2026-11-27",
+            "2026-11-28",
+            "2026-11-29",
+            "2026-11-30",
+            "2026-12-01",
+            "2026-12-02"
+          ],
+          "days": 7,
+          "expected_days": 21,
+          "complete": false,
+          "missing_dates": [
+            "2026-11-13",
+            "2026-11-14",
+            "2026-11-15",
+            "2026-11-16",
+            "2026-11-17",
+            "2026-11-18",
+            "2026-11-19",
+            "2026-11-20",
+            "2026-11-21",
+            "2026-11-22",
+            "2026-11-23",
+            "2026-11-24",
+            "2026-11-25",
+            "2026-12-03"
+          ],
+          "partial_dates": [],
+          "stale": false
+        },
+        "current_day_partial": true
+      },
+      "daily_calculations": []
+    }
+  ],
+  "category_rows": [],
+  "totals": {
+    "orders_count": 10.0,
+    "cancel_count": 0.0,
+    "net_orders_count": 10.0,
+    "orders_amount": 10000.0,
+    "cancel_amount": 0.0,
+    "net_orders_amount": 10000.0,
+    "buyout_percent": 60.0,
+    "buyout_orders_count": 10.0,
+    "expected_buyout_amount": 6000.0,
+    "stock": null,
+    "stock_fbs": null,
+    "stock_fbo": null,
+    "stock_fulfillment": null,
+    "stock_days": null,
+    "stock_average_daily_orders": null,
+    "impressions": 0.0,
+    "clicks": 0.0,
+    "ctr": null,
+    "cpc": null,
+    "click_spend": 0.0,
+    "advertising_spend": 144.0,
+    "drr": 2.4,
+    "drr_spend": 144.0,
+    "margin_orders_count": 0.0,
+    "margin": 0.0,
+    "purchase_value": 0.0,
+    "roi_purchase_value": 0.0,
+    "roi": null,
+    "margin_complete": false,
+    "margin_missing_days": [
+      "2026-12-02"
+    ],
+    "margin_missing_days_count": 1,
+    "margin_expected_days": 7,
+    "margin_available_days": 6,
+    "unavailable_days": [
+      "2026-12-02"
+    ]
+  },
+  "filters": {
+    "subjects": [
+      ""
+    ],
+    "managers": [],
+    "articles": [
+      {
+        "article": "one",
+        "name": "Товар",
+        "store_slug": "tris",
+        "store_name": "TRIS",
+        "image_url": null
+      }
+    ]
+  },
+  "category_unavailable_stores": [
+    "tris"
+  ],
+  "group_by": "product",
+  "daily_details": false,
+  "pagination": {
+    "enabled": false,
+    "page": 1,
+    "page_size": 4,
+    "total_count": 1,
+    "total_pages": 1
+  }
+}

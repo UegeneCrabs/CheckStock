@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -102,6 +103,9 @@ class OzonCalendarJournal(DtoModel):
     original: OzonMarginSnapshot
     source: OzonMarginSnapshot
     overrides: tuple[OzonCalendarOverride, ...] = ()
+
+
+type OzonCalendarJournals = Mapping[tuple[str, str, date], OzonCalendarJournal]
 
 
 class OzonCalendarProduct(DtoModel):

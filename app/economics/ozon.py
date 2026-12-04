@@ -1,9 +1,9 @@
 """Ozon catalog, buyer reputation, stock, turnover and 1C source parameters."""
 
-from collections.abc import Mapping
+from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timedelta
 
-from app import db
 from app.core.constants import InboundAvailability
 from app.core.domain import MOSCOW_TIMEZONE
 from app.core.stores import STORES
@@ -12,10 +12,12 @@ from app.dto.ozon_stock import OzonStockEvidence
 from app.economics import ozon_turnover
 from app.economics.wb import calculations as wb_calculations
 from app.exports import stock_sheet_inbound
+from app.infrastructure.ozon_product_scope import OzonProductKeys
 from app.ozon import reputation as ozon_reputation
 from app.ozon.stock_normalizer import quantities as stock_quantities
 from app.repositories import unit_economics_1c as unit_economics_repository
 from app.repositories import unit_economics_data_errors
+from app.repositories.catalog import get_ozon_economics_items, get_ozon_inbound_aliases
 
 MARKETPLACE = "OZON"
 
@@ -26,18 +28,33 @@ def load_products(
     period_from: date | None = None,
     period_to: date | None = None,
     *,
+    today: date | None = None,
     inbound_snapshots: Mapping[str, InboundSnapshot] | None = None,
     include_legacy_metrics: bool = True,
+    fulfillment_totals: Mapping[tuple[str, str], int] | None = None,
+    selected: OzonProductKeys | None = None,
 ) -> list[dict]:
-    period_to = period_to or datetime.now(MOSCOW_TIMEZONE).date() - timedelta(days=1)
+    today = today or datetime.now(MOSCOW_TIMEZONE).date()
+    period_to = period_to or today - timedelta(days=1)
     period_from = period_from or period_to - timedelta(days=6)
     products: list[dict] = []
     health = unit_economics_data_errors.source_states(store_slugs, MARKETPLACE)
-    source_values = unit_economics_repository.get_ozon_source_values(store_slugs)
+    if article:
+        requested = frozenset((store, article) for store in store_slugs)
+        selected = requested if selected is None else selected & requested
+    by_store: dict[str, set[str]] = defaultdict(set)
+    if selected is not None:
+        for store, item_article in selected:
+            by_store[store].add(item_article)
+    source_values = (
+        unit_economics_repository.get_ozon_source_values(store_slugs)
+        if selected is None
+        else unit_economics_repository.get_ozon_source_values(store_slugs, articles=selected)
+    )
     turnover, turnover_errors = (
         ozon_turnover.load(store_slugs, period_from, period_to) if include_legacy_metrics else ({}, {})
     )
-    stock_period_to = datetime.now(MOSCOW_TIMEZONE).date()
+    stock_period_to = today
     stock_period_days = 21
     stock_period_from = stock_period_to - timedelta(days=stock_period_days - 1)
     order_counts, order_count_errors = (
@@ -63,27 +80,47 @@ def load_products(
         "missing_dates": [],
     }
     for slug in store_slugs:
-        catalog = db.get_catalog_items(slug, MARKETPLACE)
-        stocks = {row["article"]: row for row in db.get_stock_items(slug, MARKETPLACE)}
-        reputation = ozon_reputation.get_store(slug)
+        aliases: Sequence[Mapping[str, object]]
+        if selected is None:
+            catalog = (
+                get_ozon_economics_items(slug)
+                if fulfillment_totals is None
+                else get_ozon_economics_items(slug, include_fulfillment=False)
+            )
+            reputation = ozon_reputation.get_store(slug)
+            aliases = catalog
+        else:
+            articles = frozenset(by_store.get(slug, ()))
+            if not articles:
+                continue
+            catalog = get_ozon_economics_items(
+                slug, include_fulfillment=fulfillment_totals is None, articles=articles
+            )
+            if not catalog:
+                continue
+            reputation = ozon_reputation.get_store(
+                slug, skus=frozenset(str(item.get("mp_sku") or "") for item in catalog)
+            )
+            aliases = (
+                get_ozon_inbound_aliases(slug)
+                if inbound_snapshots is None or inbound_snapshots[slug].supplies
+                else catalog
+            )
         inbound = (
-            stock_sheet_inbound.summarize(inbound_snapshots[slug], catalog)
+            stock_sheet_inbound.summarize(inbound_snapshots[slug], aliases)
             if inbound_snapshots is not None
-            else stock_sheet_inbound.load(slug, MARKETPLACE, catalog)
+            else stock_sheet_inbound.load(slug, MARKETPLACE, aliases)
         )
         stock_source = health.get(slug, {}).get("stocks") or {}
         source_error = (health.get(slug, {}).get("unit_economics_1c_source") or {}).get("error")
         for item in catalog:
             sku = str(item["article"])
-            if article and sku != article:
-                continue
-            stock = stocks.get(sku)
             quantities = stock_quantities(
                 OzonStockEvidence.model_validate(
                     {
-                        "fbs": stock.get("fbs_stock") if stock else None,
-                        "rfbs": stock.get("rfbs_stock") if stock else None,
-                        "fbo": stock.get("fbo_stock") if stock else None,
+                        "fbs": item["fbs_stock"],
+                        "rfbs": item["rfbs_stock"],
+                        "fbo": item["fbo_stock"],
                         "catalog_observed_at": item.get("mp_updated_at"),
                         "source_checked_at": stock_source.get("checked_at"),
                         "source_ok": bool(stock_source.get("ok")),
@@ -92,11 +129,10 @@ def load_products(
             )
             fbs = quantities.fbs
             fbo = quantities.fbo
-            ff = (
-                max(int(stock["ff_available"]), 0)
-                if stock and stock.get("ff_available") is not None
-                else None
+            ff_quantity = (
+                item["ff_available"] if fulfillment_totals is None else fulfillment_totals.get((slug, sku))
             )
+            ff = max(int(ff_quantity), 0) if ff_quantity is not None else None
             total_stock = (
                 sum(value or 0 for value in (fbs, fbo, ff))
                 if any(value is not None for value in (fbs, fbo, ff))

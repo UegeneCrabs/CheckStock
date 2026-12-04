@@ -162,6 +162,37 @@ class OzonOrderDayState(DtoModel):
     error: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class OzonLegacyOrderDay:
+    store_slug: str
+    day: date
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OzonOrderStateEvidence:
+    current: tuple[OzonOrderDayState, ...]
+    legacy: tuple[OzonLegacyOrderDay, ...]
+    by_key: Mapping[tuple[str, date, OrderScheme], OzonOrderDayState] = field(init=False)
+
+    def __post_init__(self) -> None:
+        merged = {(item.store_slug, item.day, item.scheme): item for item in self.current}
+        for row in self.legacy:
+            for scheme in OZON_ORDERS.schemes:
+                key = (row.store_slug, row.day, scheme)
+                if key not in merged:
+                    merged[key] = OzonOrderDayState(
+                        store_slug=row.store_slug,
+                        scheme=scheme,
+                        day=row.day,
+                        listed=True,
+                        finalized=True,
+                        ok=True,
+                        attempted_at=row.updated_at,
+                    )
+        object.__setattr__(self, "by_key", MappingProxyType(merged))
+
+
 class OzonPendingPosting(DtoModel):
     scheme: OrderScheme
     filter_day: date

@@ -207,10 +207,175 @@ class Settings(BaseModel):
     ozon_products_cache_import_marker: Path | None = None
     ozon_advertising_articles_today_only: bool = False
     ozon_advertising_tokens_path: Path | None = None
+    ozon_list_cache_enabled: bool = Field(
+        default_factory=lambda: _env_bool("CHECKSTOCK_OZON_LIST_CACHE_ENABLED", True)
+    )
+    ozon_list_cache_seconds: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_LIST_CACHE_TTL_SECONDS", 120, minimum=0), ge=0
+    )
+    ozon_list_cache_entries: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_LIST_CACHE_MAX_ENTRIES", 128, minimum=0), ge=0
+    )
+    ozon_list_cache_bytes: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_LIST_CACHE_MAX_BYTES", 67108864, minimum=0), ge=0
+    )
+    ozon_list_cache_entry_bytes: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_LIST_CACHE_MAX_ENTRY_BYTES", 16777216, minimum=0),
+        ge=0,
+    )
+    ozon_list_cache_slots: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_LIST_CACHE_BUILD_SLOTS", 1, minimum=1), ge=1
+    )
+    ozon_list_cache_queue: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_LIST_CACHE_QUEUE", 16, minimum=0), ge=0
+    )
+    ozon_addressed_slots: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_ADDRESSED_SLOTS", 1, minimum=0), ge=0
+    )
+    ozon_addressed_queue: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_ADDRESSED_QUEUE", 12, minimum=0), ge=0
+    )
+    ozon_report_yield_ms: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_REPORT_YIELD_MS", 8, minimum=0), ge=0
+    )
+    ozon_report_threaded_json: bool = Field(
+        default_factory=lambda: _env_bool("CHECKSTOCK_OZON_REPORT_THREADED_JSON", False)
+    )
+    ozon_list_cache_waiters: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_LIST_CACHE_MAX_WAITERS", 96, minimum=1), ge=1
+    )
+    ozon_list_cache_timeout: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_LIST_CACHE_WAIT_SECONDS", 180, minimum=1), ge=1
+    )
+    ozon_target_cache_enabled: bool = Field(
+        default_factory=lambda: _env_bool("CHECKSTOCK_OZON_TARGET_CACHE_ENABLED", True)
+    )
+    ozon_target_cache_seconds: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_TARGET_CACHE_TTL_SECONDS", 120, minimum=0), ge=0
+    )
+    ozon_target_cache_bytes: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_TARGET_CACHE_MAX_BYTES", 8388608, minimum=0), ge=0
+    )
+    ozon_target_entry_bytes: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_TARGET_CACHE_MAX_ENTRY_BYTES", 4194304, minimum=0),
+        ge=0,
+    )
+    ozon_target_cache_entries: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_TARGET_CACHE_MAX_ENTRIES", 128, minimum=0), ge=0
+    )
+    ozon_full_cache_enabled: bool = Field(
+        default_factory=lambda: _env_bool("CHECKSTOCK_OZON_FULL_CACHE_ENABLED", True)
+    )
+    ozon_full_cache_seconds: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_FULL_CACHE_TTL_SECONDS", 120, minimum=0), ge=0
+    )
+    ozon_detail_cache_seconds: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_FULL_CACHE_DETAIL_TTL_SECONDS", 120, minimum=0),
+        ge=0,
+    )
+    ozon_dimensions_retry: int = Field(
+        default_factory=lambda: _env_int(
+            "CHECKSTOCK_OZON_FULL_CACHE_DIMENSIONS_RETRY_SECONDS", 10, minimum=0
+        ),
+        ge=0,
+    )
+    ozon_full_cache_bytes: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_FULL_CACHE_MAX_BYTES", 88 << 20, minimum=0), ge=0
+    )
+    ozon_full_entry_bytes: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_FULL_CACHE_MAX_ENTRY_BYTES", 41943040, minimum=0),
+        ge=0,
+    )
+    ozon_detail_cache_bytes: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_FULL_CACHE_DETAIL_MAX_BYTES", 15728640, minimum=0),
+        ge=0,
+    )
+    ozon_detail_entry_bytes: int = Field(
+        default_factory=lambda: _env_int(
+            "CHECKSTOCK_OZON_FULL_CACHE_DETAIL_MAX_ENTRY_BYTES", 2097152, minimum=0
+        ),
+        ge=0,
+    )
+    ozon_full_cache_entries: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_FULL_CACHE_MAX_ENTRIES", 8, minimum=0), ge=0
+    )
+    ozon_detail_cache_entries: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_FULL_CACHE_DETAIL_MAX_ENTRIES", 128, minimum=0),
+        ge=0,
+    )
+    ozon_report_run_timeout: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_FULL_CACHE_BUILD_SECONDS", 120, minimum=1), ge=1
+    )
+    ozon_report_queue_timeout: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_FULL_CACHE_QUEUE_SECONDS", 120, minimum=1), ge=1
+    )
+    ozon_warehouse_cache_enabled: bool = Field(
+        default_factory=lambda: _env_bool("CHECKSTOCK_OZON_WAREHOUSE_CACHE_ENABLED", True)
+    )
+    ozon_warehouse_cache_seconds: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_WAREHOUSE_CACHE_TTL_SECONDS", 60, minimum=0),
+        ge=0,
+    )
+    ozon_warehouse_cache_bytes: int = Field(default=1 << 20, ge=0)
+    ozon_warehouse_cache_entry_bytes: int = Field(default=64 << 10, ge=0)
+    ozon_warehouse_cache_entries: int = Field(default=256, ge=0)
+    ozon_warehouse_slots: int = Field(default=2, ge=1)
+    ozon_warehouse_queue: int = Field(default=16, ge=0)
+    ozon_warehouse_waiters: int = Field(default=64, ge=1)
+    ozon_warehouse_timeout: int = Field(default=10, ge=1)
+    ozon_inbound_cache_enabled: bool = Field(
+        default_factory=lambda: _env_bool("CHECKSTOCK_OZON_INBOUND_CACHE_ENABLED", True)
+    )
+    ozon_inbound_cache_seconds: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_INBOUND_CACHE_TTL_SECONDS", 300, minimum=0), ge=0
+    )
+    ozon_inbound_cache_bytes: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_INBOUND_CACHE_MAX_BYTES", 56 << 20, minimum=0), ge=0
+    )
+    ozon_inbound_cache_entry_bytes: int = Field(default=16 << 20, ge=0)
+    ozon_inbound_cache_entries: int = Field(default=16, ge=0)
+    ozon_inbound_index_bytes: int = Field(default=1 << 20, ge=0)
+    ozon_inbound_index_entry_bytes: int = Field(default=256 << 10, ge=0)
+    ozon_inbound_cache_slots: int = Field(default=2, ge=1)
+    ozon_inbound_cache_queue: int = Field(default=16, ge=0)
+    ozon_inbound_cache_waiters: int = Field(default=64, ge=1)
+    ozon_inbound_cache_timeout: int = Field(default=10, ge=1)
+    ozon_history_cache_seconds: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_HISTORY_CACHE_SECONDS", 90, minimum=0), ge=0
+    )
+    ozon_unit_profit_cache_seconds: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_UNIT_PROFIT_CACHE_SECONDS", 60, minimum=0), ge=0
+    )
+    ozon_large_identity_limit: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_LARGE_IDENTITY_LIMIT_BYTES", 24 << 20, minimum=0),
+        ge=0,
+    )
+    ozon_standard_max_age: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_STANDARD_REPORT_MAX_AGE_SECONDS", 3600, minimum=1),
+        ge=1,
+    )
+    ozon_standard_refresh_retry: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_STANDARD_REPORT_RETRY_SECONDS", 60, minimum=1),
+        ge=1,
+    )
     ozon_products_cache_seconds: int = Field(
         default_factory=lambda: _env_int("CHECKSTOCK_OZON_PRODUCTS_CACHE_SECONDS", 1800), ge=0
     )
     database_url: str | None = None
+    async_postgres_pool_size: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_ASYNC_POSTGRES_POOL_SIZE", 5, minimum=1), ge=1
+    )
+    async_postgres_max_overflow: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_ASYNC_POSTGRES_MAX_OVERFLOW", 10, minimum=0), ge=0
+    )
+    async_postgres_pool_timeout: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_ASYNC_POSTGRES_POOL_TIMEOUT_SECONDS", 30, minimum=1),
+        ge=1,
+    )
+    async_postgres_command_timeout: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_ASYNC_POSTGRES_COMMAND_TIMEOUT_SECONDS", 0, minimum=0),
+        ge=0,
+    )
     database_timeout_seconds: int = Field(ge=1)
     database_busy_timeout_ms: int = Field(ge=1)
     templates_dir: Path
@@ -220,8 +385,15 @@ class Settings(BaseModel):
     wb_tokens_path: Path
     ozon_tokens_path: Path
     ozon_tariffs_path: Path = BASE_DIR / "app" / "ozon" / "data" / "commission-tariffs.json"
-    ozon_category_cache_seconds: int = Field(default=3600, ge=0)
-    ozon_related_cache_seconds: int = Field(default=3600, ge=0)
+    ozon_tariff_response_cache_enabled: bool = Field(
+        default_factory=lambda: _env_bool("CHECKSTOCK_OZON_TARIFF_RESPONSE_CACHE_ENABLED", True)
+    )
+    ozon_category_cache_seconds: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_CATEGORY_CACHE_SECONDS", 3600, minimum=0), ge=0
+    )
+    ozon_related_cache_seconds: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_RELATED_CACHE_SECONDS", 3600, minimum=0), ge=0
+    )
     ozon_promotions_cache_seconds: int = Field(default=300, ge=0)
     ozon_promotions_timeout_seconds: int = Field(default=60, ge=1)
     ozon_price_change_preview_seconds: int = Field(default=180, ge=10)
@@ -229,6 +401,12 @@ class Settings(BaseModel):
     ozon_price_change_verify_interval_seconds: float = Field(default=2, ge=0, le=30)
     yandex_tokens_path: Path
     google_service_account_path: Path
+    ozon_json_gzip: bool = Field(default_factory=lambda: _env_bool("CHECKSTOCK_OZON_JSON_GZIP", True))
+    json_gzip_min_bytes: int = Field(default_factory=lambda: _env_int("CHECKSTOCK_JSON_GZIP_MIN_BYTES", 1024))
+    json_gzip_level: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_JSON_GZIP_LEVEL", 6, minimum=0, maximum=9)
+    )
+    profile_http: bool = Field(default_factory=lambda: _env_bool("CHECKSTOCK_PROFILE_HTTP", False))
     log_level: str
     log_file: Path | None = None
     slow_request_threshold_ms: int = Field(ge=1)

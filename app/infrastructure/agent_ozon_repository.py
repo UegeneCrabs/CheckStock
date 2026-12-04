@@ -26,8 +26,9 @@ from app.ozon.turnover_normalizer import period_turnover
 
 
 class AgentOzonRepository:
-    def __init__(self, database: AsyncDatabase):
+    def __init__(self, database: AsyncDatabase, inbound: InboundReadRepository | None = None):
         self.database = database
+        self.inbound_reader = inbound if inbound is not None else InboundReadRepository(database)
 
     async def order_coverage(self, query: ReportQuery) -> OzonCoverage:
         if query.store is None or query.date_from is None or query.date_to is None:
@@ -143,7 +144,7 @@ class AgentOzonRepository:
     async def inbound(self, query: ReportQuery) -> AgentOzonRows:
         if query.store is None:
             raise ValueError("store_required")
-        snapshots = await InboundReadRepository(self.database).snapshots(
+        snapshots = await self.inbound_reader.snapshots(
             (StockTarget(store_slug=query.store, marketplace=Marketplace.OZON),)
         )
         rows: list[dict[str, JsonValue]] = []
@@ -186,7 +187,7 @@ class AgentOzonRepository:
         today = datetime.now(TIME.moscow_timezone).date()
         start = query.week or today
         start -= timedelta(days=start.weekday())
-        repository = OzonAnalyticsRepository(self.database)
+        repository = OzonAnalyticsRepository(self.database, inbound=self.inbound_reader)
         values = await repository.comments((query.store,), start, start + timedelta(days=WEB.week_days - 1))
         rows: list[dict[str, JsonValue]] = []
         for item in values:

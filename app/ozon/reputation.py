@@ -1,21 +1,31 @@
 """Cached Ozon buyer review scores, grouped by marketplace SKU."""
 
+import json
 from collections import defaultdict
 from datetime import UTC, datetime
 
 from app.core.logging_config import tagged_logger
+from app.infrastructure.ozon_product_scope import product_text_values
 from app.ozon import api, tokens
 from app.repositories.core import get_connection
 
 logger = tagged_logger(__name__, "ozon", "reputation")
 
 
-def get_store(store_slug: str) -> dict[str, dict]:
+def get_store(store_slug: str, *, skus: frozenset[str] | None = None) -> dict[str, dict]:
+    if skus is not None and not skus:
+        return {}
     with get_connection() as conn:
-        rows = conn.execute(
-            "SELECT sku, rating, reviews_count, synced_at FROM ozon_product_reputation WHERE store_slug=?",
-            (store_slug,),
-        ).fetchall()
+        statement = (
+            "SELECT sku, rating, reviews_count, synced_at FROM ozon_product_reputation WHERE store_slug=?"
+        )
+        if skus is None:
+            rows = conn.execute(statement, (store_slug,)).fetchall()
+        else:
+            values = product_text_values(conn.dialect_name)
+            rows = conn.execute(
+                statement + f" AND sku IN ({values})", (store_slug, json.dumps(sorted(skus)))
+            ).fetchall()
     return {str(row["sku"]): dict(row) for row in rows}
 
 

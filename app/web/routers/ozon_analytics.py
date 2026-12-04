@@ -1,8 +1,10 @@
 from collections.abc import Awaitable
+from functools import partial
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
+from pydantic import TypeAdapter
 
 from app.access.authentication import is_active_user
 from app.access.resources import accessible_stores
@@ -34,8 +36,13 @@ from app.dto.ozon_analytics import (
 )
 from app.web.client_page import client_page
 from app.web.dependencies import AsyncResourcesDependency
+from app.web.ozon_cached_response import build_report_json
 
 router = APIRouter()
+_analyzer_json = TypeAdapter(OzonAnalyticsAnalyzer)
+_ephemerides_json = TypeAdapter(OzonAnalyticsEphemerides)
+_history_json = TypeAdapter(OzonAnalyticsHistory)
+_sales_json = TypeAdapter(OzonAnalyticsSales)
 
 
 def authorize(request: Request) -> tuple[str, ...]:
@@ -63,7 +70,9 @@ async def forecast_settings(
     request: Request, resources: AsyncResourcesDependency, store: str
 ) -> OzonAnalyticsForecastSettings:
     return await invoke(
-        ozon_analytics_service(resources.database).forecast_settings(authorize(request), store)
+        ozon_analytics_service(resources.database, resources.inbound).forecast_settings(
+            authorize(request), store
+        )
     )
 
 
@@ -72,7 +81,7 @@ async def save_forecast(
     request: Request, resources: AsyncResourcesDependency, store: str, change: OzonAnalyticsForecastSettings
 ) -> OzonAnalyticsForecastSettings:
     return await invoke(
-        ozon_analytics_service(resources.database).save_forecast(
+        ozon_analytics_service(resources.database, resources.inbound).save_forecast(
             authorize(request), store, change, author(request)
         )
     )
@@ -100,29 +109,56 @@ async def sales_page(request: Request) -> HTMLResponse:
 @router.get(OZON_ANALYTICS.api + "/analyzer", response_model=OzonAnalyticsAnalyzer)
 async def analyzer(
     request: Request, resources: AsyncResourcesDependency, query: Annotated[OzonAnalyticsWeekQuery, Query()]
-) -> OzonAnalyticsAnalyzer:
-    return await invoke(ozon_analytics_service(resources.database).analyzer(authorize(request), query))
+) -> Response:
+    service = ozon_analytics_service(resources.database, resources.inbound)
+    stores = authorize(request)
+    return await invoke(
+        build_report_json(
+            resources.ozon_list_cache, _analyzer_json, partial(service.analyzer, stores, query), scope=stores
+        )
+    )
 
 
 @router.get(OZON_ANALYTICS.api + "/ephemerides", response_model=OzonAnalyticsEphemerides)
 async def ephemerides(
     request: Request, resources: AsyncResourcesDependency, query: Annotated[OzonAnalyticsWeekQuery, Query()]
-) -> OzonAnalyticsEphemerides:
-    return await invoke(ozon_analytics_service(resources.database).ephemerides(authorize(request), query))
+) -> Response:
+    service = ozon_analytics_service(resources.database, resources.inbound)
+    stores = authorize(request)
+    return await invoke(
+        build_report_json(
+            resources.ozon_list_cache,
+            _ephemerides_json,
+            partial(service.ephemerides, stores, query),
+            scope=stores,
+        )
+    )
 
 
 @router.get(OZON_ANALYTICS.api + "/ephemerides/comments", response_model=OzonAnalyticsHistory)
 async def comment_history(
     request: Request, resources: AsyncResourcesDependency, query: Annotated[OzonAnalyticsWeekQuery, Query()]
-) -> OzonAnalyticsHistory:
-    return await invoke(ozon_analytics_service(resources.database).history(authorize(request), query))
+) -> Response:
+    service = ozon_analytics_service(resources.database, resources.inbound)
+    stores = authorize(request)
+    return await invoke(
+        build_report_json(
+            resources.ozon_list_cache, _history_json, partial(service.history, stores, query), scope=stores
+        )
+    )
 
 
 @router.get(OZON_ANALYTICS.api + "/sales-api", response_model=OzonAnalyticsSales)
 async def sales(
     request: Request, resources: AsyncResourcesDependency, query: Annotated[OzonAnalyticsSalesQuery, Query()]
-) -> OzonAnalyticsSales:
-    return await invoke(ozon_analytics_service(resources.database).sales(authorize(request), query))
+) -> Response:
+    service = ozon_analytics_service(resources.database, resources.inbound)
+    stores = authorize(request)
+    return await invoke(
+        build_report_json(
+            resources.ozon_list_cache, _sales_json, partial(service.sales, stores, query), scope=stores
+        )
+    )
 
 
 @router.post(OZON_ANALYTICS.api + "/analyzer/notes", response_model=OzonAnalyticsNoteResponse)
@@ -131,7 +167,7 @@ async def add_note(
 ) -> OzonAnalyticsNoteResponse:
     return OzonAnalyticsNoteResponse(
         note=await invoke(
-            ozon_analytics_service(resources.database).create_note(
+            ozon_analytics_service(resources.database, resources.inbound).create_note(
                 authorize(request), payload, author(request)
             )
         )
@@ -147,7 +183,7 @@ async def edit_note(
 ) -> OzonAnalyticsNoteResponse:
     return OzonAnalyticsNoteResponse(
         note=await invoke(
-            ozon_analytics_service(resources.database).update_note(
+            ozon_analytics_service(resources.database, resources.inbound).update_note(
                 authorize(request), note_id, payload, author(request)
             )
         )
@@ -160,7 +196,7 @@ async def save_comment(
 ) -> OzonAnalyticsCommentResponse:
     return OzonAnalyticsCommentResponse(
         comment=await invoke(
-            ozon_analytics_service(resources.database).save_comment(
+            ozon_analytics_service(resources.database, resources.inbound).save_comment(
                 authorize(request), payload, author(request)
             )
         )
@@ -178,6 +214,8 @@ async def comment_revisions(
 ) -> OzonAnalyticsCommentRevisionsResponse:
     return OzonAnalyticsCommentRevisionsResponse(
         revisions=await invoke(
-            ozon_analytics_service(resources.database).comment_revisions(authorize(request), key)
+            ozon_analytics_service(resources.database, resources.inbound).comment_revisions(
+                authorize(request), key
+            )
         )
     )

@@ -34,9 +34,6 @@
         padding-right: var(--ozon-drawer-width);
         transition: none;
     }
-    .ue1c-page.is-ozon-preview.has-detail:has(#ue1c-panel-promotions:not([hidden])) {
-        --ozon-drawer-width: min(52vw, 1000px);
-    }
     .is-ozon-preview.has-detail .ue1c-drawer { width: var(--ozon-drawer-width); }
     .is-ozon-preview.has-detail .ue1c-toolbar {
         position: relative;

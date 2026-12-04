@@ -1,3 +1,5 @@
+from collections import defaultdict
+from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 
@@ -12,6 +14,7 @@ from app.core.constants import (
 )
 from app.dto.ozon_advertising import (
     AdvertisingBreakdown,
+    AdvertisingCorrection,
     AdvertisingDailyExpense,
     AdvertisingDay,
     AdvertisingFact,
@@ -161,8 +164,17 @@ def allocate_equally(fact: AdvertisingFact, dated_members: tuple[str, ...]) -> t
 def source_days(
     period: AdvertisingPeriod, statuses: tuple[AdvertisingSourceStatus, ...]
 ) -> tuple[AdvertisingSourceDay, ...]:
+    return source_days_for_dates(period_days(period), statuses)
+
+
+def source_days_for_dates(
+    days: tuple[date, ...], statuses: tuple[AdvertisingSourceStatus, ...]
+) -> tuple[AdvertisingSourceDay, ...]:
     result = []
-    for day in period_days(period):
+    facts_by_day: dict[int, dict[tuple[date, AdvertisingSource], tuple[AdvertisingFact, ...]]] = {}
+    corrections_by_source: dict[tuple[int, AdvertisingSource], tuple[AdvertisingCorrection, ...]] = {}
+    last_complete_day = completed_period().end
+    for day in days:
         for source in AdvertisingSource:
             windows = tuple(
                 status
@@ -198,9 +210,28 @@ def source_days(
                         and latest.state != AdvertisingState.READY
                         and latest.attempted_at >= snapshot.synced_at
                     )
-                    or (not snapshot.finalized and day <= completed_period().end)
+                    or (not snapshot.finalized and day <= last_complete_day)
                 )
             )
+            if snapshot is not None:
+                identity = id(snapshot)
+                if identity not in facts_by_day:
+                    grouped: dict[tuple[date, AdvertisingSource], list[AdvertisingFact]] = {}
+                    for fact in snapshot.facts:
+                        grouped.setdefault((fact.day, kind_source(fact.kind)), []).append(fact)
+                    facts_by_day[identity] = {key: tuple(facts) for key, facts in grouped.items()}
+                correction_key = identity, source
+                if correction_key not in corrections_by_source:
+                    corrections_by_source[correction_key] = tuple(
+                        item for item in snapshot.corrections if kind_source(item.kind) == source
+                    )
+                snapshot = snapshot.model_copy(
+                    update={
+                        "source": source,
+                        "facts": facts_by_day[identity].get((day, source), ()),
+                        "corrections": corrections_by_source[correction_key],
+                    }
+                )
             result.append(
                 AdvertisingSourceDay(
                     day=day,
@@ -215,21 +246,7 @@ def source_days(
                     else latest.state
                     if latest is not None
                     else AdvertisingState.MISSING,
-                    snapshot=snapshot.model_copy(
-                        update={
-                            "source": source,
-                            "facts": tuple(
-                                fact
-                                for fact in snapshot.facts
-                                if fact.day == day and kind_source(fact.kind) == source
-                            ),
-                            "corrections": tuple(
-                                item for item in snapshot.corrections if kind_source(item.kind) == source
-                            ),
-                        }
-                    )
-                    if snapshot is not None
-                    else None,
+                    snapshot=snapshot,
                     stale=stale,
                 )
             )
@@ -329,30 +346,55 @@ def daily_expense(
     )
 
 
-def spend_summary(
-    period: AdvertisingPeriod,
+def spend_days(
+    days: tuple[date, ...],
     sources: tuple[AdvertisingSourceDay, ...],
     *,
     article: str,
     credentials_present: bool,
-) -> AdvertisingSpendSummary:
+    defaults: Mapping[date, AdvertisingSpendDay] | None = None,
+) -> tuple[AdvertisingSpendDay, ...]:
     by_day = {(source.day, source.source): source for source in sources}
-    days = []
-    for day in period_days(period):
-        expenses = tuple(
-            daily_expense(
-                kind,
-                by_day.get((day, kind_source(kind))),
-                article=article,
-                credentials_present=credentials_present,
+    changed: dict[date, set[AdvertisingSource]] = defaultdict(set)
+    if defaults is not None:
+        for (day, kind), source in by_day.items():
+            if source.snapshot is not None and any(fact.article == article for fact in source.snapshot.facts):
+                changed[day].add(kind)
+    result = []
+    for day in days:
+        template = defaults.get(day) if defaults is not None else None
+        changes = changed.get(day)
+        if template is not None and not changes:
+            result.append(template)
+            continue
+        if template is not None and changes is not None:
+            expenses = tuple(
+                daily_expense(
+                    value.kind,
+                    by_day.get((day, source)),
+                    article=article,
+                    credentials_present=credentials_present,
+                )
+                if source in changes
+                else value
+                for value in template.breakdown
+                for source in (kind_source(value.kind),)
             )
-            for kind in AdvertisingKind
-        )
+        else:
+            expenses = tuple(
+                daily_expense(
+                    kind,
+                    by_day.get((day, kind_source(kind))),
+                    article=article,
+                    credentials_present=credentials_present,
+                )
+                for kind in AdvertisingKind
+            )
         known = tuple(expense.amount for expense in expenses if expense.amount is not None)
         required = tuple(
             expense for expense in expenses if expense.kind in OZON_ADVERTISING.required_spend_kinds
         )
-        days.append(
+        result.append(
             AdvertisingSpendDay(
                 day=day,
                 amount=sum(known, Decimal(0)) if known else None,
@@ -364,11 +406,29 @@ def spend_summary(
                 stale=any(expense.stale for expense in required),
             )
         )
+    return tuple(result)
+
+
+def spend_summary(
+    period: AdvertisingPeriod,
+    sources: tuple[AdvertisingSourceDay, ...],
+    *,
+    article: str,
+    credentials_present: bool,
+    defaults: Mapping[date, AdvertisingSpendDay] | None = None,
+) -> AdvertisingSpendSummary:
+    days = spend_days(
+        period_days(period),
+        sources,
+        article=article,
+        credentials_present=credentials_present,
+        defaults=defaults,
+    )
     known_days = tuple(day.amount for day in days if day.amount is not None)
     return AdvertisingSpendSummary(
         period=period,
         amount=sum(known_days, Decimal(0)) if known_days else None,
-        days=tuple(days),
+        days=days,
         complete=all(day.complete for day in days),
         stale=any(day.stale for day in days),
         missing_dates=tuple(day.day for day in days if day.amount is None),
@@ -453,26 +513,71 @@ def breakdown(
     *,
     article: str | None,
     credentials_present: bool,
+    spending: AdvertisingSpendSummary | None = None,
 ) -> AdvertisingBreakdown:
-    by_day = {source.day: source for source in sources if source.source == kind_source(kind)}
-    expenses = tuple(
-        daily_expense(kind, by_day.get(day), article=article, credentials_present=credentials_present)
-        for day in period_days(period)
+    days = period_days(period)
+    source_kind = kind_source(kind)
+    by_day = {source.day: source for source in sources if source.source == source_kind}
+    expenses = (
+        tuple(expense for day in spending.days for expense in day.breakdown if expense.kind == kind)
+        if spending is not None
+        else tuple(
+            daily_expense(kind, by_day.get(day), article=article, credentials_present=credentials_present)
+            for day in days
+        )
     )
+    snapshots = tuple(source.snapshot for source in by_day.values() if source.snapshot is not None)
+    return _breakdown(kind, days, snapshots, expenses, article)
+
+
+def breakdowns(
+    period: AdvertisingPeriod,
+    sources: tuple[AdvertisingSourceDay, ...],
+    *,
+    article: str,
+    credentials_present: bool,
+    spending: AdvertisingSpendSummary,
+) -> tuple[AdvertisingBreakdown, ...]:
+    if not spending.days:
+        return tuple(
+            breakdown(kind, period, sources, article=article, credentials_present=credentials_present)
+            for kind in AdvertisingKind
+        )
+    days = period_days(period)
+    by_source: dict[AdvertisingSource, list[AdvertisingSnapshot]] = defaultdict(list)
+    for source in {(value.day, value.source): value for value in sources}.values():
+        if source.snapshot is not None:
+            by_source[source.source].append(source.snapshot)
+    snapshots = {source: tuple(items) for source, items in by_source.items()}
+    expenses: dict[AdvertisingKind, list[AdvertisingDailyExpense]] = defaultdict(list)
+    for day in spending.days:
+        for expense in day.breakdown:
+            expenses[expense.kind].append(expense)
+    return tuple(
+        _breakdown(kind, days, snapshots.get(kind_source(kind), ()), tuple(expenses[kind]), article)
+        for kind in AdvertisingKind
+    )
+
+
+def _breakdown(
+    kind: AdvertisingKind,
+    days: tuple[date, ...],
+    snapshots: tuple[AdvertisingSnapshot, ...],
+    expenses: tuple[AdvertisingDailyExpense, ...],
+    article: str | None,
+) -> AdvertisingBreakdown:
     known = tuple(value.amount for value in expenses if value.amount is not None)
     complete = all(value.state == AdvertisingState.READY for value in expenses)
     states = {value.state for value in expenses}
     state = AdvertisingState.READY if complete else AdvertisingState.PARTIAL
     if not known and len(states) == 1:
         state = next(iter(states))
-    snapshots = tuple(source.snapshot for source in by_day.values() if source.snapshot is not None)
     return AdvertisingBreakdown(
         kind=kind,
         state=state,
         amount=sum(known, Decimal(0)) if known and (complete or article is None) else None,
         days=tuple(
-            AdvertisingDay(day=day, amount=value.amount)
-            for day, value in zip(period_days(period), expenses, strict=True)
+            AdvertisingDay(day=day, amount=value.amount) for day, value in zip(days, expenses, strict=True)
         ),
         allocations=tuple(
             sorted(

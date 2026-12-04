@@ -55,8 +55,16 @@ class AsyncDatabase:
         if target:
             options = postgres_connection_options(target)
             address = URL.create(DATABASE.postgres_async_driver)
+            arguments = dict(options.connect_arguments())
+            if settings.async_postgres_command_timeout:
+                arguments["command_timeout"] = settings.async_postgres_command_timeout
             self.engine = create_async_engine(
-                address, pool_pre_ping=True, connect_args=options.connect_arguments()
+                address,
+                pool_pre_ping=True,
+                pool_size=settings.async_postgres_pool_size,
+                max_overflow=settings.async_postgres_max_overflow,
+                pool_timeout=settings.async_postgres_pool_timeout,
+                connect_args=arguments,
             )
             self.lock_engine = create_async_engine(
                 address, poolclass=NullPool, connect_args=options.connect_arguments()

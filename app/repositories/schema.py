@@ -24,6 +24,7 @@ from app.infrastructure import yandex_analytics_orm as yandex_analytics_orm
 from app.infrastructure import yandex_economics_orm as yandex_economics_orm
 from app.infrastructure.database import Database, DatabaseConnection, database_for_path
 from app.infrastructure.orm import FulfillmentRecord, OrmBase, StockItemRecord
+from app.infrastructure.ozon_source_revisions import migrate_source_revisions
 from app.repositories import core, yandex_assortment
 from app.repositories.analyzer_notes_migration import migrate_analyzer_daily_notes
 from app.repositories.ozon_warehouse_migration import migrate_order_warehouses
@@ -42,6 +43,7 @@ def init_db() -> None:
     _preserve_legacy_wb_funnel_daily_orders(database)
     target_table_was_rebuilt = _prepare_stock_sheet_export_target_migration(database)
     OrmBase.metadata.create_all(database.engine)
+    _migrate_inbound_version(database)
     _migrate_ozon_price_change_reservations(database)
     migrate_order_warehouses(database)
     _migrate_ozon_funnel_metrics(database)
@@ -78,6 +80,7 @@ def init_db() -> None:
     _backfill_stock_sheet_export_marketplace_urls(database)
     if database.dialect_name != "sqlite":
         _sync_yandex_assortment(database)
+        migrate_source_revisions(database.engine)
         return
     with core.get_connection() as connection:
         connection.execute("PRAGMA journal_mode = WAL")
@@ -95,6 +98,72 @@ def init_db() -> None:
         connection.commit()
 
     _sync_yandex_assortment(database)
+    migrate_source_revisions(database.engine)
+
+
+def _migrate_inbound_version(database: Database) -> None:
+    with core.WRITE_LOCK, database.connect() as connection:
+        if connection.dialect_name == DatabaseDialect.SQLITE:
+            connection.execute("BEGIN IMMEDIATE")
+        if "payload_version" not in connection.column_names("inbound_supply_snapshots"):
+            exists = "IF NOT EXISTS " if connection.dialect_name == DatabaseDialect.POSTGRESQL else ""
+            connection.execute(
+                f"ALTER TABLE inbound_supply_snapshots ADD COLUMN {exists}payload_version VARCHAR"
+            )
+        if connection.dialect_name == DatabaseDialect.SQLITE:
+            connection.execute(
+                """
+                CREATE TRIGGER IF NOT EXISTS ozon_inbound_payload_insert
+                AFTER INSERT ON inbound_supply_snapshots
+                WHEN NEW.marketplace = 'OZON' AND NEW.payload_version IS NULL
+                BEGIN
+                    UPDATE inbound_supply_snapshots SET payload_version = lower(hex(randomblob(16)))
+                    WHERE store_slug = NEW.store_slug AND marketplace = NEW.marketplace;
+                END
+                """
+            )
+            connection.execute(
+                """
+                CREATE TRIGGER IF NOT EXISTS ozon_inbound_payload_update
+                AFTER UPDATE OF payload_json ON inbound_supply_snapshots
+                WHEN NEW.marketplace = 'OZON' AND NEW.payload_version IS OLD.payload_version
+                BEGIN
+                    UPDATE inbound_supply_snapshots SET payload_version = lower(hex(randomblob(16)))
+                    WHERE store_slug = NEW.store_slug AND marketplace = NEW.marketplace;
+                END
+                """
+            )
+        else:
+            connection.execute(
+                """
+                CREATE OR REPLACE FUNCTION ozon_inbound_assign_payload_version()
+                RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    NEW.payload_version := replace(gen_random_uuid()::text, '-', '');
+                    RETURN NEW;
+                END;
+                $$
+                """
+            )
+            connection.execute(
+                """
+                CREATE OR REPLACE TRIGGER ozon_inbound_payload_insert
+                BEFORE INSERT ON inbound_supply_snapshots
+                FOR EACH ROW WHEN (NEW.marketplace = 'OZON' AND NEW.payload_version IS NULL)
+                EXECUTE FUNCTION ozon_inbound_assign_payload_version()
+                """
+            )
+            connection.execute(
+                """
+                CREATE OR REPLACE TRIGGER ozon_inbound_payload_update
+                BEFORE UPDATE OF payload_json ON inbound_supply_snapshots
+                FOR EACH ROW WHEN (
+                    NEW.marketplace = 'OZON' AND NEW.payload_version IS NOT DISTINCT FROM OLD.payload_version
+                )
+                EXECUTE FUNCTION ozon_inbound_assign_payload_version()
+                """
+            )
+        connection.commit()
 
 
 def _migrate_ozon_price_change_reservations(database: Database) -> None:

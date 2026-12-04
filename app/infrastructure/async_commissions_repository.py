@@ -1,6 +1,7 @@
 from datetime import date, datetime
 
 from sqlalchemy import select, update
+from sqlalchemy.engine import Row
 
 from app.core.constants import TIME, OzonCommissionState
 from app.dto.ozon_commissions import (
@@ -15,25 +16,33 @@ from app.infrastructure.ozon_commissions_orm import (
     OzonFboCommissionCurrentRecord,
     OzonFboCommissionDailyRecord,
 )
+from app.infrastructure.ozon_product_scope import OzonProductKeys, product_key_filters
 
 
 class AsyncCommissionsRepository:
     def __init__(self, database: AsyncDatabase):
         self.database = database
 
-    async def load(self, stores: tuple[str, ...]) -> tuple[StoredFboCommission, ...]:
+    async def load(
+        self, stores: tuple[str, ...], *, products: OzonProductKeys | None = None
+    ) -> tuple[StoredFboCommission, ...]:
+        if not stores or (products is not None and not products):
+            return ()
         table = table_for(OzonFboCommissionCurrentRecord)
+        statement = select(table).where(table.c.store_slug.in_(stores))
+        rows: list[Row[*tuple[object, ...]]] = []
         async with self.database.transaction() as connection:
-            rows = await connection.execute(select(table).where(table.c.store_slug.in_(stores)))
-            return tuple(
-                StoredFboCommission(
-                    store_slug=row.store_slug,
-                    product_id=int(row.product_id),
-                    offer_id=row.offer_id,
-                    value=FboCommissionValue.model_validate_json(row.payload),
-                )
-                for row in rows
+            for predicates in product_key_filters(table.c.store_slug, table.c.product_id, products):
+                rows.extend(await connection.execute(statement.where(*predicates)))
+        return tuple(
+            StoredFboCommission(
+                store_slug=row.store_slug,
+                product_id=int(row.product_id),
+                offer_id=row.offer_id,
+                value=FboCommissionValue.model_validate_json(row.payload),
             )
+            for row in rows
+        )
 
     async def load_daily(
         self, stores: tuple[str, ...], period_from: date, period_to: date

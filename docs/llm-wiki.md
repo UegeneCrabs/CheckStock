@@ -27,7 +27,7 @@ React-оболочка на TypeScript и Vite находится в `frontend/`
 | Цены Ozon, комиссия за продажу FBO и дневная история | `app/economics/ozon_prices.py`, `app/ozon/async_prices.py`, `app/infrastructure/async_prices_repository.py`, `app/infrastructure/async_commissions_repository.py`, [контракт](ozon-prices.md) |
 | Связанные цены калькулятора Ozon, СПП, кошелёк и комиссия | `app/economics/ozon_price_calculator.py`, `app/dto/ozon_price_calculator.py`, `static/economics/ozon/prices.js`, [формулы и источники себестоимости](ozon-prices.md#связь-цен-калькулятора) |
 | Связанные артикулы Ozon (варианты одной модели) | `app/application/ozon_related.py`, `app/ozon/async_related.py`, `static/economics/ozon/related.js`, [контракт и кэш](ozon-calculator.md#контракт-и-модули) |
-| Акции товара Ozon, доступность, календарь, бустинг и расчёт цен | `app/application/ozon_promotions.py`, `app/ozon/async_promotions.py`, `app/economics/ozon_promotion_calculator.py`, `static/economics/ozon/{promotions,promotion-table,promotions-timeline,settings}.js`, [контракт и календарь](ozon-promotions.md) |
+| Акции товара Ozon, доступность, бустинг и расчёт цен | `app/application/ozon_promotions.py`, `app/ozon/async_promotions.py`, `app/economics/ozon_promotion_calculator.py`, `static/economics/ozon/{promotions,promotion-table,settings}.js`, [контракт и таблица акций](ozon-promotions.md) |
 | Склады и заказы артикула Ozon | `app/application/ozon_warehouses.py`, `app/infrastructure/ozon_warehouse_repository.py`, `static/economics/ozon/warehouses.js`, [периоды и источники](ozon-calculator.md#склады-и-заказы) |
 | График Ozon за 7/14/30 дней и сравнение с прошлой неделей | `app/application/ozon_history.py`, `app/infrastructure/ozon_history_repository.py`, `static/economics/ozon/history.js`, [источники и пропуски](ozon-history.md) |
 | Редактирование расходов, выкупа, рекламы и налогов Ozon; общий ДРР, подбор цены по прибыли и ROI, подсказки | `app/economics/ozon_calculator.py`, `app/economics/ozon_roi_calculator.py`, `app/dto/ozon_calculator.py`, `static/economics/ozon/calculator.js`, `static/economics/ozon/calculator-help{,-content}.js`, [локальные сценарии и подсказки](ozon-calculator.md) |
@@ -109,6 +109,20 @@ React-оболочка на TypeScript и Vite находится в `frontend/`
 - Шаблоны страниц находятся в `templates/`, клиентский код — в `static/`. Состояние браузерных сборщиков хранится в `data/` или Docker volumes.
 
 ## Запуск и проверка
+
+- [Профилирование Ozon: маршруты, кеширование, SQL и воспроизводимые измерения](ozon-api-profiling.md)
+- [Серверный кеш облегчённого списка Ozon, настройки и измерения](task-results/ozon-api-stage4.md)
+- [Остатки Ozon и кеш складского блока, этап 10](task-results/ozon-api-stage10.md)
+- [Поставки Ozon, общий кеш снимков и складской индекс, этап 11](task-results/ozon-api-stage11.md)
+- [Рекламные источники, согласование версий и инвалидация статуса заказов, этап 12](task-results/ozon-api-stage12.md)
+- [История маржи Ozon, журнал поправок и ревизии, этап 13](task-results/ozon-api-stage13.md)
+- [Адресные данные карточки Ozon и магазинные показатели, этап 14](task-results/ozon-api-stage14.md)
+- [Профиль CPU, память и оптимизация DTO Ozon, этап 15](task-results/ozon-api-stage15.md)
+- [Источники настроек, тарифы, категории и инвалидация Ozon, этап 16](task-results/ozon-api-stage16.md)
+- [Адресные и тяжёлые сборки Ozon, пул и измерения HTTP, этап 17](task-results/ozon-api-stage17.md)
+- [Кеширование и ревизии API Ozon, этап 18](task-results/ozon-api-stage18.md)
+- [Контракты браузерного API Ozon и план приёмки React, этап 19](frontend/ozon/README.md)
+- [Полный кеш отчётов Ozon, карточки и сравнение нагрузки](task-results/ozon-api-stage5.md)
 
 Выпуск из `master` через `dev-release`, тег, обязательный дамп PostgreSQL и
 обновление сервера описаны в [инструкции по релизам](releases.md). Для работы

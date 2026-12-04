@@ -1,27 +1,29 @@
 import asyncio
 import hashlib
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from time import monotonic
+from typing import Literal, overload
 from uuid import UUID
 
 import anyio
-from fastapi.concurrency import run_in_threadpool
 
+from app.application.json_representation import joined_thread
 from app.config import settings
 from app.core.constants import OZON_ADVERTISING, SCHEDULER, TIME, Marketplace
 from app.core.export_journal import diagnostic
 from app.core.logging_config import tagged_logger
 from app.core.stores import STORES
 from app.dto.ozon_economics import OzonProduct, OzonProducts, OzonProductsQuery, OzonReportRequest
+from app.dto.ozon_product_list import OzonProductList, OzonProductListItem
 from app.infrastructure.async_resources import AsyncResources
 from app.infrastructure.ozon_economics_repository import OzonEconomicsRepository
 
 logger = tagged_logger(__name__, "ozon", "products_cache")
 
 
-def journal_product_issues(products: tuple[OzonProduct, ...]) -> None:
+def journal_product_issues(products: tuple[OzonProduct | OzonProductListItem, ...]) -> None:
     for product in products:
         if product.data_issues:
             diagnostic(
@@ -33,17 +35,51 @@ def journal_product_issues(products: tuple[OzonProduct, ...]) -> None:
             )
 
 
+@overload
 async def load_products(
-    resources: AsyncResources, selection: OzonProductsQuery, *, custom: bool = False
-) -> OzonProducts:
-    last_complete_day = (
-        datetime.now(TIME.moscow_timezone).date() - timedelta(days=1) if custom else selection.period_to
+    resources: AsyncResources,
+    selection: OzonProductsQuery,
+    *,
+    custom: bool = False,
+    list_only: Literal[False] = False,
+    today: date | None = None,
+) -> OzonProducts: ...
+
+
+@overload
+async def load_products(
+    resources: AsyncResources,
+    selection: OzonProductsQuery,
+    *,
+    custom: bool = False,
+    list_only: Literal[True],
+    today: date | None = None,
+) -> OzonProductList: ...
+
+
+async def load_products(
+    resources: AsyncResources,
+    selection: OzonProductsQuery,
+    *,
+    custom: bool = False,
+    list_only: bool = False,
+    today: date | None = None,
+) -> OzonProducts | OzonProductList:
+    today = today or (
+        datetime.now(TIME.moscow_timezone).date() if custom else selection.period_to + timedelta(days=1)
     )
+    last_complete_day = today - timedelta(days=1) if custom else selection.period_to
     repository = OzonEconomicsRepository(
-        resources.database, article_daily_path=settings.ozon_advertising_daily_path
+        resources.database,
+        article_daily_path=settings.ozon_advertising_daily_path,
+        inbound=getattr(resources, "inbound", None),
     )
-    report = await repository.products(selection, last_complete_day, custom)
-    await run_in_threadpool(journal_product_issues, report.products)
+    report = (
+        await repository.product_list(selection, last_complete_day, custom, today)
+        if list_only
+        else await repository.products(selection, last_complete_day, custom, today=today)
+    )
+    await joined_thread(partial(journal_product_issues, report.products))
     return report
 
 

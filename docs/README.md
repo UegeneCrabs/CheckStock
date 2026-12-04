@@ -46,6 +46,24 @@
 
 ## Экономика и цены
 
+- [Профилирование API юнит-экономики Ozon и исходные измерения](ozon-api-profiling.md)
+- [Серверный кеш облегчённого списка Ozon, настройки и измерения](task-results/ozon-api-stage4.md)
+- [Полный кеш отчётов Ozon, карточки и сравнение нагрузки](task-results/ozon-api-stage5.md)
+- [Чтение каталога Ozon в одной сборке, SQL и парные замеры](task-results/ozon-api-stage6.md)
+- [Целевая цена Ozon, зависимости, кеш и сравнение нагрузки](task-results/ozon-api-stage7.md)
+- [Статусы заказов Ozon, повторные SQL и результаты профилирования](task-results/ozon-api-stage8.md)
+- [Товарооборот Ozon, пакетная локальность FBO и результаты этапа 9](task-results/ozon-api-stage9.md)
+- [Остатки Ozon, кеш Warehouses и результаты этапа 10](task-results/ozon-api-stage10.md)
+- [Общий снимок поставок Ozon, версии и результаты этапа 11](task-results/ozon-api-stage11.md)
+- [Реклама Ozon и инвалидация заказов, этап 12](task-results/ozon-api-stage12.md)
+- [Маржинальность Ozon, исторические снимки и корректировки, этап 13](task-results/ozon-api-stage13.md)
+- [Адресные выборки карточки и Target Price Ozon, этап 14](task-results/ozon-api-stage14.md)
+- [Профиль CPU, память и оптимизация DTO Ozon, этап 15](task-results/ozon-api-stage15.md)
+- [Настройки кабинетов, тарифы и внешние справочники Ozon, этап 16](task-results/ozon-api-stage16.md)
+- [Конкурентное выполнение, очереди и ресурсы Ozon, этап 17](task-results/ozon-api-stage17.md)
+- [Кеширование и ревизии API Ozon, этап 18](task-results/ozon-api-stage18.md)
+- [Backend API Ozon для React-разработчика, этап 19](frontend/ozon/README.md)
+
 - [Исходные параметры Ozon из Google Таблицы: product_id, SKU и общие листы](f05-economics-completeness.md#исходные-параметры-ozon-из-google-таблицы)
 
 - [Почасовой коэффициент D кабинетов WB и прогноз анализатора](wb-cabinet-settings.md)

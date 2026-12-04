@@ -43,3 +43,5 @@ legacy/
 .outputs
 /outputs/
 .pytest_cache/
+
+.docs/

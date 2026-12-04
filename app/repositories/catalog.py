@@ -1,8 +1,28 @@
-from app.infrastructure.database import DatabaseConnection, repository_connection
+import json
+from typing import TypedDict, cast
+
+from app.core.constants import Marketplace
+from app.infrastructure.database import DatabaseConnection, DatabaseScalar, repository_connection
+from app.infrastructure.ozon_list_revision import advance_store_revision_sync
+from app.infrastructure.ozon_product_scope import product_text_values
 from app.repositories import yandex_assortment
 from app.repositories.catalog_reconciliation import reconcile_renames
 from app.repositories.core import get_connection
 from app.stock.catalog_identity import barcodes, display_barcode
+
+
+class OzonEconomicsItem(TypedDict):
+    article: str
+    barcode: str
+    name: str
+    image_url: str | None
+    mp_updated_at: str | None
+    mp_sku: str | None
+    mp_product_id: str | None
+    ff_available: int | None
+    fbs_stock: int | None
+    rfbs_stock: int | None
+    fbo_stock: int | None
 
 
 def get_catalog_items(
@@ -56,15 +76,66 @@ def get_stock_items(
     schemes: tuple[str, ...] | None = None,
     *,
     article: str | None = None,
+    include_fulfillment: bool = True,
 ) -> list[dict]:
 
-    schemes = tuple(schemes or ("fbs", "rfbs", "fbo"))
+    with get_connection() as conn:
+        result = _stock_rows(
+            conn, store_slug, marketplace, schemes, article, include_fulfillment=include_fulfillment
+        )
+        attach_barcodes(conn, store_slug, marketplace, result)
+        return result
 
+
+def get_ozon_economics_items(
+    store_slug: str, *, include_fulfillment: bool = True, articles: frozenset[str] | None = None
+) -> list[OzonEconomicsItem]:
+    with get_connection() as conn:
+        return cast(
+            list[OzonEconomicsItem],
+            _stock_rows(
+                conn,
+                store_slug,
+                Marketplace.OZON,
+                include_ozon_ids=True,
+                include_fulfillment=include_fulfillment,
+                articles=articles,
+            ),
+        )
+
+
+def get_ozon_inbound_aliases(store_slug: str) -> list[dict[str, DatabaseScalar]]:
+    with get_connection() as conn:
+        return [
+            dict(row)
+            for row in conn.execute(
+                "SELECT article, barcode, mp_sku, mp_product_id FROM stock_items"
+                " WHERE store_slug=? AND marketplace=? AND is_service=0 ORDER BY id",
+                (store_slug, Marketplace.OZON),
+            ).fetchall()
+        ]
+
+
+def _stock_rows(
+    conn: DatabaseConnection,
+    store_slug: str,
+    marketplace: str,
+    schemes: tuple[str, ...] | None = None,
+    article: str | None = None,
+    *,
+    include_ozon_ids: bool = False,
+    include_fulfillment: bool = True,
+    articles: frozenset[str] | None = None,
+) -> list[dict[str, DatabaseScalar]]:
+    if articles is not None and not articles:
+        return []
+    chosen: tuple[str, ...] = (json.dumps(sorted(articles)),) if articles is not None else ()
+    values = product_text_values(conn.dialect_name) if chosen else ""
     joins = []
     columns = []
-    params: list = []
+    params: list[DatabaseScalar] = []
 
-    for index, scheme in enumerate(schemes):
+    for index, scheme in enumerate(schemes or ("fbs", "rfbs", "fbo")):
         alias = f"s{index}"
         columns.append(f"{alias}.quantity AS {scheme}_stock")
         joins.append(
@@ -74,39 +145,43 @@ def get_stock_items(
         )
         params.extend([marketplace, scheme])
 
-    params.append(marketplace)
+    fulfillment_column = "NULL"
+    if include_fulfillment:
+        fulfillment_column = "ff.total_qty"
+        ff_article = f" AND article IN ({values})" if chosen else ""
+        joins.append(f"""
+            LEFT JOIN (
+                SELECT article, SUM(quantity) AS total_qty
+                FROM ff_stock WHERE marketplace = ? AND store_slug = ?{ff_article}
+                GROUP BY article
+            ) ff ON ff.article = si.article
+        """)
+        params.extend((marketplace, store_slug, *chosen))
     params.extend([store_slug, marketplace])
     article_filter = " AND si.article=?" if article is not None else ""
     if article is not None:
         params.append(article)
+    if chosen:
+        article_filter += f" AND si.article IN ({values})"
+        params.extend(chosen)
 
+    identifiers = " si.mp_sku, si.mp_product_id," if include_ozon_ids else ""
     sql = f"""
         SELECT
             si.article,
             si.barcode,
             si.name,
             si.mp_updated_at,
-            si.image_url,
-            ff.total_qty AS ff_available,
+            si.image_url,{identifiers}
+            {fulfillment_column} AS ff_available,
             {", ".join(columns)}
         FROM stock_items si
         {" ".join(joins)}
-        LEFT JOIN (
-            SELECT store_slug, article, SUM(quantity) AS total_qty
-            FROM ff_stock WHERE marketplace = ?
-            GROUP BY store_slug, article
-        ) ff
-            ON ff.store_slug = si.store_slug AND ff.article = si.article
         WHERE si.store_slug = ? AND si.marketplace = ? AND si.is_service = 0{article_filter}
         ORDER BY si.id
     """
 
-    conn = get_connection()
-    rows = conn.execute(sql, params).fetchall()
-    result = [dict(row) for row in rows]
-    attach_barcodes(conn, store_slug, marketplace, result)
-    conn.close()
-    return result
+    return [dict(row) for row in conn.execute(sql, params).fetchall()]
 
 
 def articles_with_own_stock(
@@ -241,6 +316,8 @@ def _replace_catalog(conn, store_slug, marketplace, items, updated_at, force_rem
 
     if yandex_active is not None:
         yandex_assortment.refresh(conn, yandex_active, updated_at, store_slug)
+    if marketplace == Marketplace.OZON and (added or updated or gone or reconciled):
+        advance_store_revision_sync(conn, store_slug)
     conn.commit()
     return {
         "added": added,

@@ -1,8 +1,15 @@
+from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from app.core.constants import OZON_ADVERTISING, OZON_SCENARIO, AdvertisingKind, AdvertisingState
-from app.dto.ozon_advertising import AdvertisingPeriod, AdvertisingSourceDay, AdvertisingSpendSummary
+from app.dto.ozon_advertising import (
+    AdvertisingDailyExpense,
+    AdvertisingPeriod,
+    AdvertisingSourceDay,
+    AdvertisingSpendDay,
+    AdvertisingSpendSummary,
+)
 from app.dto.ozon_cabinet import OzonEffectiveBuyout
 from app.dto.ozon_calculator import OzonCalculatorAdvertisingWeek
 from app.dto.ozon_economics import OzonCalculatorMetrics, OzonCoverage, OzonDrrMetrics, OzonTurnoverData
@@ -36,10 +43,18 @@ def calculator_advertising_week(
     store: str,
     article: str,
     credentials_present: bool,
+    spending: AdvertisingSpendSummary | None = None,
+    defaults: Mapping[date, AdvertisingSpendDay] | None = None,
 ) -> OzonCalculatorAdvertisingWeek:
     period = calculator_advertising_period(today)
     days = frozenset(period_days(period))
-    summary = spend_summary(period, sources, article=article, credentials_present=credentials_present)
+    summary = (
+        spending
+        if spending is not None
+        else spend_summary(
+            period, sources, article=article, credentials_present=credentials_present, defaults=defaults
+        )
+    )
     missing_orders = days - turnover.eligible_days.get(store, frozenset())
     missing = tuple(sorted(missing_orders | set(summary.missing_dates)))
     partial = tuple(
@@ -110,19 +125,25 @@ def metrics(
     kinds: tuple[AdvertisingKind, ...] = tuple(AdvertisingKind),
     allow_partial: bool = True,
     spending: AdvertisingSpendSummary | None = None,
+    expenses_by_day: dict[date, tuple[AdvertisingDailyExpense, ...]] | None = None,
 ) -> OzonDrrMetrics:
     orders = {item.day: item for item in turnover.products.get((store, article), ())}
     ads = {(item.day, item.source): item for item in sources}
-    spending_days = {item.day: item.breakdown for item in spending.days} if spending else {}
+    spending_days = (
+        {item.day: item.breakdown for item in spending.days} if spending else (expenses_by_day or {})
+    )
     required_kinds = tuple(kind for kind in kinds if kind in OZON_ADVERTISING.required_spend_kinds)
+    required_sources = frozenset(kind_source(kind) for kind in required_kinds)
+    days = period_days(period)
+    eligible = turnover.eligible_days.get(store, frozenset())
     dates: list[str] = []
     partial: list[str] = []
     updated = []
     amount = spend = Decimal(0)
-    for day in period_days(period):
-        if day not in turnover.eligible_days.get(store, frozenset()):
+    for day in days:
+        if day not in eligible:
             continue
-        required = tuple(ads.get((day, source)) for source in {kind_source(kind) for kind in required_kinds})
+        required = tuple(ads.get((day, source)) for source in required_sources)
         if any(
             item is None or item.snapshot is None or item.stale or item.state != AdvertisingState.READY
             for item in required
@@ -154,11 +175,12 @@ def metrics(
             amount += order.amount
         if stamp := turnover.updated_at.get((store, day)):
             updated.append(stamp)
-        for source in {kind_source(kind) for kind in required_kinds}:
+        for source in required_sources:
             item = ads.get((day, source))
             if item and item.snapshot:
                 updated.append(item.snapshot.synced_at)
-    missing = tuple(day.isoformat() for day in period_days(period) if day.isoformat() not in dates)
+    covered = set(dates)
+    missing = tuple(label for day in days if (label := day.isoformat()) not in covered)
     percentage = Decimal(str(buyout.percent)) if buyout.percent is not None else None
     if buyout.observed_at is not None:
         updated.append(buyout.observed_at)
@@ -174,7 +196,7 @@ def metrics(
         coverage=OzonCoverage(
             dates=tuple(dates),
             days=len(dates),
-            expected_days=len(period_days(period)),
+            expected_days=len(days),
             complete=not missing and not partial and percentage is not None and not buyout.stale,
             stale=buyout.stale,
             missing_dates=missing,
@@ -197,12 +219,13 @@ def calculator(
     period = AdvertisingPeriod(start=today, end=today)
     base = metrics(period, turnover, sources, store=store, article=article, buyout=buyout, kinds=())
     by_source = {item.source: item for item in sources if item.day == today}
+    expenses = {
+        kind: daily_expense(kind, by_source.get(kind_source(kind)), article=article, credentials_present=True)
+        for kind in AdvertisingKind
+    }
 
     def expense(kinds: tuple[AdvertisingKind, ...]) -> Decimal | None:
-        values = tuple(
-            daily_expense(kind, by_source.get(kind_source(kind)), article=article, credentials_present=True)
-            for kind in kinds
-        )
+        values = tuple(expenses[kind] for kind in kinds)
         if any(
             value.state != AdvertisingState.READY or value.stale or value.amount is None for value in values
         ):
@@ -227,12 +250,11 @@ def calculator(
             buyout=buyout,
             kinds=kinds,
             allow_partial=False,
+            expenses_by_day={today: tuple(expenses[kind] for kind in kinds)},
         )
 
     other_breakdown = tuple(
-        daily_expense(kind, by_source.get(kind_source(kind)), article=article, credentials_present=True)
-        for kind in AdvertisingKind
-        if kind not in OZON_ADVERTISING.required_spend_kinds
+        value for kind, value in expenses.items() if kind not in OZON_ADVERTISING.required_spend_kinds
     )
     return OzonCalculatorMetrics(
         advertising_week=advertising_week,

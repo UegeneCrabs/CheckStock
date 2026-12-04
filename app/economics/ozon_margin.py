@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
@@ -96,12 +97,21 @@ def calculate_day(
     saved: OzonMarginSnapshot | None,
     orders: OzonTurnoverData,
     advertising: AdvertisingSpendDay | None,
+    *,
+    counts: Mapping[date, int] | None = None,
 ) -> OzonMarginDay:
-    known = day in (
-        orders.eligible_days.get(store, frozenset()) | orders.confirmed_days.get(store, frozenset())
-    )
-    rows = tuple(row for row in orders.products.get((store, article), ()) if row.day == day)
-    count = sum(row.ordered + row.cancelled for row in rows) if known else None
+    known = day in orders.eligible_days.get(store, ()) or day in orders.confirmed_days.get(store, ())
+    count = None
+    if known:
+        count = (
+            counts.get(day, 0)
+            if counts is not None
+            else sum(
+                row.ordered + row.cancelled
+                for row in orders.products.get((store, article), ())
+                if row.day == day
+            )
+        )
     issues = []
     if store in orders.stale_stores:
         issues.append(OZON_MARGIN.orders_partial)
@@ -146,13 +156,14 @@ def period(
     dates = tuple((start + timedelta(days=offset)).isoformat() for offset in range((end - start).days + 1))
     included = tuple(day for day in days if day.profit is not None)
     available = tuple(day.day.isoformat() for day in included)
+    available_dates = set(available)
     partial = tuple(day.day.isoformat() for day in included if day.missing or day.issues)
     coverage = OzonCoverage(
         dates=available,
         days=len(available),
         expected_days=len(dates),
         complete=len(available) == len(dates) and not partial,
-        missing_dates=tuple(day for day in dates if day not in available),
+        missing_dates=tuple(day for day in dates if day not in available_dates),
         partial_dates=partial,
     )
     profit = sum((day.profit for day in included if day.profit is not None), Decimal(0)) if included else None

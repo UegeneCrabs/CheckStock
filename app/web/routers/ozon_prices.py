@@ -18,6 +18,7 @@ from app.dto.ozon_promotions import OzonPromotionsQuery
 from app.infrastructure.ozon_price_changes_repository import OzonPriceChangeRepository
 from app.ozon.tokens import OzonCredentialsNotFoundError
 from app.web.dependencies import AsyncResourcesDependency
+from app.web.json_gzip import require_json_write_response
 
 router = APIRouter(prefix=OZON_PRICE_CHANGES.api)
 
@@ -35,6 +36,7 @@ async def preview(
     resources: AsyncResourcesDependency,
 ) -> OzonPriceChangeView:
     authorize(request, payload.store)
+    require_json_write_response(request)
     try:
         return await ozon_price_change_service(resources, payload.store).preview(
             payload,
@@ -74,6 +76,7 @@ async def confirm(
     try:
         service = ozon_price_change_service(resources, store)
         operation = await service.owned(operation_id, request.state.user.id, store)
+        require_json_write_response(request)
         result = await service.begin(operation)
         if result.start:
             resources.spawn(
@@ -98,7 +101,9 @@ async def check(
     authorize(request, store)
     try:
         service = ozon_price_change_service(resources, store)
-        return await service.check(await service.owned(operation_id, request.state.user.id, store))
+        operation = await service.owned(operation_id, request.state.user.id, store)
+        require_json_write_response(request)
+        return await service.check(operation)
     except LookupError:
         raise HTTPException(HTTPStatus.NOT_FOUND, WebErrorCode.NOT_FOUND) from None
     except OzonCredentialsNotFoundError:

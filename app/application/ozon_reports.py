@@ -2,10 +2,11 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from app.application.ports import OzonReportsStore
 from app.core.constants import OZON_SCENARIO, TIME, OzonReportGroup
+from app.dto.ozon_economics import OzonProductsQuery
 from app.dto.ozon_reports import (
     OzonFilterResult,
     OzonProfitQuery,
@@ -19,6 +20,7 @@ from app.dto.ozon_reports import (
     OzonTargetPreview,
     OzonTargetRecord,
     OzonTargetReport,
+    OzonTargetRow,
     OzonTargetSave,
 )
 from app.dto.ozon_tariffs import OzonProductCategorySelection
@@ -93,7 +95,12 @@ class OzonReportsService:
         )
 
     async def profit(
-        self, query: OzonProfitQuery, stores: tuple[str, ...], *, export: bool = False
+        self,
+        query: OzonProfitQuery,
+        stores: tuple[str, ...],
+        *,
+        export: bool = False,
+        today: date | None = None,
     ) -> OzonProfitReport:
         if not stores:
             return OzonProfitReport(
@@ -103,10 +110,10 @@ class OzonReportsService:
                 totals=totals(()),
                 filters=OzonReportFilters(),
             )
-        evidence = await self.repository.evidence(query, stores)
+        today = today or self.clock().astimezone(TIME.moscow_timezone).date()
+        evidence = await self.repository.evidence(query, stores, today=today)
         category_data = await self._categories(evidence.identities)
         evidence = replace(evidence, identities=category_data.identities)
-        today = self.clock().astimezone(TIME.moscow_timezone).date()
         rows = tuple(
             profit_row(product, evidence)
             for product in evidence.products
@@ -149,28 +156,36 @@ class OzonReportsService:
     ) -> OzonTargetReport:
         today = self.clock().astimezone(TIME.moscow_timezone).date()
         end = today - timedelta(days=1)
-        query = OzonProfitQuery(date_from=today - timedelta(days=OZON_SCENARIO.advertising_days), date_to=end)
-        if not stores:
-            return OzonTargetReport(period_from=query.date_from, period_to=end, rows=())
-        evidence = await self.repository.evidence(query, stores)
-        saved = await self.repository.targets(stores)
-        products = tuple(
-            product
-            for product in evidence.products
-            if (not article or product.article == article)
-            and (
-                (product.stock.total or 0) > 0
-                or (product.stock.inbound or 0) > 0
-                or (product.economics_7d.turnover or 0) > 0
-            )
-        )
-        rows = tuple(
-            target_row(product, saved.get((product.store_slug, product.article), OzonTargetRecord()), preview)
-            for product in products
-        )
-        return OzonTargetReport(
-            period_from=query.date_from,
+        query = OzonProductsQuery(
+            stores=stores,
+            article=article,
+            period_from=today - timedelta(days=OZON_SCENARIO.advertising_days),
             period_to=end,
+        )
+        return await self.target_report(query, today, preview)
+
+    async def target_report(
+        self,
+        query: OzonProductsQuery,
+        today: date,
+        preview: OzonTargetPreview | None = None,
+        *,
+        selected: frozenset[tuple[str, str]] | None = None,
+    ) -> OzonTargetReport:
+        rows: tuple[OzonTargetRow, ...] = ()
+        if query.stores and (selected is None or selected):
+            evidence = await self.repository.target_evidence(query, today, selected)
+            rows = tuple(
+                target_row(
+                    product,
+                    evidence.scope.records.get((product.store_slug, product.article), OzonTargetRecord()),
+                    preview,
+                )
+                for product in evidence.products
+            )
+        return OzonTargetReport(
+            period_from=query.period_from,
+            period_to=query.period_to,
             rows=tuple(sorted(rows, key=lambda row: row.orders_amount or 0, reverse=True)),
         )
 

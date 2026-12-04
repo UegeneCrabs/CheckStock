@@ -7,6 +7,17 @@ from http import HTTPStatus as HTTPStatus
 from typing import Final, Literal, NamedTuple
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ProfilingLimits:
+    max_sql_shapes: int = 256
+    max_sql_signatures: int = 4096
+    slow_seconds: float = 0.1
+    monitor_slots: tuple[int, ...] = (3, 4)
+
+
+PROFILING: Final = ProfilingLimits()
+
+
 class StockTransitKind(StrEnum):
     FF_TRANSFER = "ff_transfer"
     FBO_SHIPMENT = "fbo_shipment"
@@ -117,6 +128,7 @@ class OzonInboundConfig:
     cluster_type: str = "CLUSTER_TYPE_OZON"
     page_size: int = 100
     details_batch_size: int = 50
+    snapshot_read_batch: int = 2
     acceptance_act: str = "ACCEPTANCE"
     act_minimum_spacing_seconds: float = 2
     act_states: frozenset[str] = frozenset(
@@ -1165,10 +1177,22 @@ class OzonTargetIssue(StrEnum):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OzonReportsConfig:
+    identity_stream_slots: int = 2
+    identity_stream_chunk: int = 256 << 10
+    identity_stream_timeout: int = 120
+    scoped_revision_slots: int = 4
+    history_cache_entries: int = 256
+    history_cache_bytes: int = 2 << 20
+    history_cache_entry_bytes: int = 128 << 10
+    profit_cache_entries: int = 32
+    profit_cache_bytes: int = 4 << 20
+    profit_cache_entry_bytes: int = 1 << 20
     api: str = "/api/unit-economics-1c/ozon/reports"
     pages: str = "/sales/unit-economics-1c/ozon/reports"
     default_page_size: int = 50
     max_page_size: int = 100
+    addressed_period_days: int = 14
+    scope_limit: int = 10
     price_scale: int = 100
     max_price: int = 1_000_000_000
     columns_path: str = "static/economics/ozon/report-columns.json"
@@ -1197,10 +1221,35 @@ OZON_TARIFFS: Final = OzonTariffsConfig()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class OzonReferenceCacheConfig:
+    slots: int = 8
+    queue: int = 24
+    waiters: int = 96
+    scope_limit: int = 12
+    lock_stripes: int = 32
+    category_entries: int = 4096
+    category_bytes: int = 2 << 20
+    category_entry_bytes: int = 8 << 10
+    tree_entries: int = 16
+    tree_bytes: int = 24 << 20
+    tree_entry_bytes: int = 6 << 20
+    related_entries: int = 16
+    related_bytes: int = 2 << 20
+    related_entry_bytes: int = 512 << 10
+    promotion_bytes: int = 2 << 20
+    promotion_entry_bytes: int = 256 << 10
+    entry_overhead_bytes: int = 256
+
+
+OZON_REFERENCE_CACHE: Final = OzonReferenceCacheConfig()
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class DatabaseConfig:
     postgres_driver: str = "postgresql"
     postgres_async_driver: str = "postgresql+asyncpg"
     sqlite_async_driver: str = "sqlite+aiosqlite"
+    product_key_batch_size: int = 400
 
 
 DATABASE: Final = DatabaseConfig()
@@ -2486,6 +2535,7 @@ GOOGLE_MARKETPLACE_DEFAULTS: Final[tuple[GoogleMarketplaceDefaults, ...]] = (
 @dataclass(frozen=True, slots=True, kw_only=True)
 class WebConstants:
     ozon_products_gzip_level: int = 6
+    json_gzip_workers: int = 2
     api_key_max_length: int = 16_384
     client_id_max_length: int = 1_024
     client_id_suffix_length: int = 4
@@ -2584,6 +2634,7 @@ class OzonWarehouseConstants:
     migration_batch_size: int = 500
     seller_schemes: tuple[str, ...] = ("fbs", "rfbs")
     stocks_scope: str = "stocks"
+    catalog_scope: str = "catalog"
 
 
 OZON_WAREHOUSES: Final = OzonWarehouseConstants()

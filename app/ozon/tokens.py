@@ -5,8 +5,10 @@ from contextvars import ContextVar
 from functools import lru_cache
 from pathlib import Path
 
+from app.application.ozon_cache_revision import ReportFileVersion
 from app.config import settings
 from app.core.logging_config import tagged_logger
+from app.core.request_profile import stage
 from app.dto.orders import OzonCredentials
 
 logger = tagged_logger(__name__, "ozon", "tokens")
@@ -33,12 +35,12 @@ class OzonCredentialsNotFoundError(Exception):
 
 
 @lru_cache(maxsize=8)
-def _load_tokens_cached(path: Path, signature: tuple[int, int] | None) -> dict[str, dict[str, object]]:
+def _load_tokens_cached(path: Path, signature: ReportFileVersion | None) -> dict[str, dict[str, object]]:
 
     if signature is None or not path.exists():
         return {}
     try:
-        with open(path, encoding="utf-8") as f:
+        with stage("file.tokens"), open(path, encoding="utf-8") as f:
             data = json.load(f)
     except ValueError as e:
         if path.stat().st_size == 0:
@@ -56,12 +58,12 @@ def _load_tokens_cached(path: Path, signature: tuple[int, int] | None) -> dict[s
     return {store: entry if isinstance(entry, dict) else {} for store, entry in data.items()}
 
 
-def _tokens_signature(path: Path) -> tuple[int, int] | None:
+def _tokens_signature(path: Path) -> ReportFileVersion | None:
     try:
         stat = path.stat()
     except OSError:
         return None
-    return stat.st_mtime_ns, stat.st_size
+    return ReportFileVersion(stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
 
 
 def _load_tokens() -> dict[str, dict[str, object]]:

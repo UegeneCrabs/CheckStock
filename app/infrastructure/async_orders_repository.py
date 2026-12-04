@@ -1,7 +1,20 @@
 from datetime import date, datetime, timedelta
 
 from pydantic import ValidationError
-from sqlalchemy import JSON, and_, bindparam, case, cast, func, select, text, type_coerce, update
+from sqlalchemy import (
+    JSON,
+    Integer,
+    and_,
+    bindparam,
+    case,
+    cast,
+    func,
+    null,
+    select,
+    text,
+    type_coerce,
+    update,
+)
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.constants import (
@@ -12,10 +25,13 @@ from app.core.constants import (
     OrderScheme,
     OrderSyncStage,
 )
+from app.core.request_profile import stage
 from app.dto.orders import (
     OrderSaveBatch,
+    OzonLegacyOrderDay,
     OzonOrderDateRepair,
     OzonOrderDayState,
+    OzonOrderStateEvidence,
     OzonPendingPosting,
     SalesOrderLine,
 )
@@ -25,104 +41,136 @@ from app.dto.ozon_orders import OzonPostingDates
 from app.infrastructure.async_database import AsyncDatabase, table_for, upsert
 from app.infrastructure.economics_coverage_orm import economics_source_days, ozon_order_days
 from app.infrastructure.orm import SalesOrderLineRecord, SalesSyncStateRecord, SyncHealthRecord
+from app.infrastructure.ozon_list_revision import advance_store_revision
 
 
 class AsyncOrdersRepository:
     def __init__(self, database: AsyncDatabase):
         self.database = database
 
-    async def fbo_locality(self, store: str, period: LogisticsPeriod) -> OzonFboLocality:
+    async def fbo_locality(
+        self, store: str, period: LogisticsPeriod, *, order_states: OzonOrderStateEvidence | None = None
+    ) -> OzonFboLocality:
+        return (await self.fbo_localities((store,), period, order_states=order_states))[store]
+
+    async def fbo_localities(
+        self,
+        stores: tuple[str, ...],
+        period: LogisticsPeriod,
+        *,
+        order_states: OzonOrderStateEvidence | None = None,
+    ) -> dict[str, OzonFboLocality]:
+        if not stores:
+            return {}
         table = table_for(SalesOrderLineRecord)
         raw = (
             cast(table.c.raw_json, JSON)
             if self.database.dialect == DatabaseDialect.POSTGRESQL
             else type_coerce(case((func.json_valid(table.c.raw_json), table.c.raw_json)), JSON)
         )
-        origin = func.nullif(func.trim(raw["financial_data"]["cluster_from"].as_string()), "")
-        destination = func.nullif(func.trim(raw["financial_data"]["cluster_to"].as_string()), "")
-        route = case(
-            (and_(origin.is_not(None), destination.is_not(None)), case((origin == destination, 1), else_=0))
-        )
-        postings = (
-            select(func.min(route).label("min_route"), func.max(route).label("max_route"))
+        origin = func.nullif(func.trim(raw[("financial_data", "cluster_from")].as_string()), "")
+        destination = func.nullif(func.trim(raw[("financial_data", "cluster_to")].as_string()), "")
+        routes = (
+            select(table.c.store_slug, table.c.order_key, cast(origin == destination, Integer).label("route"))
             .where(
-                table.c.store_slug == store,
+                table.c.store_slug.in_(stores),
                 table.c.marketplace == Marketplace.OZON,
                 table.c.scheme == OrderScheme.FBO,
                 table.c.ordered_at >= period.start.isoformat(),
                 table.c.ordered_at < period.day.isoformat(),
             )
-            .group_by(table.c.order_key)
+            .cte("routes")
+            .prefix_with("MATERIALIZED")
+        )
+        postings = (
+            select(
+                routes.c.store_slug,
+                func.min(routes.c.route).label("min_route"),
+                func.max(routes.c.route).label("max_route"),
+            )
+            .group_by(routes.c.store_slug, routes.c.order_key)
             .subquery()
         )
         confirmed = postings.c.min_route == postings.c.max_route
         async with self.database.transaction() as connection:
-            counts = (
-                await connection.execute(
-                    select(
-                        func.count().label("total"),
-                        func.count(case((and_(confirmed, postings.c.min_route == 1), 1))).label("local"),
-                        func.count(case((and_(confirmed, postings.c.min_route == 0), 1))).label(
-                            "nonlocal_count"
-                        ),
-                    ).select_from(postings)
+            rows = await connection.execute(
+                select(
+                    postings.c.store_slug,
+                    func.count().label("total"),
+                    func.count(case((and_(confirmed, postings.c.min_route == 1), 1))).label("local"),
+                    func.count(case((and_(confirmed, postings.c.min_route == 0), 1))).label("nonlocal_count"),
+                ).group_by(postings.c.store_slug)
+            )
+            counts = {row.store_slug: row for row in rows}
+        if order_states is None:
+            order_states = await self.state_evidence(stores, period.start, period.end)
+        result = {}
+        for store in stores:
+            covered = sum(
+                state.listed and state.finalized and state.ok
+                for offset in range((period.end - period.start).days + 1)
+                if (
+                    state := order_states.by_key.get(
+                        (store, period.start + timedelta(days=offset), OrderScheme.FBO)
+                    )
                 )
-            ).one()
-        covered = sum(
-            state.scheme == OrderScheme.FBO
-            and period.start <= state.day <= period.end
-            and state.listed
-            and state.finalized
-            and state.ok
-            for state in await self.days((store,))
-        )
-        return OzonFboLocality(
-            period=period,
-            local=counts.local,
-            nonlocal_count=counts.nonlocal_count,
-            unknown=counts.total - counts.local - counts.nonlocal_count,
-            covered_days=covered,
-        )
+                is not None
+            )
+            row = counts.get(store)
+            result[store] = OzonFboLocality(
+                period=period,
+                covered_days=covered,
+                local=row.local if row else 0,
+                nonlocal_count=row.nonlocal_count if row else 0,
+                unknown=row.total - row.local - row.nonlocal_count if row else 0,
+            )
+        return result
 
     async def days(
         self, stores: tuple[str, ...], start: date | None = None, end: date | None = None
     ) -> tuple[OzonOrderDayState, ...]:
-        current_query = select(ozon_order_days.c.payload).where(ozon_order_days.c.store_slug.in_(stores))
-        legacy_query = select(economics_source_days).where(
-            economics_source_days.c.marketplace == Marketplace.OZON,
-            economics_source_days.c.source == OZON_ORDERS.coverage_source,
-            economics_source_days.c.store_slug.in_(stores),
+        evidence = await self.state_evidence(stores, start, end)
+        return tuple(evidence.by_key.values())
+
+    async def state_evidence(
+        self, stores: tuple[str, ...], start: date | None = None, end: date | None = None
+    ) -> OzonOrderStateEvidence:
+        actual = ozon_order_days.c
+        legacy = economics_source_days.c
+        native_query = select(
+            actual.store_slug, actual.day, actual.payload, null().label("updated_at")
+        ).where(actual.store_slug.in_(stores))
+        legacy_query = select(
+            legacy.store_slug, legacy.day, null().label("payload"), legacy.updated_at
+        ).where(
+            legacy.marketplace == Marketplace.OZON,
+            legacy.source == OZON_ORDERS.coverage_source,
+            legacy.store_slug.in_(stores),
         )
         if start is not None:
-            current_query = current_query.where(ozon_order_days.c.day >= start.isoformat())
-            legacy_query = legacy_query.where(economics_source_days.c.day >= start.isoformat())
+            native_query = native_query.where(actual.day >= start.isoformat())
+            legacy_query = legacy_query.where(legacy.day >= start.isoformat())
         if end is not None:
-            current_query = current_query.where(ozon_order_days.c.day <= end.isoformat())
-            legacy_query = legacy_query.where(economics_source_days.c.day <= end.isoformat())
+            native_query = native_query.where(actual.day <= end.isoformat())
+            legacy_query = legacy_query.where(legacy.day <= end.isoformat())
         async with self.database.transaction() as connection:
-            rows = await connection.execute(current_query)
-            result = {
-                (item.store_slug, item.scheme, item.day): item
-                for row in rows
-                for item in (OzonOrderDayState.model_validate_json(row.payload),)
-            }
-            legacy = await connection.execute(legacy_query)
-            for row in legacy:
-                for scheme in OZON_ORDERS.schemes:
-                    day = date.fromisoformat(row.day)
-                    result.setdefault(
-                        (row.store_slug, scheme, day),
-                        OzonOrderDayState(
-                            store_slug=row.store_slug,
-                            scheme=scheme,
-                            day=day,
-                            listed=True,
-                            finalized=True,
-                            ok=True,
-                            attempted_at=datetime.fromisoformat(row.updated_at),
-                        ),
+            rows = (await connection.execute(native_query.union_all(legacy_query))).all()
+        current: list[OzonOrderDayState] = []
+        legacy_days: list[OzonLegacyOrderDay] = []
+        with stage("orders.decode"):
+            for row in rows:
+                if row.payload is not None:
+                    current.append(OzonOrderDayState.model_validate_json(row.payload))
+                else:
+                    legacy_days.append(
+                        OzonLegacyOrderDay(
+                            row.store_slug,
+                            date.fromisoformat(row.day),
+                            datetime.fromisoformat(row.updated_at),
+                        )
                     )
-            return tuple(result.values())
+        with stage("orders.index"):
+            return OzonOrderStateEvidence(current=tuple(current), legacy=tuple(legacy_days))
 
     async def pending(self, store: str) -> tuple[OzonPendingPosting, ...]:
         table = table_for(SalesOrderLineRecord)
@@ -183,10 +231,15 @@ class AsyncOrdersRepository:
                         ("store_slug", "scheme", "day"),
                     )
                 )
+            changed = bool(batch.lines or batch.days or not batch.incremental)
             if batch.report_status:
+                if not changed:
+                    changed = await self._status_changed(connection, batch.store_slug, batch.error)
                 await self._status(connection, batch, attempted_at)
             if not batch.incremental:
                 await self._coverage(connection, batch, attempted_at)
+            if changed:
+                await advance_store_revision(connection, batch.store_slug)
 
     async def _lock_store(self, connection: AsyncConnection, store: str) -> None:
         if self.database.dialect == DatabaseDialect.POSTGRESQL:
@@ -260,6 +313,7 @@ class AsyncOrdersRepository:
                     .values(ordered_at=bindparam("repair_at")),
                     changes,
                 )
+                await advance_store_revision(connection, store)
         return OzonOrderDateRepair(
             changed=changed, moved_to_another_day=moved, missing_processing_date=missing
         )
@@ -323,6 +377,27 @@ class AsyncOrdersRepository:
             "raw_json": line.raw_json,
             "synced_at": attempted_at,
         }
+
+    @staticmethod
+    async def _status_changed(connection: AsyncConnection, store: str, error: str | None) -> bool:
+        state = table_for(SalesSyncStateRecord)
+        health = table_for(SyncHealthRecord)
+        row = (
+            await connection.execute(
+                select(state.c.ok, state.c.error, health.c.ok, health.c.error)
+                .select_from(
+                    state.outerjoin(
+                        health,
+                        (health.c.store_slug == state.c.store_slug)
+                        & (health.c.marketplace == state.c.marketplace)
+                        & (health.c.scope == OZON_ORDERS.health_scope),
+                    )
+                )
+                .where(state.c.store_slug == store, state.c.marketplace == Marketplace.OZON)
+            )
+        ).one_or_none()
+        ok = int(error is None)
+        return row is None or tuple(row) != (ok, error, ok, error)
 
     async def _status(self, connection: AsyncConnection, batch: OrderSaveBatch, attempted_at: str) -> None:
         store, lookback_days, rows, error = (
