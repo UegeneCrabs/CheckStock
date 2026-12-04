@@ -35,6 +35,7 @@ from app.stock.fbo_availability import (
     supply_shortages,
     with_accepted_quantities,
 )
+from app.stock.fulfillment_policy import can_dispatch_from
 
 
 def allocate_supply(
@@ -46,6 +47,8 @@ def allocate_supply(
     fulfillment = previous.fulfillment
     if not fulfillment:
         raise FboStockError(FboStockErrorCode.FULFILLMENT_REQUIRED)
+    if not can_dispatch_from(fulfillment):
+        raise FboStockError(FboStockErrorCode.INBOUND_ONLY_FULFILLMENT)
     if any(row.fulfillment != fulfillment for row in previous.allocations):
         raise FboStockError(FboStockErrorCode.FULFILLMENT_LOCKED)
     shortages = supply_shortages(supply, balances, previous.allocations, fulfillment=fulfillment)
@@ -251,6 +254,8 @@ class FboStockService:
                 if not can_select_fulfillment(command.target, old.model_copy(update={"supply": supply})):
                     raise FboStockError(FboStockErrorCode.FULFILLMENT_STATUS)
                 fulfillment = command.change.fulfillment
+                if fulfillment and not can_dispatch_from(fulfillment):
+                    raise FboStockError(FboStockErrorCode.INBOUND_ONLY_FULFILLMENT)
                 if fulfillment and fulfillment not in evidence.fulfillments:
                     raise FboStockError(FboStockErrorCode.INVALID_FULFILLMENT)
                 candidate = old.model_copy(
@@ -289,6 +294,8 @@ class FboStockService:
                 combined: dict[tuple[str, str], FboAllocation] = {}
                 for batch in chosen:
                     for allocation in batch.items:
+                        if not can_dispatch_from(allocation.fulfillment):
+                            raise FboStockError(FboStockErrorCode.INBOUND_ONLY_FULFILLMENT)
                         identity = (allocation.fulfillment, allocation.article)
                         former = combined.get(identity)
                         combined[identity] = allocation.model_copy(
@@ -326,6 +333,8 @@ class FboStockService:
             else:
                 if not old.fulfillment or command.change.fulfillment != old.fulfillment:
                     raise FboStockError(FboStockErrorCode.FULFILLMENT_REQUIRED)
+                if not can_dispatch_from(old.fulfillment):
+                    raise FboStockError(FboStockErrorCode.INBOUND_ONLY_FULFILLMENT)
                 if old.fulfillment not in evidence.fulfillments:
                     raise FboStockError(FboStockErrorCode.INVALID_FULFILLMENT)
                 if not has_confirmed_items(supply):

@@ -13,6 +13,14 @@ import { ProductDrawer } from './ProductDrawer'
 import { CommentFilter } from './CommentFilter'
 
 const periods = ['7', '14', '30']
+const statusOptions = [
+  {value: 'in_stock', label: 'С остатками', stock: 'in_stock'},
+  {value: 'all', label: 'Все', stock: 'all'},
+  {value: 'out_of_stock', label: 'Без остатков', stock: 'out_of_stock'},
+  {value: 'incomplete', label: 'С неполными данными для расчёта юнитки', stock: 'working'},
+  {value: 'new', label: 'Новинки', stock: 'working'},
+  {value: 'negative', label: 'Товары в минус', stock: 'working'},
+] as const
 const namespace = 'checkstock.unit-economics-ozon'
 const groupOrder = groups.map((group) => group.key)
 interface Preferences { order: string[]; hidden: string[]; widths: Record<number, number> }
@@ -77,12 +85,14 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
   if (!custom && !periods.includes(currentQuery.get('period_days') ?? '')) currentQuery.set('period_days', '7')
   const period = currentQuery.toString()
   const revision = useOzon((state) => state.revision)
-  const catalog = useResource<{products: Product[]}>('catalog', ozon + '/catalog')
-  const metrics = useResource<DashboardMetrics>('metrics', ozon + '/metrics?' + period, revision)
+  const [status, setStatus] = useState<(typeof statusOptions)[number]>(statusOptions[0])
+  const catalogPath = ozon + '/catalog?stock=' + status.stock
+  const metricsPath = ozon + '/metrics?' + period + '&stock=' + status.stock
+  const catalog = useResource<{products: Product[]}>('catalog', catalogPath)
+  const metrics = useResource<DashboardMetrics>('metrics', metricsPath, revision)
   const comments = useResource<{comments: Comment[]}>('comments', commentsUrl)
   const [query, setQuery] = useState('')
   const [store, setStore] = useState('all')
-  const [status, setStatus] = useState('all')
   const [page, setPage] = useState(1)
   const [size, setSize] = useState(20)
   const [sort, setSort] = useState({id: 4, direction: -1})
@@ -90,7 +100,8 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
   const [commentFilter, setCommentFilter] = useState<ReadonlySet<string> | null>(null)
   const [filterColumn, setFilterColumn] = useState<number | null>(null)
   const [dateForm, setDateForm] = useState<{period: string; from: string; to: string} | null>(null)
-  const [selected, setSelected] = useState<Product | null>(null)
+  const [selectedKey, setSelected] = useState<string | null>(null)
+  const selected = catalog.data?.products.find((item) => productKey(item) === selectedKey)
   const [showColumns, setShowColumns] = useState(false)
   const resizeStart = useRef(0)
   const preferenceKey = namespace + '.columns.' + userId
@@ -105,8 +116,8 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
       product, metrics: byProduct.get(productKey(product)), comment: byComment.get(productKey(product)) ?? '',
     })) ?? []
   }, [catalog.data, metrics.data, comments.data])
-  const matching = useMemo(() => matchingRows(rows, query, store, metrics.data ? status : 'all'),
-    [rows, query, store, status, metrics.data])
+  const matching = useMemo(() => matchingRows(rows, query, store, status.value), [rows, query, store, status])
+  const loadingRows = !catalog.data && catalog.loading || status.stock === 'working' && !metrics.data && metrics.loading
   const commentChoices = useMemo(() => [...new Set(matching.map((row) => row.comment))]
     .sort((a, b) => a.localeCompare(b, 'ru')), [matching])
   const filtered = useMemo(() => tableRows(matching, metrics.data ? filters : {}, commentFilter,
@@ -125,7 +136,7 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
       if (document.hidden || document.activeElement?.matches('.ue1c-comment-input')) return
       const cached = useOzon.getState().resources.metrics
       if (!force && cached?.loading) return
-      void refreshMetrics(period)
+      void refreshMetrics(catalogPath, metricsPath)
     }
     let last = window.performance.now()
     const focus = () => {
@@ -141,7 +152,7 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
       window.removeEventListener('focus', focus)
       document.removeEventListener('visibilitychange', focus)
     }
-  }, [period])
+  }, [catalogPath, metricsPath])
 
   function changePeriod(values: Record<string, string>) {
     const next = new URLSearchParams(params)
@@ -219,12 +230,14 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
         <option value="all">Все магазины</option>
         {context.stores.filter((item) => item.marketplaces.includes('OZON')).map((item) => <option key={item.slug} value={item.slug}>{item.name}</option>)}
       </select>
-      <div className="ue1c-segments" aria-label="Фильтр состояния">
-        {[['all', 'Все'], ['negative', 'Товары в минус'], ['new', 'Новинки']].map(([key, label]) =>
-          <button key={key} type="button" className={'ue1c-segment' + (status === key ? ' is-active' : '')}
-            disabled={key !== 'all' && !metrics.data} aria-pressed={status === key}
-            onClick={() => {setStatus(key); setPage(1)}}>{label}</button>)}
-      </div>
+      <select className="ue1c-select ue1c-ozon-product-filter" aria-label="Фильтр товаров"
+        title={status.label} value={status.value}
+        onChange={(event) => {
+          const option = statusOptions.find((item) => item.value === event.target.value)
+          if (option) {setStatus(option); setPage(1); setSelected(null)}
+        }}>
+        {statusOptions.map(({value, label}) => <option key={value} value={value}>{label}</option>)}
+      </select>
       <label className="ue1c-period-select"><span>Период</span>
         <select className="ue1c-select" value={selection} onChange={(event) => {
           const next = event.target.value
@@ -288,16 +301,16 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
             </th>)}</tr>
           </thead>
           <tbody>
-            {catalog.loading && !catalog.data && Array.from({length: 8}, (_, row) => <tr key={row} aria-hidden={row > 0}>{visibleColumns.map((column) =>
-              <td key={column.id}><Shimmer label="Загружаем каталог" /></td>)}</tr>)}
+            {loadingRows && Array.from({length: 8}, (_, row) => <tr key={row} aria-hidden={row > 0}>{visibleColumns.map((column) =>
+              <td key={column.id}><Shimmer label="Загружаем товары" /></td>)}</tr>)}
             {items.map(({product, metrics: metric, comment}) => <tr key={productKey(product)}
               className={selected?.id === product.id ? 'is-selected' : undefined}>
               {visibleColumns.map((column) => {
                 if (column.id === 0) return <td key={column.id}><div className="ue1c-product">
                   <Photo src={product.image_url} name={product.name} className="ue1c-product-thumb" />
-                  <div><button className="ue1c-product-name" type="button" onClick={() => setSelected(product)}
+                  <div><button className="ue1c-product-name" type="button" onClick={() => setSelected(productKey(product))}
                     title={metric?.data_issues.map((item) => item.detail || reason(item.code)).join('\n') || undefined}>{product.name}</button>
-                    <div className="ue1c-product-meta"><button className="ue1c-open-article" type="button" onClick={() => setSelected(product)}>Арт. <strong>{product.article}</strong></button>
+                    <div className="ue1c-product-meta"><button className="ue1c-open-article" type="button" onClick={() => setSelected(productKey(product))}>Арт. <strong>{product.article}</strong></button>
                       {product.barcode && <Copy text={product.barcode} label="Скопировать баркод" />}
                       <span>{product.store_name}</span>{metric && <><span>★ {format(metric.rating)}</span><span>{format(metric.reviews_count)} отзывов</span></>}
                     </div>
@@ -319,7 +332,7 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
             </tr>)}
           </tbody>
         </table>
-        {catalog.data && !items.length && <div className="ue1c-empty">Ничего не найдено. Измените поиск или фильтр.</div>}
+        {catalog.data && !loadingRows && !items.length && <div className="ue1c-empty">Ничего не найдено. Измените поиск или фильтр.</div>}
       </div>
       <footer className="ue1c-table-footer"><span>Показано {items.length ? (currentPage - 1) * size + 1 + '–' + ((currentPage - 1) * size + items.length) : '0'} из {filtered.length} товаров</span>
         <div className="ue1c-footer-actions">
@@ -336,10 +349,14 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
         </div>
       </footer>
     </section>
-    {selected && <ProductDrawer key={productKey(selected)} product={selected} period={period} userId={userId}
+    {selected && <ProductDrawer key={productKey(selected) + ':' + selected.stock_paused} product={selected} period={period} userId={userId}
       onClose={() => setSelected(null)} openProduct={(article) => {
-        const product = catalog.data?.products.find((item) => item.store_slug === selected.store_slug && item.article === article)
-        if (product) setSelected(product)
+        const key = productKey({store_slug: selected.store_slug, article})
+        if (!catalog.data?.products.some((item) => productKey(item) === key)) {
+          setStatus(statusOptions[1])
+          setPage(1)
+        }
+        setSelected(key)
       }} />}
   </section>
 }

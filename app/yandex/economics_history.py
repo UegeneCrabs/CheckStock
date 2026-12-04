@@ -10,9 +10,10 @@ from app.repositories import unit_economics_yandex as metrics
 from app.repositories import yandex_economics as repository
 from app.yandex import economics
 from app.yandex import economics_shared as shared
+from app.yandex.advertising_metrics import BREAKDOWN_SOURCE, AdvertisingBasis
 from app.yandex.economics_calculation import VERSION
 from app.yandex.economics_days import resolve_day
-from app.yandex.order_basis import drr_percent, net_amount
+from app.yandex.order_basis import net_amount
 
 
 def _chart_price(data):
@@ -70,6 +71,7 @@ def product_history(store, article, scheme, *, today=None):
     closed = {row["day"]: row for row in history}
     history_start = (today - timedelta(days=30)).isoformat()
     ads, ads_days = metrics.get_history(store, "advertising", history_start, end, article=article)
+    split_days = set(metrics.loaded_day_times(store, BREAKDOWN_SOURCE, history_start, end)) & ads_days
     orders, order_days = metrics.get_history(store, "orders", history_start, end, article=article)
     ads = {row["day"]: row for row in ads if row["article"] == article}
     orders = {row["day"]: row for row in orders if row["article"] == article}
@@ -125,6 +127,9 @@ def product_history(store, article, scheme, *, today=None):
         buyout = inputs.get("buyout_percent")
         count, spend, profit = resolved["net_orders_count"], resolved["advertising_spend"], resolved["profit"]
         amount = net_amount(orders.get(day, {})) if day in order_days else None
+        basis = AdvertisingBasis(order_amount=amount or 0)
+        if day in split_days:
+            basis.add_advertising(ads.get(day, {}), orders_loaded=day in order_days)
         day_price = chart_prices.get(day)
         if day_price is None:
             day_price = _chart_price(current if day == end else snapshot)
@@ -146,9 +151,10 @@ def product_history(store, article, scheme, *, today=None):
                 **day_price,
                 "buyout_percent": buyout,
                 "advertising_rub": round(spend, 2) if spend is not None else None,
-                "drr_percent": drr_percent(spend, amount * buyout / 100 if buyout is not None else 0)
-                if spend is not None and amount is not None and (buyout is not None or amount == 0)
-                else None,
+                "drr_percent": basis.ratios(buyout)[2] if day in split_days else None,
+                "delivered_count": basis.deliveries if day in split_days else None,
+                "sales_boost_rub": round(basis.sales_spend, 2) if day in split_days else None,
+                "impressions_boost_rub": round(basis.impression_spend, 2) if day in split_days else None,
                 "margin_rub": profit,
                 "margin_complete": resolved["complete"],
                 "messages": resolved["messages"],

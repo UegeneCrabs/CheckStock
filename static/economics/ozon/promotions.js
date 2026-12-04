@@ -362,11 +362,13 @@ window.OzonPromotionsUI = (() => {
             const controller = new AbortController();
             row.controller = controller;
             try {
-                const response = await fetch('/api/unit-economics-1c/ozon/promotions/calculate', {
+                const query = new URLSearchParams({ store: session.product.store_slug, article: session.product.article });
+                const response = await fetch('/api/unit-economics-1c/ozon/promotions/calculate?' + query, {
                     method: 'POST', signal: controller.signal,
                     headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Requested-With': 'fetch' },
                     body: JSON.stringify({ ...context, product: row.item.product, price: row.input.value === '' ? null : row.input.value, currency: row.currency }),
                 });
+                if (response.status === 409) throw new Error('Работа с товаром приостановлена до появления остатка.');
                 if (!response.ok || response.redirected) throw new Error('Не удалось рассчитать. Проверьте цену и параметры калькулятора.');
                 const result = await response.json();
                 if (sessions.get(root) !== session || row.sequence !== sequence) return;

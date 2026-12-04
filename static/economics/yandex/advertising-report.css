@@ -1,0 +1,63 @@
+.ym-ad-report .uetp-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 12px;
+}
+
+.ym-ad-report .uetp-controls input,
+.ym-ad-report .uetp-controls select {
+    max-width: 190px;
+}
+
+.ym-ad-details,
+.ym-ad-totals {
+    margin: 12px 0;
+}
+
+.ym-ad-details summary {
+    cursor: pointer;
+}
+
+.ym-ad-totals {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(205px, 1fr));
+    gap: 8px;
+}
+
+.ym-ad-totals > div {
+    border: 1px solid var(--border, #dce1ea);
+    border-radius: 8px;
+    padding: 10px 12px;
+}
+
+.ym-ad-totals p {
+    margin: 5px 0 0;
+}
+
+.ym-ad-report .uetp-table-wrap {
+    overflow: auto;
+}
+
+.ym-ad-table th:nth-child(n + 5),
+.ym-ad-table td:nth-child(n + 5) {
+    text-align: right;
+}
+
+.ym-ad-table td:nth-child(3) {
+    min-width: 180px;
+    white-space: normal;
+}
+
+.ym-ad-table small {
+    display: block;
+    opacity: .8;
+}
+
+.ym-ad-pages:not([hidden]) {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 12px;
+    margin-top: 12px;
+}

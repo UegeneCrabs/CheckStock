@@ -170,7 +170,8 @@ window.OzonAdvertisingUI = (() => {
         const data = product.calculator || {};
         const buyout = data.buyout || {};
         const stamp = value => value ? 'Обновлено ' + timestamps.format(new Date(value)) + ' МСК' : 'Данные ещё не загружены';
-        const period = data.day ? 'Реклама за ' + dayLabel(data.day) + ' · МСК.' : 'Сегодняшние данные рекламы ещё не загружены.';
+        const week = data.advertising_week?.period;
+        const period = week ? 'Реклама за ' + dayLabel(week.start) + ' — ' + dayLabel(week.end) + ' · МСК.' : 'Недельные данные рекламы ещё не загружены.';
         const buyoutPeriod = buyout.period_from && buyout.period_to ?
             'Выкуп за ' + dayLabel(buyout.period_from) + ' — ' + dayLabel(buyout.period_to) + ' · без сегодняшнего дня.' :
             'Период выкупа ещё не загружен.';
@@ -186,14 +187,14 @@ window.OzonAdvertisingUI = (() => {
         ];
         [['clicks', 'клики', 'click'], ['orders', 'заказы', 'order']].forEach(([key, label, prefix]) => {
             const value = data[key] || {};
-            const missing = !value.coverage || !value.coverage.days ? 'Нет совместной выгрузки заказов и рекламы.' :
+            const missing = value.turnover == null || value.spend == null ? 'Нет полной выгрузки заказов и рекламы за 7 завершённых дней.' :
                 value.buyout_percent == null ? 'Нет процента выкупа за период кабинета или значения по умолчанию.' :
                 Number(value.buyout_percent) <= 0 ? 'Нет положительного выкупа для расчёта ДРР.' :
                 Number(value.turnover) <= 0 ? 'Нет положительного ТО для расчёта ДРР.' : '';
             fields.push(
-                { key: key + 'Spend', label: 'Расходы за ' + label, unit: '₽', value: data[prefix + '_spend'],
-                    updatedAt: data[prefix + '_updated_at'], missing: 'Данные рекламных расходов за сегодня ещё не загружены.' },
-                { key: key + 'Drr', label: 'ДРР за ' + label, unit: '%', value: value.drr,
+                { key: key + 'Spend', label: 'Расходы за ' + label + ' · 7 дней', unit: '₽', value: data[prefix + '_spend'],
+                    updatedAt: data[prefix + '_updated_at'], missing: 'Нет полных рекламных расходов за 7 завершённых дней.' },
+                { key: key + 'Drr', label: 'ДРР за ' + label + ' · 7 дней', unit: '%', value: value.drr,
                     updatedAt: value.updated_at, details: period + '\n' + stamp(value.updated_at) + '\n' + buyoutDetails, missing },
             );
         });

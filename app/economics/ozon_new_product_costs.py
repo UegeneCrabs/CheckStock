@@ -30,7 +30,7 @@ def estimate_logistics(
     edits = overrides or LogisticsScenario()
     inputs = LogisticsInputs(
         forward=edits.forward if edits.forward is not None else forward,
-        reverse=edits.reverse if edits.reverse is not None else forward,
+        reverse=edits.reverse if edits.reverse is not None else local,
         handling=edits.handling if edits.handling is not None else settings.return_handling,
         last_mile=edits.last_mile if edits.last_mile is not None else settings.last_mile_estimate,
         extra=edits.extra if edits.extra is not None else Decimal(0),

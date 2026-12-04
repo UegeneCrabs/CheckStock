@@ -1,6 +1,6 @@
 from datetime import date, datetime
 
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 from sqlalchemy.engine import ScalarResult
 
 from app.core.constants import OZON_MARGIN, TIME, Marketplace
@@ -19,6 +19,7 @@ from app.infrastructure.orm import StockItemRecord, UnitEconomics1CSourceValueRe
 from app.infrastructure.ozon_cabinet_repository import OzonCabinetRepository
 from app.infrastructure.ozon_calendar_repository import OzonCalendarRepository
 from app.infrastructure.ozon_margin_orm import OzonMarginDailyRecord
+from app.infrastructure.ozon_stock_repository import OzonStockRepository
 from app.ozon.cabinet_normalizer import effective_parameters
 from app.ozon.price_normalizer import price_freshness
 
@@ -28,6 +29,10 @@ class OzonMarginRepository:
         self.database = database
 
     async def current(self, stores: tuple[str, ...], now: datetime) -> tuple[OzonMarginSnapshot, ...]:
+        paused = {
+            (item.store_slug, item.article)
+            for item in await OzonStockRepository(self.database).paused_products(stores)
+        }
         stock = table_for(StockItemRecord)
         source = table_for(UnitEconomics1CSourceValueRecord)
         async with self.database.transaction() as connection:
@@ -47,7 +52,13 @@ class OzonMarginRepository:
                     stock.c.is_service == 0,
                 )
             )
-            sources = tuple(OzonMarginSource.model_validate(row) for row in rows.mappings())
+            sources = tuple(
+                OzonMarginSource.model_validate(row)
+                for row in rows.mappings()
+                if (row.store_slug, row.article) not in paused
+            )
+        if not sources:
+            return ()
         day = now.astimezone(TIME.moscow_timezone).date()
         prices = {
             (v.store_slug, str(v.product_id)): price_freshness(v.prices, now)
@@ -98,7 +109,13 @@ class OzonMarginRepository:
         )
 
     async def history(
-        self, stores: tuple[str, ...], start: date, end: date, *, article: str | None = None
+        self,
+        stores: tuple[str, ...],
+        start: date,
+        end: date,
+        *,
+        article: str | None = None,
+        excluded: frozenset[tuple[str, str]] = frozenset(),
     ) -> tuple[OzonMarginSnapshot, ...]:
         table = table_for(OzonMarginDailyRecord)
         statement = select(table.c.payload).where(
@@ -107,6 +124,8 @@ class OzonMarginRepository:
         )
         if article is not None:
             statement = statement.where(table.c.article == article)
+        if excluded:
+            statement = statement.where(tuple_(table.c.store_slug, table.c.article).not_in(tuple(excluded)))
         async with self.database.transaction() as connection:
             payloads: ScalarResult[str] = (await connection.execute(statement)).scalars()
             snapshots = tuple(

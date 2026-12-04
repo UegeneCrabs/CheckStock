@@ -12,7 +12,9 @@ from app.dto.ozon_prices import (
     ActionProductPage,
     ActionsResponse,
     PriceApiModel,
+    SellerPriceFilter,
     SellerPricePage,
+    SellerPriceRequest,
     SellerPricesReceived,
 )
 from app.infrastructure.async_http import AsyncHttp
@@ -45,25 +47,25 @@ class AsyncPricesClient:
         except (ValidationError, ValueError):
             raise OzonApiError(None, f"Invalid Ozon prices response: {path}") from None
 
-    async def seller_pages(self) -> AsyncIterator[SellerPricesReceived]:
+    async def seller_pages(self, articles: tuple[str, ...]) -> AsyncIterator[SellerPricesReceived]:
+        for offset in range(0, len(articles), OZON_PRICES.page_size):
+            selection = SellerPriceFilter(offer_id=articles[offset : offset + OZON_PRICES.page_size])
+            async for page in self._seller_pages(selection):
+                yield page
+
+    async def _seller_pages(self, selection: SellerPriceFilter) -> AsyncIterator[SellerPricesReceived]:
         cursor = ""
         seen: set[str] = set()
         for _ in range(OZON_PRICES.max_pages):
             page = await self.request(
                 OzonPriceSource.SELLER,
                 SellerPricePage,
-                {
-                    "cursor": cursor,
-                    "filter": {"visibility": OZON_PRICES.visibility},
-                    "limit": OZON_PRICES.page_size,
-                },
+                SellerPriceRequest(filter=selection, cursor=cursor).model_dump(mode="json"),
             )
             if not page.items:
                 return
             yield SellerPricesReceived(items=page.items, received_at=datetime.now(UTC))
             if not page.cursor:
-                if len(page.items) >= OZON_PRICES.page_size:
-                    raise OzonApiError(None, "Ozon seller prices: missing cursor")
                 return
             if page.cursor in seen:
                 raise OzonApiError(None, "Ozon seller prices: repeated cursor")

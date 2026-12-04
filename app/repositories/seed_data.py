@@ -1,11 +1,14 @@
+from app.core.constants import FULFILLMENT_POLICY
+
 FULFILLMENTS = (
     "ФулСервис Подольск",
     "AFFLATUS Купавна",
-    "ФФ Самара",
-    "ФФ GO Екатеринбург",
+    "ФФ Рязань",
+    "Пункты самовыкупов",
     "ФФ Царицыно Казань",
     "ФФ Бабай",
     "Чувашия (Козловка)",
+    *FULFILLMENT_POLICY.inbound_only,
 )
 
 STOCK_ITEMS = (

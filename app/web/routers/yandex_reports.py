@@ -20,7 +20,7 @@ from app.dto.unit_economics_1c import (
 )
 from app.dto.yandex_economics import EconomicsValues
 from app.economics.report_cache import reports_cache, user_key
-from app.economics.yandex import report_export, reports, target_prices
+from app.economics.yandex import advertising_report, report_export, reports, target_prices
 from app.repositories import yandex_economics as repository
 from app.web.downloads import _download_headers
 from app.web.routers.unit_economics import _query_values, _report_period, unit_profit_page
@@ -62,6 +62,54 @@ def product_access(request, store, article):
         row["article"] == article for row in reports.catalog((store,), coerce_user(request.state.user))
     ):
         raise HTTPException(404, "Товар не найден или недоступен")
+
+
+@router.get(PAGES + "/advertising", response_class=HTMLResponse)
+async def advertising_page(request: Request):
+    try:
+        start, end = _report_period(request)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    config = {
+        "endpoint": API + "/advertising",
+        "date_from": start.isoformat(),
+        "date_to": end.isoformat(),
+        "stores": [{"slug": store, "name": STORES[store]["name"]} for store in stores_for(request)],
+        "formats": advertising_report.FORMATS,
+    }
+    return render_page(
+        "CheckStock — Рекламный отчёт · Яндекс Маркет",
+        "unit_1c_yandex_advertising_report",
+        fill_template(
+            "economics/yandex/advertising-report.html",
+            report_config=json.dumps(config).replace("<", "\\u003c"),
+        ),
+        request.state.user,
+        content_class="content--unit-1c-report",
+    )
+
+
+@router.get(API + "/advertising")
+async def advertising_data(request: Request):
+    try:
+        start, end = _report_period(request)
+        if end > datetime.now(MOSCOW_TIMEZONE).date():
+            raise ValueError("Период отчёта не может включать будущие даты")
+        kind = request.query_params.get("format", "")
+        if kind and kind not in advertising_report.FORMATS:
+            raise ValueError("Неизвестный формат рекламы")
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    return await run_in_threadpool(
+        advertising_report.load_report,
+        stores_for(request),
+        coerce_user(request.state.user),
+        start,
+        end,
+        kind=kind,
+        category=request.query_params.get("category", "").strip(),
+        article_query=request.query_params.get("article", "").strip().casefold(),
+    )
 
 
 @router.get(PAGES + "/unit-profit", response_class=HTMLResponse)

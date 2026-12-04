@@ -4,12 +4,10 @@ from app.config import settings
 from app.core.constants import OZON_API, OZON_PROMOTIONS, HTTPMethod, OzonPriceSource
 from app.dto.orders import OzonCredentials
 from app.dto.ozon_orders import OzonProductInfoRequest
-from app.dto.ozon_prices import SellerPriceItem, SellerPricePage
+from app.dto.ozon_prices import SellerPriceFilter, SellerPriceItem, SellerPricePage, SellerPriceRequest
 from app.dto.ozon_promotion_entry import (
     OzonEntryIdentities,
     OzonEntryIdentity,
-    OzonEntryPriceFilter,
-    OzonEntryPriceRequest,
     OzonEntryReceipt,
     OzonEntryUpdate,
 )
@@ -44,7 +42,9 @@ class AsyncPromotionsClient:
     async def price(self, article: str, product_id: int) -> SellerPriceItem:
         response = await self.api._response(
             OzonPriceSource.SELLER,
-            OzonEntryPriceRequest(filter=OzonEntryPriceFilter(offer_id=(article,))),
+            SellerPriceRequest(
+                filter=SellerPriceFilter(offer_id=(article,)), limit=OZON_PROMOTIONS.page_size
+            ),
         )
         page = SellerPricePage.model_validate(response.json())
         if (

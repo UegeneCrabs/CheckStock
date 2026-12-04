@@ -6,21 +6,29 @@ import { Failure, Modal, Shimmer } from './ui'
 import { format, formatTime, marginLabels, reason } from './format'
 import { Operations } from './Operations'
 
-import { originalCalculation, priceLabels } from './calculation'
-import type { Calculation, PriceRequest, Prices, Scenario } from './calculation'
+import { logisticsFields, originalCalculation, priceLabels } from './calculation'
+import type { Calculation, LogisticsEstimate, LogisticsOverrides, PriceRequest, Prices, Scenario } from './calculation'
 
 const priceFields = Object.keys(priceLabels) as PriceField[]
+const advertisingFields: Record<string, string> = {
+  orders_count: 'Заказы · 7 дней', turnover: 'ТО после отмен · 7 дней',
+  click_spend: 'Расходы CPC · 7 дней', click_drr: 'ДРР CPC · 7 дней, %',
+  order_spend: 'Расходы CPO · 7 дней', order_drr: 'ДРР CPO · 7 дней, %',
+  other_spend: 'Прочая реклама · 7 дней', other_drr: 'ДРР прочей рекламы · 7 дней, %',
+  total_drr: 'Общий ДРР с выкупом · 7 дней, %',
+}
+const drrFormula = 'ДРР = расходы за период / (ТО после отмен за тот же период × выкуп / 100) × 100%.'
+const dayLabel = (day: string) => day.split('-').reverse().join('.')
 const scenarioFields: Record<string, string> = {
   purchase: marginLabels.purchase, fulfillment: marginLabels.fulfillment, commission_amount: marginLabels.commission_amount,
   logistics_amount: marginLabels.logistics_amount, storage_amount: marginLabels.storage_amount,
-  orders_count: 'Заказы', buyout_percent: 'Выкуп, %', turnover: 'ТО после отмен', click_spend: 'Реклама CPC',
-  click_drr: 'ДРР CPC, %', order_spend: 'Реклама CPO', order_drr: 'ДРР CPO, %', other_spend: 'Прочие расходы на рекламу',
-  total_drr: 'Общий ДРР с выкупом, %', advertising_amount: marginLabels.advertising_amount,
+  buyout_percent: 'Выкуп, %', ...advertisingFields, advertising_amount: marginLabels.advertising_amount,
   acquiring_percent: 'Эквайринг, %', acquiring_amount: marginLabels.acquiring_amount, team_percent: 'Комиссия компании, %',
   team_amount: marginLabels.team_amount, unallocated_percent: 'Прочие расходы, %', unallocated_amount: marginLabels.unallocated_amount,
   vat_percent: 'НДС, %', vat_amount: marginLabels.vat_amount, usn_percent: 'УСН, %', usn_amount: marginLabels.usn_amount,
 }
 const compact = ['purchase', 'fulfillment', 'total_drr', 'buyout_percent']
+const logisticsInputFormat = new Intl.NumberFormat('en-US', {useGrouping: false, maximumFractionDigits: 2})
 type Edit = {field: string; value: Amount | null}
 interface Tariff {id: string; group: string; category: string; type_name: string}
 interface Quote {store_slug: string; article: string; target_price: Amount | null}
@@ -61,6 +69,11 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
   const quote = useResource<{rows: Quote[]}>('target-price', productUrl(ozon + '/reports/target-price', product))
   const suggestedPrice = quote.data?.rows.find((item) => item.store_slug === product.store_slug && item.article === product.article)?.target_price
   const applied = calculation ?? original
+  const estimateSource = product.new_product_costs?.logistics
+  const logisticsEstimate = JSON.stringify(applied.values.new_product_costs?.logistics) === JSON.stringify(estimateSource)
+    ? applied.values.new_logistics_estimate
+    : null
+  const estimateOpen = expanded && logistics && !!estimateSource
   const tariffId = manualCategory ?? category.data?.tariff_id ?? undefined
   const dirty = priceEdits.length > 0 || scenarioEdits.length > 0 || manualCategory !== null && manualCategory !== calculation?.prices.tariff_id
   const shownPrices: Prices & Record<string, Amount | null | undefined> = {
@@ -68,44 +81,57 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
   }
   const shownValues = {...applied.values, ...Object.fromEntries(scenarioEdits.map(({field, value}) => [field, value]))}
   const result = dirty ? null : applied.values.result ?? product.current_economics
+  const week = applied.values.advertising_week
+  const advertisingPeriod = week
+    ? 'Последние 7 завершённых дней по Москве · ' + dayLabel(week.period.start) + ' — ' + dayLabel(week.period.end) + '.'
+    : 'Последние 7 завершённых дней по Москве.'
+  const advertisingHint = [
+    advertisingPeriod,
+    week?.missing_dates?.length ? 'Нет полных данных за ' + week.missing_dates.map(dayLabel).join(', ') + '.' : '',
+    week?.partial_dates?.length ? 'Неполные или устаревшие данные за ' + week.partial_dates.map(dayLabel).join(', ') + '.' : '',
+  ].filter(Boolean).join('\n')
 
-  async function calculate(mode: 'scenario' | 'target' | 'break-even') {
+  async function calculate(mode: 'scenario' | 'target' | 'break-even', logisticsOverrides?: LogisticsOverrides) {
     if (lock.current) return
     lock.current = true
     setPending(true)
     setError(null)
     try {
       const prices: PriceRequest = {...applied.prices, tariff_id: tariffId, product_tariff_id: category.data?.tariff_id ?? undefined}
-      const linked = await write<Prices>(ozon + '/prices/calculate', {...prices, initialize: !calculation, edits: priceEdits})
+      const linked = await write<Prices>(productUrl(ozon + '/prices/calculate', product), {...prices, initialize: !calculation, edits: priceEdits})
       const edits = [...scenarioEdits]
       if (priceEdits.length || manualCategory !== null || calculation) edits.push(
         {field: 'seller_price', value: linked.seller_price}, {field: 'buyer_price', value: linked.black_price},
         {field: 'wallet_price', value: linked.green_price}, {field: 'commission_amount', value: linked.commission_amount ?? null},
       )
-      const values = applied.values
+      const values = {
+        ...applied.values, new_product_costs: product.new_product_costs,
+        new_logistics_overrides: logisticsOverrides ?? applied.values.new_logistics_overrides,
+      }
       if (mode === 'target' || mode === 'break-even') {
-        const outcome = await write<{values: Scenario; prices: Prices}>(ozon + '/calculator/target', {
+        const outcome = await write<{values: Scenario; prices: Prices}>(productUrl(ozon + '/calculator/target', product), {
           values, edits, prices: {...prices, values: linked},
           target: mode === 'break-even' ? 'margin' : target.type,
           value: mode === 'break-even' ? 0 : target.value.replace(',', '.'),
         })
         setCalculation({values: outcome.values, prices: {...prices, values: outcome.prices}})
       } else {
-        const next = await write<Scenario>(ozon + '/calculator/calculate', {values, edits})
+        const next = await write<Scenario>(productUrl(ozon + '/calculator/calculate', product), {values, edits})
         setCalculation({values: next, prices: {...prices, values: linked}})
       }
       setPriceEdits([])
       setScenarioEdits([])
+      return true
     } catch (error) {setError(error as Error)}
     finally {lock.current = false; setPending(false)}
   }
 
   const recalculate = useEffectEvent(() => void calculate('scenario'))
   useEffect(() => {
-    if (!dirty) return
-    const timer = window.setTimeout(recalculate, 450)
+    if (!dirty && (!estimateOpen || logisticsEstimate)) return
+    const timer = window.setTimeout(recalculate, dirty ? 450 : 0)
     return () => window.clearTimeout(timer)
-  }, [dirty, priceEdits, scenarioEdits, manualCategory])
+  }, [dirty, priceEdits, scenarioEdits, manualCategory, estimateOpen, logisticsEstimate, estimateSource])
 
   function editPrice(field: PriceField, value: string) {
     setPriceEdits((edits) => setEdit(edits, field, value))
@@ -115,6 +141,7 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
 
   function reset() {
     setPriceEdits([]); setScenarioEdits([]); setManualCategory(null); setError(null); setCalculation(null)
+    if (estimateSource) setLogistics(false)
   }
 
   const numericTarget = Number(suggestedPrice)
@@ -144,6 +171,7 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
         <p>{product.details.source_sheet_title || 'Лист не найден'}{product.details.source_row ? ' · строка ' + product.details.source_row : ''}</p>
         <p>Закупка · {format(product.details.purchase_cost, ' ₽')} · ФФ · {format(product.details.fulfillment_cost, ' ₽')}</p>
       </section>
+      <section><strong>ДРР за 7 завершённых дней</strong><p>{drrFormula}</p><p>{advertisingHint}</p></section>
       <section><strong>Результат</strong>
         <p>Маржа на штуку — цена с учётом акции за вычетом закупки, комиссий, налогов и остальных расходов.</p>
         <p>ROI — маржа на штуку / закупочная стоимость × 100%.</p>
@@ -162,11 +190,18 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
             commission_percent: 'Комиссия Ozon, %', commission_amount: 'Комиссия Ozon, ₽'}[field]}</span>
             <input inputMode="decimal" value={numericInput(shownPrices[field])} placeholder="—"
               onChange={(event) => setPriceEdits(setEdit(priceEdits, field, event.target.value))} /></label>)}
-        {Object.entries(scenarioFields).filter(([field]) => expanded || compact.includes(field)).map(([field, label]) =>
+        {Object.entries(scenarioFields).filter(([field]) => expanded || compact.includes(field)).map(([field, label]) => {
+          const value = numericInput(shownValues[field])
+          const display = field.endsWith('_drr') && value !== '' && !scenarioEdits.some((edit) => edit.field === field)
+            ? format(value)
+            : value
+          return (
           <label className="ue1c-calculator-row" key={field}><span>{label}</span><span className="ue1c-calculator-field">
-            <input inputMode="decimal" value={numericInput(shownValues[field])} placeholder="—"
+            <input inputMode="decimal" value={display} placeholder="—" readOnly={field === 'other_drr'}
+              title={field.endsWith('_drr') ? drrFormula + '\n' + advertisingHint : field in advertisingFields ? advertisingHint : undefined}
               onChange={(event) => setScenarioEdits(setEdit(scenarioEdits, field, event.target.value))} />
-          </span></label>)}
+          </span></label>)
+        })}
       </fieldset>
       <aside className="ue1c-calculator-results">
         <div title="Цена с учётом акции за вычетом закупки, комиссий и расходов"><span>Чистая прибыль на штуку</span>
@@ -199,10 +234,12 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
         </select></label>
       </>}
       <button type="button" className="ue1c-ghost-button" aria-expanded={logistics} onClick={() => setLogistics(!logistics)}>Подробная логистика FBO</button>
-      {logistics && <Logistics product={product} onCalculate={(amount, scenario) => {
-        if (product.new_product_costs) setCalculation({...applied, values: {...applied.values, new_logistics_overrides: scenario}})
-        setScenarioEdits(setEdit(scenarioEdits, 'logistics_amount', numericInput(amount)))
-      }} />}
+      {logistics && <Logistics product={product} pending={pending}
+        estimate={estimateSource ? {
+          volume: estimateSource.volume_l, result: logisticsEstimate,
+          overrides: applied.values.new_logistics_overrides, apply: (values) => calculate('scenario', values),
+        } : undefined}
+        onCalculate={(amount) => setScenarioEdits(setEdit(scenarioEdits, 'logistics_amount', numericInput(amount)))} />}
     </div>}
     {error && <Failure error={error} />}
     <footer className="ue1c-calculator-actions">
@@ -241,22 +278,46 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
 }
 
 interface LogisticsResult {total: Amount | null; modeled: Amount | null; volume?: {state: string; forward: Amount | null; reverse: Amount | null}}
-function Logistics({product, onCalculate}: {product: Detail; onCalculate: (amount: Amount | null, scenario: object) => void}) {
-  const options = useResource<{available: boolean; origins: string[]; destinations: string[]}>('logistics-tariffs', ozon + '/logistics/tariffs')
+interface EstimateEditor {
+  volume: Amount | null
+  result?: LogisticsEstimate | null
+  overrides?: LogisticsOverrides | null
+  apply: (overrides: LogisticsOverrides) => Promise<boolean | undefined>
+}
+function Logistics({product, pending, estimate, onCalculate}: {
+  product: Detail; pending: boolean; estimate?: EstimateEditor; onCalculate: (amount: Amount | null) => void
+}) {
+  const options = useResource<{available: boolean; origins: string[]; destinations: string[]}>(
+    'logistics-tariffs', estimate ? null : ozon + '/logistics/tariffs',
+  )
   const choices = options.data
   const [inputs, setInputs] = useState<Record<string, string>>({})
   const [route, setRoute] = useState({volume_l: '', origin: '', destination: '', return_cluster: ''})
   const [result, setResult] = useState<LogisticsResult | null>(null)
   const [error, setError] = useState<Error | null>(null)
   const [busy, setBusy] = useState(false)
-  const initial = product.logistics.snapshot?.inputs
-  const source = ['forward', 'reverse', 'handling', 'last_mile', 'extra', 'markup', 'buyout_percent']
+  const initial = estimate ? estimate.result?.inputs : product.logistics.snapshot?.inputs
+  const displayedValue = (field: typeof logisticsFields[number]) => {
+    const value = initial?.[field]
+    return estimate && value != null ? logisticsInputFormat.format(Number(value)) : numericInput(value)
+  }
   const labels: Record<string, string> = {forward: 'Прямая логистика', reverse: 'Обратная логистика', handling: 'Обработка', last_mile: 'Последняя миля', extra: 'Прочее', markup: 'Надбавка', buyout_percent: 'Выкуп, %'}
   async function submit() {
-    if (busy) return
+    if (busy || pending) return
+    if (estimate) {
+      const overrides = {...estimate.overrides}
+      for (const field of logisticsFields) {
+        const value = inputs[field]
+        if (value === undefined) continue
+        if (value.trim()) overrides[field] = value.trim().replace(',', '.')
+        else delete overrides[field]
+      }
+      if (await estimate.apply(overrides)) setInputs({})
+      return
+    }
     setBusy(true)
     setError(null)
-    const values = Object.fromEntries(source.map((field) => [field,
+    const values = Object.fromEntries(logisticsFields.map((field) => [field,
       inputs[field] === undefined ? initial?.[field] ?? (field === 'markup' ? 0 : null) : inputs[field].replace(',', '.') || null]))
     const volume = route.volume_l ? {...Object.fromEntries(Object.entries(route).map(([key, value]) => [key, value || null])),
       volume_l: route.volume_l.replace(',', '.'), seller_price: product.price.seller_price.amount} : undefined
@@ -264,16 +325,20 @@ function Logistics({product, onCalculate}: {product: Detail; onCalculate: (amoun
     try {
       const result = await write<LogisticsResult>(ozon + '/logistics/calculate', scenario)
       setResult(result)
-      onCalculate(result.total, scenario)
+      onCalculate(result.total)
     } catch (error) {setError(error as Error)}
     finally {setBusy(false)}
   }
   return <form onSubmit={(event) => {event.preventDefault(); void submit()}}>
-    <p>Фактические начисления · {format(product.logistics.snapshot?.actual_per_unit, ' ₽/шт.')}</p>
-    {product.logistics.stale && <p className="ozon-warning">Снимок логистики устарел.</p>}
-    <fieldset className="ozon-fieldset ozon-extra" disabled={busy}>
-      {source.map((field) => <label key={field}>{labels[field]} <input inputMode="decimal"
-        value={inputs[field] ?? numericInput(initial?.[field])} onChange={(event) => setInputs({...inputs, [field]: event.target.value})} /></label>)}
+    {estimate ? <p>Тарифная оценка для новинки · Объём упаковки {format(estimate.volume, ' л')}</p>
+      : <p>Фактические начисления · {format(product.logistics.snapshot?.actual_per_unit, ' ₽/шт.')}</p>}
+    {!estimate && product.logistics.stale && <p className="ozon-warning">Снимок логистики устарел.</p>}
+    <fieldset className="ozon-fieldset ozon-extra" disabled={busy || pending}>
+      {logisticsFields.map((field) => <label key={field}>{labels[field]} <input inputMode="decimal"
+        title={estimate && field === 'reverse'
+          ? 'Локальный тариф по объёму упаковки и цене продавца с учётом акции. Доли отправлений применяются к прямой доставке.'
+          : undefined}
+        value={inputs[field] ?? displayedValue(field)} onChange={(event) => setInputs({...inputs, [field]: event.target.value})} /></label>)}
       {options.loading && <Shimmer label="Загружаем тарифы перевозки" />}
       {options.error && <Failure error={options.error} retry={options.retry} />}
       {choices?.available && <>
@@ -286,8 +351,9 @@ function Logistics({product, onCalculate}: {product: Detail; onCalculate: (amoun
       </>}
       <button className="ue1c-ghost-button">Оценить логистику</button>
     </fieldset>
-    {busy && <Shimmer label="Рассчитываем логистику" />}
+    {(busy || estimate && pending) && <Shimmer label="Рассчитываем логистику" />}
     {error && <Failure error={error} />}
+    {estimate?.result && <p>Логистика по сценарию · {format(estimate.result.total, ' ₽/шт.')}</p>}
     {result && <p>Логистика по сценарию · {format(result.total, ' ₽/шт.')}
       {result.volume && ' · Перевозка ' + format(result.volume.forward, ' ₽') + ' · Возврат ' + format(result.volume.reverse, ' ₽')}</p>}
   </form>

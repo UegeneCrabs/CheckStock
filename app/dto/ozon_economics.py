@@ -5,7 +5,7 @@ from typing import Self
 
 from pydantic import Field, model_validator
 
-from app.core.constants import TIME, WEB, InboundAvailability, OzonDataIssueCode
+from app.core.constants import TIME, WEB, InboundAvailability, OzonDataIssueCode, OzonStockView
 from app.dto.common import DtoModel
 from app.dto.ozon_advertising import (
     AdvertisingBreakdown,
@@ -145,6 +145,8 @@ class OzonDrrMetrics(DtoModel):
 
 class OzonCalculatorMetrics(DtoModel):
     advertising_week: OzonCalculatorAdvertisingWeek | None = None
+    total_drr: Decimal | None = None
+    other_drr: Decimal | None = None
     orders_count: int | None = None
     other_spend: Decimal | None = None
     other_breakdown: tuple[AdvertisingDailyExpense, ...] = ()
@@ -224,6 +226,7 @@ class OzonCatalogProduct(OzonProductIdentity):
     image_url: str | None
     mp_sku: str | None
     mp_product_id: str | None
+    stock_paused: bool = False
 
 
 class OzonCatalog(DtoModel):
@@ -254,6 +257,7 @@ class OzonProduct(OzonCatalogProduct):
     calculator: OzonCalculatorMetrics | None = None
     new_product_costs: OzonNewProductCosts | None = None
     data_issues: tuple[OzonDataIssue, ...]
+    calculation_incomplete: bool = False
 
 
 class OzonProductsQuery(DtoModel):
@@ -269,6 +273,7 @@ class OzonReportRequest(DtoModel):
     date_to: date | None = None
     store: str = ""
     article: str = ""
+    stock: OzonStockView = OzonStockView.WORKING
 
     @model_validator(mode="after")
     def valid_period(self) -> Self:
@@ -350,6 +355,7 @@ class OzonTableProduct(OzonProductIdentity):
     stock: OzonStockMetrics
     data_issues: tuple[OzonDataIssue, ...]
     period_issues: tuple[str, ...] = ()
+    calculation_incomplete: bool = False
 
     @classmethod
     def from_product(cls, product: OzonProduct) -> Self:

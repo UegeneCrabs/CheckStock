@@ -92,7 +92,7 @@
                 .then(function (data) {
                     if (!response.ok || data.ok === false) {
                         if (fboErrors[data.code || data.error]) throw new Error(fboErrors[data.code || data.error]);
-                        throw new Error(data.error || data.detail || 'Не удалось выполнить действие');
+                        throw new Error(window.CheckStockOperations.errorMessage(data.code || data.error || data.detail, 'Не удалось выполнить действие'));
                     }
                     return data;
                 });

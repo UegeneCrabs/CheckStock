@@ -10,9 +10,11 @@ from app.core.constants import (
     OZON_ORDERS,
     TIME,
     AdvertisingKind,
+    InboundAvailability,
     Marketplace,
     OzonDataIssueCode,
     OzonPriceField,
+    OzonStockView,
     OzonStorageState,
 )
 from app.core.stores import STORES
@@ -20,16 +22,23 @@ from app.dto.inbound_supplies import InboundSnapshot
 from app.dto.ozon_advertising import AdvertisingPeriod, StoreAdvertisingBreakdown
 from app.dto.ozon_cabinet import OzonProductGoals
 from app.dto.ozon_economics import (
+    OzonAdvertisingMetrics,
     OzonCatalog,
     OzonCatalogProduct,
     OzonCoverage,
+    OzonCurrentEconomics,
     OzonDataIssue,
     OzonFulfillmentBalance,
+    OzonPeriodEconomics,
+    OzonPrices,
     OzonProduct,
     OzonProducts,
     OzonProductsQuery,
+    OzonSourceDetails,
+    OzonStockMetrics,
     OzonTableMetrics,
     OzonTableProduct,
+    OzonTag,
     OzonTurnoverData,
 )
 from app.dto.ozon_logistics import LogisticsData, LogisticsPeriod
@@ -60,6 +69,7 @@ from app.infrastructure.ozon_cabinet_repository import OzonCabinetRepository
 from app.infrastructure.ozon_calendar_repository import OzonCalendarRepository
 from app.infrastructure.ozon_margin_repository import OzonMarginRepository
 from app.infrastructure.ozon_newness_repository import OzonNewnessRepository
+from app.infrastructure.ozon_stock_repository import OzonStockRepository
 from app.ozon import drr, tokens
 from app.ozon.advertising_normalizer import (
     breakdown,
@@ -70,6 +80,7 @@ from app.ozon.advertising_normalizer import (
 )
 from app.ozon.advertising_read_index import AdvertisingReadIndex
 from app.ozon.cabinet_normalizer import effective_parameters
+from app.ozon.margin_normalizer import missing_unit_inputs
 from app.ozon.price_normalizer import price_freshness
 from app.ozon.turnover_normalizer import period_turnover
 
@@ -78,6 +89,8 @@ def base_products(
     query: OzonProductsQuery,
     snapshots: Mapping[str, InboundSnapshot],
     turnover_data: OzonTurnoverData,
+    paused: frozenset[tuple[str, str]] = frozenset(),
+    included: frozenset[tuple[str, str]] | None = None,
 ) -> tuple[OzonProduct, ...]:
     products = []
     today = datetime.now(TIME.moscow_timezone).date()
@@ -89,6 +102,8 @@ def base_products(
         query.period_to,
         inbound_snapshots=snapshots,
         include_legacy_metrics=False,
+        paused=paused,
+        included=included,
     ):
         row["stock"].pop("inbound_message", None)
         row["data_issues"] = tuple(
@@ -136,13 +151,92 @@ def base_products(
     return tuple(products)
 
 
+def paused_product(item: OzonCatalogProduct, query: OzonProductsQuery) -> OzonProduct:
+    start, end = query.period_from.isoformat(), query.period_to.isoformat()
+    return OzonProduct(
+        id=item.id,
+        store_slug=item.store_slug,
+        article=item.article,
+        store_name=item.store_name,
+        barcode=item.barcode,
+        name=item.name,
+        image_url=item.image_url,
+        mp_sku=item.mp_sku,
+        mp_product_id=item.mp_product_id,
+        stock_paused=item.stock_paused,
+        marketplace=Marketplace.OZON,
+        rating=None,
+        reviews_count=None,
+        manager=None,
+        tag=None,
+        tag_data=OzonTag(),
+        is_new=None,
+        sales_days=None,
+        price=OzonPrices(),
+        current_economics=OzonCurrentEconomics(),
+        economics_7d=OzonPeriodEconomics(
+            turnover=None, turnover_coverage=None, margin=None, roi=None, period_from=start, period_to=end
+        ),
+        advertising=OzonAdvertisingMetrics(
+            drr=None,
+            spend=None,
+            ctr=None,
+            cpc=None,
+            impressions=None,
+            clicks=None,
+            orders_amount=None,
+            period_from=start,
+            period_to=end,
+            coverage=None,
+            drr_coverage=None,
+        ),
+        stock=OzonStockMetrics(
+            total=0,
+            fbs=0,
+            fbo=0,
+            fulfillment=0,
+            inbound=None,
+            inbound_partial=True,
+            inbound_state=InboundAvailability.UNAVAILABLE,
+            days=None,
+            state=None,
+            period_days=OZON_ORDERS.lookback_days,
+            orders_21d=None,
+            average_daily_orders=None,
+            coverage=None,
+        ),
+        details=OzonSourceDetails(
+            purchase_cost=None,
+            fulfillment_cost=None,
+            team_commission_percent=None,
+            source_sheet_title=None,
+            source_row=None,
+            source_synced_at=None,
+        ),
+        data_issues=(),
+    )
+
+
 class OzonEconomicsRepository:
     def __init__(self, database: AsyncDatabase):
         self.database = database
 
-    async def catalog(self, stores: tuple[str, ...]) -> OzonCatalog:
+    async def catalog(
+        self, stores: tuple[str, ...], *, stock_view: OzonStockView = OzonStockView.WORKING, article: str = ""
+    ) -> OzonCatalog:
         if not stores:
             return OzonCatalog(products=())
+        repository = OzonStockRepository(self.database)
+        stocked = (
+            {(item.store_slug, item.article) for item in await repository.stocked_products(stores, article)}
+            if stock_view == OzonStockView.IN_STOCK
+            else None
+        )
+        paused = (
+            {(item.store_slug, item.article) for item in await repository.paused_products(stores, article)}
+            if stocked is None
+            else set()
+        )
         stock = table_for(StockItemRecord)
         statement = (
             select(
@@ -161,6 +255,8 @@ class OzonEconomicsRepository:
             )
             .order_by(stock.c.id)
         )
+        if article:
+            statement = statement.where(stock.c.article == article)
         order = {store: index for index, store in enumerate(stores)}
         async with self.database.transaction() as connection:
             rows = sorted(await connection.execute(statement), key=lambda row: order[row.store_slug])
@@ -169,22 +265,33 @@ class OzonEconomicsRepository:
                 OzonCatalogProduct(
                     id=f"ozon:{row.store_slug}:{row.article}",
                     store_slug=row.store_slug,
-                    store_name=STORES[row.store_slug]["name"],
+                    store_name=STORES[row.store_slug].name,
                     article=row.article,
                     name=row.name or row.article,
                     barcode=row.barcode or None,
                     image_url=row.image_url or None,
                     mp_sku=row.mp_sku or None,
                     mp_product_id=row.mp_product_id or None,
+                    stock_paused=(row.store_slug, row.article) in paused,
                 )
                 for row in rows
+                if (stocked is None or (row.store_slug, row.article) in stocked)
+                and (stock_view != OzonStockView.WORKING or (row.store_slug, row.article) not in paused)
+                and (stock_view != OzonStockView.OUT_OF_STOCK or (row.store_slug, row.article) in paused)
             )
         )
 
     async def metrics(
-        self, query: OzonProductsQuery, last_complete_day: date, custom: bool
+        self,
+        query: OzonProductsQuery,
+        last_complete_day: date,
+        custom: bool,
+        *,
+        stock_view: OzonStockView = OzonStockView.WORKING,
     ) -> OzonTableMetrics:
-        result = await self.products(query, last_complete_day, custom, include_details=False)
+        result = await self.products(
+            query, last_complete_day, custom, include_details=False, stock_view=stock_view
+        )
         return OzonTableMetrics(
             products=tuple(OzonTableProduct.from_product(product) for product in result.products),
             period_days=result.period_days,
@@ -241,14 +348,58 @@ class OzonEconomicsRepository:
         return {key: tuple(entries) for key, entries in balances.items()}
 
     async def products(
-        self, query: OzonProductsQuery, last_complete_day: date, custom: bool, *, include_details: bool = True
+        self,
+        query: OzonProductsQuery,
+        last_complete_day: date,
+        custom: bool,
+        *,
+        include_details: bool = True,
+        stock_view: OzonStockView = OzonStockView.WORKING,
     ) -> OzonProducts:
+        catalog = (
+            (await self.catalog(query.stores, stock_view=stock_view, article=query.article)).products
+            if stock_view != OzonStockView.WORKING
+            else ()
+        )
+        if stock_view == OzonStockView.WORKING:
+            paused = frozenset(
+                (item.store_slug, item.article)
+                for item in await OzonStockRepository(self.database).paused_products(
+                    query.stores, query.article
+                )
+            )
+        else:
+            paused = frozenset((item.store_slug, item.article) for item in catalog if item.stock_paused)
+        included = (
+            frozenset((item.store_slug, item.article) for item in catalog if not item.stock_paused)
+            if stock_view != OzonStockView.WORKING
+            else None
+        )
+        paused_rows = tuple(paused_product(item, query) for item in catalog if item.stock_paused)
+        result = OzonProducts(
+            products=paused_rows,
+            period_days=(query.period_to - query.period_from).days + 1,
+            period_from=query.period_from,
+            period_to=query.period_to,
+            period_mode="custom" if custom else "preset",
+            last_complete_day=last_complete_day,
+        )
+        if (
+            not query.stores
+            or (included is not None and not included)
+            or (query.article and all((store, query.article) in paused for store in query.stores))
+        ):
+            return result
         today = datetime.now(TIME.moscow_timezone).date()
         advertising_week = drr.calculator_advertising_period(today)
         expanded = query.model_copy(
             update={
                 "period_to": max(today, query.period_to),
-                "period_from": min(query.period_from, today - timedelta(days=OZON_ORDERS.lookback_days - 1)),
+                "period_from": min(
+                    query.period_from,
+                    advertising_week.start,
+                    today - timedelta(days=OZON_ORDERS.lookback_days - 1),
+                ),
             }
         )
         period = AdvertisingPeriod(start=query.period_from, end=query.period_to)
@@ -269,7 +420,11 @@ class OzonEconomicsRepository:
             )
             history_task = sources.create_task(
                 OzonMarginRepository(self.database).history(
-                    query.stores, query.period_from, query.period_to, article=query.article or None
+                    query.stores,
+                    query.period_from,
+                    query.period_to,
+                    article=query.article or None,
+                    excluded=paused,
                 )
             )
         turnover_data = turnover_task.result()
@@ -285,16 +440,13 @@ class OzonEconomicsRepository:
             storage_task = sources.create_task(
                 AsyncStorageRepository(self.database).latest(query.stores, today)
             )
-        result = await AsyncReadModels(self.database).read(
-            lambda: OzonProducts(
-                products=base_products(query, snapshots, turnover_data),
-                period_days=(query.period_to - query.period_from).days + 1,
-                period_from=query.period_from,
-                period_to=query.period_to,
-                period_mode="custom" if custom else "preset",
-                last_complete_day=last_complete_day,
+        working_result = await AsyncReadModels(self.database).read(
+            lambda: result.model_copy(
+                update={"products": base_products(query, snapshots, turnover_data, paused, included)}
             )
         )
+        if not working_result.products:
+            return result
         statuses = advertising_task.result()
         by_store = {
             store: source_days(period, tuple(status for status in statuses if status.store_slug == store))
@@ -409,18 +561,11 @@ class OzonEconomicsRepository:
                     "calculator": drr.calculator(
                         today,
                         turnover_data,
-                        current_sources,
+                        week_sources,
                         store=product.store_slug,
                         article=product.article,
                         buyout=cabinet.buyout,
-                        advertising_week=drr.calculator_advertising_week(
-                            today,
-                            turnover_data,
-                            week_sources,
-                            store=product.store_slug,
-                            article=product.article,
-                            credentials_present=configured[product.store_slug],
-                        ),
+                        credentials_present=configured[product.store_slug],
                     )
                     if include_details
                     else None,
@@ -502,7 +647,7 @@ class OzonEconomicsRepository:
                     ),
                 }
             )
-            for product in result.products
+            for product in working_result.products
             for product_sources in (advertising_indexes[product.store_slug].article(product.article),)
             for current_sources in (today_indexes[product.store_slug].article(product.article),)
             for week_sources in (
@@ -588,6 +733,9 @@ class OzonEconomicsRepository:
                 article=product.article,
                 credentials_present=configured[product.store_slug],
             )
+            current = ozon_margin.calculate_day(
+                product.store_slug, product.article, today, saved, turnover_data, current_ads.days[0]
+            )
             daily = (
                 tuple(
                     ozon_margin.calculate_day(
@@ -607,14 +755,7 @@ class OzonEconomicsRepository:
                 product.model_copy(
                     update={
                         "current_economics": ozon_margin.current(
-                            ozon_margin.calculate_day(
-                                product.store_slug,
-                                product.article,
-                                today,
-                                saved,
-                                turnover_data,
-                                current_ads.days[0],
-                            ),
+                            current,
                             period_turnover(
                                 turnover_data,
                                 product.store_slug,
@@ -623,6 +764,15 @@ class OzonEconomicsRepository:
                                 today,
                                 include_open_days=True,
                             ),
+                        ),
+                        "calculation_incomplete": bool(
+                            current.missing
+                            or (
+                                current.expected_buyouts == 0
+                                and missing_unit_inputs(
+                                    saved.inputs.model_copy(update={"advertising_amount": Decimal(0)})
+                                )
+                            )
                         ),
                         "economics_7d": ozon_margin.period(
                             product.economics_7d, daily, query.period_from, query.period_to
@@ -637,4 +787,6 @@ class OzonEconomicsRepository:
             )
             estimates = await self.new_product_costs(product, today, store_storage)
             enriched[0] = product.model_copy(update={"new_product_costs": estimates})
-        return result.model_copy(update={"products": tuple(enriched), "advertising_unallocated": unallocated})
+        return result.model_copy(
+            update={"products": (*enriched, *paused_rows), "advertising_unallocated": unallocated}
+        )

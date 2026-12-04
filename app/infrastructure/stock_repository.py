@@ -39,6 +39,7 @@ from app.infrastructure.orm import (
     UnitEconomics1CSourceValueRecord,
 )
 from app.stock.catalog_identity import display_barcode
+from app.stock.fulfillment_policy import require_outbound_fulfillment
 
 
 class SqlAlchemyStockRepository:
@@ -100,6 +101,8 @@ class SqlAlchemyStockRepository:
         return StockQuantity(record.quantity if record else 0)
 
     def increment(self, command: StockIncrement) -> None:
+        if command.quantity < 0:
+            require_outbound_fulfillment(command.fulfillment)
         query = StockQuantityQuery(
             store_slug=command.store_slug,
             article=command.article,
@@ -357,6 +360,7 @@ class SqlAlchemyStockRepository:
             raise StockValidationError("Перемещение не найдено")
         if batch.kind == FBO_STOCK.batch_kind:
             raise StockValidationError(FboStockErrorCode.MANUAL_DISABLED)
+        require_outbound_fulfillment(batch.to_fulfillment)
         if batch.status not in {"received", "partial"}:
             raise StockValidationError("В партии нет принятого товара для возврата в путь")
 

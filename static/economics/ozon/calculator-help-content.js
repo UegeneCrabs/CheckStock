@@ -59,12 +59,12 @@ window.OzonCalculatorHelpContent = (() => {
         return lines(period(b.period_from, b.period_to), '30 завершённых дней без сегодня.', stamp('Выкуп обновлён', b.observed_at));
     }
 
-    function advertisingDates(product, prefix) {
+    function advertisingDates(product, week, prefix) {
         const c = product.calculator || {};
-        return lines('Расходы и заказы за ' + date(c.day) + '.',
+        return lines(period(week?.period.start, week?.period.end), '7 завершённых дней без сегодня.',
             (!prefix || prefix === 'click') && stamp('Расходы за клики', c.click_updated_at),
             (!prefix || prefix === 'order') && stamp('Расходы за заказы', c.order_updated_at),
-            'Дата обновления прочих видов рекламы отдельно не передаётся.', stamp('База заказов', c.updated_at), buyoutDates(product));
+            stamp('База заказов', week?.orders_updated_at), buyoutDates(product));
     }
 
     function advertisingWeekDates(product) {
@@ -134,7 +134,7 @@ window.OzonCalculatorHelpContent = (() => {
                 : rub(week?.spend) + ' / (' + n(week?.orders_count) + ' × ' + n(v.buyout_percent) + ' / 100) = ' + rub(value);
             d.source = lines('Ozon Performance API: клики, заказы и известные расходы прочих видов рекламы, распределённые на этот товар. Заказы FBO + FBS до вычитания отмен, по исходной дате заказа в Москве.', buyoutSource(p));
             d.dates = advertisingWeekDates(p);
-            d.note = lines('Расходы и заказы берутся за последние 7 завершённых дней независимо от периода таблицы. Сегодняшние расходы и ДРР в соседних полях не меняют недельную сумму. Процент выкупа — текущее значение калькулятора.',
+            d.note = lines('Расходы и заказы берутся за последние 7 завершённых дней независимо от периода таблицы. Процент выкупа — текущее значение калькулятора.',
                 !week?.complete && 'Полная недельная база недоступна; подстановка сегодняшних или частичных расходов не выполняется.',
                 week?.missing_dates?.length && 'Нет полных данных за: ' + week.missing_dates.map(day => date(day)).join(', ') + '.',
                 week?.partial_dates?.length && 'Неполные или устаревшие данные за: ' + week.partial_dates.map(day => date(day)).join(', ') + '.',
@@ -187,8 +187,12 @@ window.OzonCalculatorHelpContent = (() => {
                     : rub(v[prefix + '_spend']) + ' / (' + rub(v.turnover) + ' × ' + n(v.buyout_percent) + ' / 100) × 100 = ' + pct(v[prefix + '_drr']);
             }
             d.source = lines('Ozon Performance API: клики (CPC), заказы (CPO выбранных товаров, всех товаров и Комбо), прочие виды рекламы. Только расходы, распределённые на этот товар.', buyoutSource(p));
-            d.dates = advertisingDates(p, ['click', 'order'].includes(prefix) ? prefix : null);
-            d.note = lines(d.note, 'Неизвестные расходы не равны нулю. Прочая реклама включает известную часть; её неполнота не блокирует итог.',
+            const week = v.advertising_week;
+            d.dates = advertisingDates(p, week, ['click', 'order'].includes(prefix) ? prefix : null);
+            d.note = lines(d.note, 'Расходы и ТО после отмен берутся за один период.',
+                week?.missing_dates?.length && 'Нет полных данных за ' + week.missing_dates.map(day => date(day)).join(', ') + '.',
+                week?.partial_dates?.length && 'Неполные или устаревшие данные за ' + week.partial_dates.map(day => date(day)).join(', ') + '.',
+                'Прочая реклама включает известные расходы.',
                 (v.other_breakdown || []).some(item => item.stale || item.state !== 'ready' || item.amount == null) && 'В составе прочей рекламы есть неполные или устаревшие данные.');
         }
         if (v.total_drr_manual && ['total_drr', 'advertising_amount'].includes(key)) {
@@ -196,7 +200,7 @@ window.OzonCalculatorHelpContent = (() => {
             d.calculation = rub(v.seller_price) + ' × ' + n(v.total_drr) + ' / 100 = ' + rub(v.advertising_amount);
             d.source = 'Общий ДРР задан вручную в открытой карточке. Выкуп уже учтён в ставке; повторно не применяется.';
             d.dates = priceDates(p, ['seller_price']);
-            d.note = 'Ставка сохраняется при изменении цены и подборе ROI. Правка выкупа или составляющих дневной рекламы возвращает исходный расчёт; правка рекламы на штуку задаёт фиксированную сумму.';
+            d.note = 'Ставка сохраняется при изменении цены и подборе ROI. Правка выкупа или составляющих рекламы возвращает расчёт по недельным данным. Правка рекламы на штуку задаёт фиксированную сумму.';
         } else if (key === 'total_drr') d.note = lines(d.note, 'Введите общий ДРР для локального расчёта рекламы на штуку, чистой прибыли и ROI. Ставка применяется к цене с учётом акции.');
         if (session.changed) d.note = lines(d.note, 'Показан текущий сценарий. Даты относятся к исходным данным; правки не сохраняются в Ozon.');
         if (session.settingsError) d.note = lines(d.note, session.settingsError);
@@ -318,25 +322,30 @@ window.OzonCalculatorHelpContent = (() => {
         const share = known ? locality.local / known : null;
         const value = key === 'volume_l' ? source.volume_l : key === 'total' ? result?.total : result?.inputs[key];
         const manual = Object.hasOwn(session.changed, key);
+        const usesLocality = key === 'forward' || key === 'total';
         const formulas = {
             volume_l: 'Объём упаковки из габаритов товара в Ozon.',
             forward: 'Локальный тариф × доля локальных отправлений + нелокальный тариф × доля нелокальных.',
-            reverse: 'Для обратной перевозки применяется тот же тариф.',
+            reverse: 'Локальный тариф из таблицы по объёму упаковки и цене продавца с учётом акции.',
             handling: '15 ₽ за обработку возврата в ПВЗ. В расчёте на выкуп начисляется с долей возвратов и невыкупов.',
             last_mile: 'Оценка 25 ₽ за доставку до места выдачи на один выкуп.',
             buyout_percent: 'Эффективный выкуп в калькуляторе, пока у новинки нет собственной базы.',
             total: '(Туда + наценка) / доля выкупа + (обратно + обработка) × (1 − доля выкупа) / доля выкупа + до места выдачи + прочие.',
         };
-        const calculation = key === 'forward' && !manual && share !== null && result?.local_tariff != null
+        const calculation = manual && key !== 'volume_l'
+            ? 'Задано вручную: ' + (key === 'buyout_percent' ? pct(session.changed[key]) : rub(session.changed[key]))
+            : key === 'forward' && share !== null && result?.local_tariff != null
             ? rub(result.local_tariff) + ' × ' + pct(share * 100) + ' + ' + rub(result.nonlocal_tariff) + ' × ' + pct((1 - share) * 100) + ' = ' + rub(value)
             : key === 'volume_l' ? n(value) + ' л' : key === 'buyout_percent' ? pct(value) : rub(value);
         return finish({
             title, formula: formulas[key] || '', calculation,
-            source: 'Тарифы из ТЗ. Доли по отправлениям FBO магазина с известным маршрутом.',
-            dates: period(locality.period.start, locality.period.end),
-            note: lines(result?.upper_l != null && 'Верхняя граница объёма: ' + n(result.upper_l) + ' л. Цена продавца ' + (result.up_to_price_limit ? 'до ' + rub(result.price_limit) + ' включительно.' : 'выше ' + rub(result.price_limit) + '.'),
-                locality.covered_days < 30 && 'Подтверждены ' + locality.covered_days + ' из 30 дней.',
-                locality.unknown > 0 && 'Отправлений без известного маршрута: ' + locality.unknown + '.'),
+            source: usesLocality ? 'Тарифная таблица и отправления FBO магазина с известным маршрутом.' : 'Тарифная оценка для новинки.',
+            dates: usesLocality ? period(locality.period.start, locality.period.end) : '',
+            note: lines(result?.upper_l != null && 'Верхняя граница объёма: ' + n(result.upper_l) + ' л.',
+                result?.up_to_price_limit != null && 'Цена продавца ' + (result.up_to_price_limit ? 'до ' + rub(result.price_limit) + ' включительно.' : 'выше ' + rub(result.price_limit) + '.'),
+                key === 'reverse' && 'Доли местных и дальних отправлений применяются к расчёту «Туда».',
+                usesLocality && locality.covered_days < 30 && 'Подтверждены ' + locality.covered_days + ' из 30 дней.',
+                usesLocality && locality.unknown > 0 && 'Отправлений без известного маршрута: ' + locality.unknown + '.'),
         }, value, value == null ? session.helpMessage : '', manual);
     }
 

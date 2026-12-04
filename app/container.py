@@ -53,7 +53,7 @@ from app.dto.google_stock_report import (
 from app.dto.orders import OrderPeriod
 from app.dto.ozon_buyout import OzonBuyoutEvidence
 from app.dto.ozon_economics import OzonProductsQuery
-from app.dto.ozon_logistics import ReturnsFilter
+from app.dto.ozon_logistics import LogisticsEvidence, LogisticsPeriod, ReturnsFilter
 from app.dto.ozon_price_changes import OzonPriceChangeBusyError, OzonPriceChangeEvidence
 from app.dto.ozon_prices import PriceIdentity, PriceValues, WebsiteEvidence
 from app.dto.ozon_promotion_entry import OzonEntryBusyError, OzonEntryEvidence, OzonEntryRefreshedPrices
@@ -82,6 +82,7 @@ from app.infrastructure.ozon_margin_repository import OzonMarginRepository
 from app.infrastructure.ozon_price_changes_repository import OzonPriceChangeRepository
 from app.infrastructure.ozon_promotion_entry_repository import OzonPromotionEntryRepository
 from app.infrastructure.ozon_reports_repository import OzonReportsRepository
+from app.infrastructure.ozon_stock_repository import OzonStockRepository
 from app.infrastructure.ozon_tariff_catalog import CATALOG
 from app.infrastructure.spp_history_repository import SqlAlchemySppHistoryRepository
 from app.infrastructure.stock_repository import SqlAlchemyStockUnitOfWork
@@ -241,10 +242,18 @@ def ozon_logistics_client(resources: "AsyncResources", store: str) -> AsyncLogis
 
 
 def ozon_logistics_service(resources: "AsyncResources", store: str) -> OzonLogisticsService:
+    client = ozon_logistics_client(resources, store)
+
+    async def evidence(period: LogisticsPeriod, articles: tuple[str, ...]) -> LogisticsEvidence:
+        paused = await OzonStockRepository(resources.database).paused_products((store,))
+        return await client.evidence(
+            period, articles, excluded_articles=frozenset(item.article for item in paused)
+        )
+
     return OzonLogisticsService(
         store,
         AsyncLogisticsRepository(resources.database),
-        ozon_logistics_client(resources, store).evidence,
+        evidence,
         lambda: datetime.now(UTC),
     )
 
@@ -266,7 +275,7 @@ def ozon_related_service(resources: "AsyncResources", store: str) -> OzonRelated
     async def models(articles: tuple[str, ...]) -> OzonModelProducts:
         return await resources.ozon_related.load(get_order_credentials(store), articles)
 
-    return OzonRelatedService(lambda: resources.catalog.ozon_products(store), models)
+    return OzonRelatedService(lambda: resources.catalog.ozon_products(store, working_only=True), models)
 
 
 def ozon_promotions_service(resources: "AsyncResources", store: str) -> OzonPromotionsService:
@@ -274,7 +283,7 @@ def ozon_promotions_service(resources: "AsyncResources", store: str) -> OzonProm
     scope = sha256(f"{store}:{credentials.client_id}:{credentials.api_key}".encode()).hexdigest()
     return OzonPromotionsService(
         AsyncPromotionsClient(resources.http, credentials),
-        lambda: resources.catalog.ozon_products(store),
+        lambda: resources.catalog.ozon_products(store, working_only=True),
         resources.ozon_promotions_cache,
         scope,
         lambda: datetime.now(UTC),

@@ -3,7 +3,7 @@ from decimal import DecimalException
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse
 from pydantic import ValidationError
@@ -21,7 +21,7 @@ from app.container import (
     ozon_related_service,
     ozon_tariff_service,
 )
-from app.core.constants import OZON_PROMOTIONS, TIME, HTTPStatus, Marketplace, WebErrorCode
+from app.core.constants import OZON_PROMOTIONS, TIME, HTTPStatus, Marketplace, OzonStockView, WebErrorCode
 from app.core.export_journal import diagnostic
 from app.dto.ozon_cabinet import OzonCabinetRecord, OzonCabinets, OzonCabinetUpdate
 from app.dto.ozon_calculator import (
@@ -76,6 +76,7 @@ from app.ozon.api import OzonApiError
 from app.ozon.tokens import OzonCredentialsNotFoundError
 from app.web.client_page import client_page
 from app.web.dependencies import AsyncResourcesDependency
+from app.web.ozon_product_access import calculator_product, require_working_product
 
 router = APIRouter()
 
@@ -91,6 +92,7 @@ async def entry_preview(
     request: Request, payload: OzonEntryRequest, resources: AsyncResourcesDependency
 ) -> OzonEntryView:
     entry_access(request, payload.store)
+    await require_working_product(resources, payload.store, payload.article)
     try:
         return await ozon_promotion_entry_service(resources, payload.store).preview(
             payload, request.state.user.id, request.state.user.full_name
@@ -124,6 +126,7 @@ async def entry_confirm(
     try:
         service = ozon_promotion_entry_service(resources, store)
         operation = await service.owned(operation_id, request.state.user.id, store)
+        await require_working_product(resources, store, operation.request.article)
         result = await service.begin(operation)
         if result.start:
             resources.spawn(
@@ -156,20 +159,18 @@ async def entry_check(
         ) from None
 
 
-@router.post("/api/unit-economics-1c/ozon/calculator/calculate")
-async def calculator_scenario(request: Request, payload: OzonCalculatorRequest) -> OzonCalculatorValues:
-    require_preview(request.state.user)
+@router.post("/api/unit-economics-1c/ozon/calculator/calculate", dependencies=[Depends(calculator_product)])
+async def calculator_scenario(payload: OzonCalculatorRequest) -> OzonCalculatorValues:
     try:
         return calculate_scenario(payload)
     except (ValueError, DecimalException) as error:
         raise HTTPException(422, WebErrorCode.INVALID_CALCULATOR_SCENARIO) from error
 
 
-@router.post("/api/unit-economics-1c/ozon/calculator/roi")
+@router.post("/api/unit-economics-1c/ozon/calculator/roi", dependencies=[Depends(calculator_product)])
 async def calculator_roi(
-    request: Request, payload: OzonCalculatorRoiRequest, resources: AsyncResourcesDependency
+    payload: OzonCalculatorRoiRequest, resources: AsyncResourcesDependency
 ) -> OzonCalculatorRoiResult:
-    require_preview(request.state.user)
     try:
         return calculate_roi(payload, ozon_tariff_service(resources).calculate)
     except (ValueError, DecimalException) as error:
@@ -178,11 +179,10 @@ async def calculator_roi(
         ) from error
 
 
-@router.post("/api/unit-economics-1c/ozon/calculator/target")
+@router.post("/api/unit-economics-1c/ozon/calculator/target", dependencies=[Depends(calculator_product)])
 async def calculator_target(
-    request: Request, payload: OzonCalculatorTargetRequest, resources: AsyncResourcesDependency
+    payload: OzonCalculatorTargetRequest, resources: AsyncResourcesDependency
 ) -> OzonCalculatorPriceResult:
-    require_preview(request.state.user)
     try:
         return calculate_target(payload, ozon_tariff_service(resources).calculate)
     except (ValueError, DecimalException) as error:
@@ -204,6 +204,7 @@ async def category(
     require_preview(request.state.user)
     if query.store not in accessible_stores(request.state.user, Marketplace.OZON):
         raise HTTPException(403, WebErrorCode.FORBIDDEN)
+    await require_working_product(resources, query.store, query.article)
     try:
         return await ozon_tariff_service(resources, query.store).category(query.article)
     except (OzonApiError, OzonCredentialsNotFoundError, ValueError):
@@ -224,6 +225,7 @@ async def related_products(
     require_preview(request.state.user)
     if query.store not in accessible_stores(request.state.user, Marketplace.OZON):
         raise HTTPException(403, WebErrorCode.FORBIDDEN)
+    await require_working_product(resources, query.store, query.article)
     try:
         return await ozon_related_service(resources, query.store).related(query.article)
     except LookupError:
@@ -252,6 +254,7 @@ async def product_promotions(
     require_preview(request.state.user)
     if query.store not in accessible_stores(request.state.user, Marketplace.OZON):
         raise HTTPException(HTTPStatus.FORBIDDEN, WebErrorCode.FORBIDDEN)
+    await require_working_product(resources, query.store, query.article)
     try:
         return await ozon_promotions_service(resources, query.store).promotions(query.article)
     except LookupError:
@@ -271,11 +274,10 @@ async def product_promotions(
         raise HTTPException(HTTPStatus.BAD_GATEWAY, WebErrorCode.OZON_PROMOTIONS_UNAVAILABLE) from None
 
 
-@router.post("/api/unit-economics-1c/ozon/promotions/calculate")
+@router.post("/api/unit-economics-1c/ozon/promotions/calculate", dependencies=[Depends(calculator_product)])
 async def promotion_scenario(
-    request: Request, payload: OzonPromotionCalculationRequest, resources: AsyncResourcesDependency
+    payload: OzonPromotionCalculationRequest, resources: AsyncResourcesDependency
 ) -> OzonPromotionCalculation:
-    require_preview(request.state.user)
     try:
         settings = await OzonCabinetRepository(resources.database).boost_settings()
         return calculate_promotion(payload, ozon_tariff_service(resources).calculate, settings.values)
@@ -343,10 +345,12 @@ async def logistics_tariffs(request: Request) -> LogisticsTariffOptions:
 
 
 @router.get("/api/unit-economics-1c/ozon/catalog")
-async def catalog(request: Request, resources: AsyncResourcesDependency) -> OzonCatalog:
+async def catalog(
+    request: Request, resources: AsyncResourcesDependency, stock: OzonStockView = OzonStockView.WORKING
+) -> OzonCatalog:
     require_preview(request.state.user)
     stores = accessible_stores(request.state.user, Marketplace.OZON)
-    return await OzonEconomicsRepository(resources.database).catalog(stores)
+    return await OzonEconomicsRepository(resources.database).catalog(stores, stock_view=stock)
 
 
 @router.get("/api/unit-economics-1c/ozon/metrics")
@@ -362,6 +366,7 @@ async def table_metrics(
         resolved,
         datetime.now(TIME.moscow_timezone).date() - timedelta(days=1),
         bool(query.date_from),
+        stock_view=query.stock,
     )
 
 
@@ -377,6 +382,7 @@ async def products(
         query.query(stores),
         datetime.now(TIME.moscow_timezone).date() - timedelta(days=1),
         bool(query.date_from),
+        stock_view=query.stock,
     )
     await run_in_threadpool(_journal_product_issues, result.products)
     if query.article:
@@ -423,11 +429,10 @@ async def page(
     return HTMLResponse(client_page("economics/shared/dashboard.html"))
 
 
-@router.post("/api/unit-economics-1c/ozon/prices/calculate")
+@router.post("/api/unit-economics-1c/ozon/prices/calculate", dependencies=[Depends(calculator_product)])
 async def calculate_prices(
-    request: Request, payload: OzonPriceCalculationRequest, resources: AsyncResourcesDependency
+    payload: OzonPriceCalculationRequest, resources: AsyncResourcesDependency
 ) -> OzonPriceCalculation:
-    require_preview(request.state.user)
     try:
         return ozon_tariff_service(resources).calculate(payload)
     except ValueError as error:

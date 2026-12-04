@@ -120,6 +120,7 @@ class StockStoreData(DtoModel):
     ready: bool
     schemes: tuple[str, ...]
     fulfillments: tuple[str, ...]
+    outbound_fulfillments: tuple[str, ...] = ()
     items: tuple[StockProduct, ...]
     totals: dict[str, int]
 

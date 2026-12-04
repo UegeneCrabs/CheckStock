@@ -15,9 +15,10 @@ from app.repositories import yandex_economics as repository
 from app.repositories.stock_history import get_products_with_stock_history
 from app.yandex import economics
 from app.yandex import economics_shared as shared
+from app.yandex.advertising_metrics import total_offer_basis
 from app.yandex.economics_calculation import VERSION, aggregate, calculate
 from app.yandex.economics_days import resolve_day, resolve_period
-from app.yandex.order_basis import drr_percent, net_amount
+from app.yandex.order_basis import net_amount
 
 
 def permitted(manager, user):
@@ -330,12 +331,14 @@ def load_rows(
             "stock_average_daily_orders": stock["average_daily_orders"],
             **{key: ad.get(key) for key in ("impressions", "clicks", "ctr", "cpc")},
             "advertising_spend": spend,
-            "advertising_per_unit": round(spend / bought, 2)
-            if bought and spend is not None
-            else 0.0
-            if spend == 0
-            else None,
-            "drr": drr_percent(spend, expected_amount),
+            "advertising_per_unit": round(ad["per_delivery"], 2) if ad.get("per_delivery") is not None else None,
+            "drr": ad["drr"],
+            "advertising_drr": {
+                key: ad.get(key) for key in (
+                    "sales_spend", "sales_revenue", "sales_drr",
+                    "impression_spend", "impressions_order_basis", "impressions_drr",
+                )
+            },
             "margin": period["margin"],
             "purchase_value": period["purchase_value"],
             "roi": period["roi"],
@@ -375,8 +378,6 @@ def load_rows(
                 ]
             },
         }
-        if not order_days or (expected_amount is None and spend != 0):
-            row["drr"] = None
         rows.append(row)
     return sorted(
         rows,
@@ -406,7 +407,9 @@ def totals(rows):
     from app.economics.reporting import _unit_profit_report_totals
 
     result = _unit_profit_report_totals(rows)
-    result["drr"] = drr_percent(result["advertising_spend"], result["expected_buyout_amount"])
+    ad_basis = total_offer_basis(row.get("advertising_drr", {}) for row in rows)
+    result["drr"] = ad_basis.get("drr")
+    result["advertising_drr"] = ad_basis
     for keys in (
         (
             "orders_count",
@@ -422,12 +425,6 @@ def totals(rows):
         if rows and all(row.get(keys[0]) is None for row in rows):
             for key in keys:
                 result[key] = None
-    if (
-        result["orders_amount"] is None
-        or result["advertising_spend"] is None
-        or any(row.get("orders_amount") and row.get("expected_buyout_amount") is None for row in rows)
-    ):
-        result["drr"] = None
     result["orders_missing_days"] = sorted(
         {day for row in rows for day in row.get("orders_missing_days", [])}
     )

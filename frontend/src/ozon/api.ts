@@ -16,6 +16,7 @@ export interface Product extends Identity {
   image_url: string | null
   mp_sku: string | null
   mp_product_id: string | null
+  stock_paused: boolean
 }
 export interface Coverage {
   days: number
@@ -85,6 +86,7 @@ export interface Metrics extends Identity {
   stock: Stock
   data_issues: {code: string; source: string | null; field: string | null; detail: string | null}[]
   period_issues: string[]
+  calculation_incomplete: boolean
 }
 export interface DashboardMetrics {
   products: Metrics[]
@@ -98,15 +100,34 @@ export interface Store { slug: string; name: string; marketplaces: string[] }
 export interface Context { economics_preview: boolean; stores: Store[] }
 export interface Comment extends Identity { text: string }
 export type PriceField = 'base_price' | 'seller_price' | 'black_price' | 'green_price'
+interface CalculatorAdvertisingWeek {
+  period: {start: string; end: string}
+  missing_dates: string[]
+  partial_dates: string[]
+}
+interface CalculatorMetrics {
+  orders_count: number | null
+  turnover: Amount | null
+  buyout_percent: number | null
+  total_drr: Amount | null
+  other_drr: Amount | null
+  click_spend: Amount | null
+  order_spend: Amount | null
+  other_spend: Amount | null
+  advertising_week: CalculatorAdvertisingWeek | null
+  other_breakdown: object[]
+  clicks: {drr: number | null}
+  orders: {drr: number | null}
+}
 export interface Detail extends Product, Omit<Metrics, 'period_issues'> {
   price: Record<PriceField, {amount: Amount | null; currency: string | null; stale: boolean; state: string; received_at: string | null}>
   details: {purchase_cost: number | null; fulfillment_cost: number | null; team_commission_percent: number | null; source_sheet_title: string | null; source_row: number | null; source_synced_at: string | null}
   commission: {amount: Amount | null; percent: Amount | null}
   cabinet: {expenses: Record<string, Amount | null>; target_drr_percent: number; target_roi_percent: number} | null
-  calculator: {orders_count: number | null; turnover: Amount | null; buyout_percent: number | null; click_spend: Amount | null; order_spend: Amount | null; other_spend: Amount | null; advertising_week: object | null; other_breakdown: object[]; clicks: {drr: number | null}; orders: {drr: number | null}} | null
+  calculator: CalculatorMetrics | null
   logistics: {snapshot: {inputs: MarginInputs; actual_per_unit: Amount | null; modeled_per_unit: Amount | null} | null; stale: boolean}
   storage: {snapshot: {per_unit: Amount | null} | null; stale: boolean}
-  new_product_costs: object | null
+  new_product_costs: {logistics: {volume_l: Amount | null} | null} | null
 }
 export interface Operation {
   id: string
@@ -156,7 +177,8 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
     409: 'Данные изменились. Получите актуальные значения и повторите действие.',
     422: 'Проверьте введённые данные.',
   }[response.status] ?? 'Не удалось выполнить запрос. Повторите попытку.'
-  throw new ApiError(response.status, code, message)
+  throw new ApiError(response.status, code, code === 'ozon_product_no_stock'
+    ? 'Работа с товаром приостановлена до появления остатка.' : message)
 }
 
 export function write<T>(path: string, body?: object, method = 'POST') {

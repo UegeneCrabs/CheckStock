@@ -35,6 +35,7 @@
 
 - [Складская схема StarUML: 28 таблиц с русскими названиями и полями](stock-schema.mdj) — открыть через File → Open; [структура SQLite без данных](stock-schema.sql).
 - [Атомарность складских операций и повторы запросов](f03-stock-transactions.md)
+- [ФФ «ДЕТСКИЙ МИР» и «АВИТО»: только поступления](f03-stock-transactions.md#фф-только-для-поступлений)
 - [Поставки на склады маркетплейсов](inbound-supplies.md)
 - [Поставки FBO: выбор одного ФФ, проверка остатков и ручное проведение](fbo-stock-movements.md)
 - [Табло поставок и серверная отметка «Поставлена на сток»](supply-arrivals.md)
@@ -79,6 +80,7 @@
 - [Производительность чтения юнит-экономики и отчётов](economics-performance.md)
 - [Полнота расчёта экономики WB, Ozon и Яндекс Маркета](f05-economics-completeness.md)
 - [Нулевые и неизвестные остатки Ozon в экономике](f05-economics-completeness.md#ozon)
+- [Приостановка товаров Ozon с нулевым остатком](f05-economics-completeness.md#приостановка-товаров-ozon-с-нулевым-остатком)
 - [Дневные снимки экономики WB, Ozon и ЯМ](daily-economics-calendar.md)
 - [Юнит-экономика Яндекс Маркета](unit-economics-yandex.md)
 - [Общие комментарии в юнит-экономике WB, Яндекс Маркета и Ozon](unit-economics-comments.md)
@@ -87,7 +89,7 @@
 - [Доступы к кабинетам Яндекс Маркета](yandex-access.md)
 - [Цены витрины Яндекс Маркета](yandex-storefront-prices.md)
 - [Цены WB Кошелька](wb-wallet-prices.md)
-- [Выкуп и ДРР Ozon: период кабинета, возвраты и сегодняшний калькулятор](ozon-buyout.md)
+- [Выкуп и ДРР Ozon: период кабинета, возвраты и недельный калькулятор](ozon-buyout.md)
 - [Реклама Ozon: обновления каждые 30 минут, привязка SKU, догрузка пропусков и лимиты API](ozon-performance-api.md)
 - [Общие лимиты Seller и Performance API Ozon: Retry-After, частота, квоты ИП/ООО, очереди и восстановление](ozon-api-limits.md)
 

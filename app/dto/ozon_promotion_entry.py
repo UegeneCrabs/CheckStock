@@ -5,7 +5,7 @@ from uuid import UUID
 
 from pydantic import Field, StrictBool
 
-from app.core.constants import OZON_PRICES, OZON_PROMOTIONS, OZON_SCENARIO, OzonEntryIssue, OzonEntryState
+from app.core.constants import OZON_PROMOTIONS, OZON_SCENARIO, OzonEntryIssue, OzonEntryState
 from app.dto.common import DtoModel
 from app.dto.ozon_calculator import OzonCalculatorValues
 from app.dto.ozon_commissions import OzonCommissionData
@@ -53,17 +53,6 @@ class OzonEntryIdentity(OzonPayload):
 
 class OzonEntryIdentities(OzonPayload):
     items: tuple[OzonEntryIdentity, ...]
-
-
-class OzonEntryPriceFilter(DtoModel):
-    offer_id: tuple[str, ...]
-    visibility: str = OZON_PRICES.visibility
-
-
-class OzonEntryPriceRequest(DtoModel):
-    filter: OzonEntryPriceFilter
-    limit: int = OZON_PROMOTIONS.page_size
-    cursor: str = ""
 
 
 class OzonEntryProductUpdate(DtoModel):

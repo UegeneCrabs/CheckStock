@@ -2,9 +2,10 @@
 
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta
+from typing import Any
 
 from app import db
-from app.core.constants import InboundAvailability
+from app.core.constants import OZON_STOCK_SOURCE, InboundAvailability
 from app.core.domain import MOSCOW_TIMEZONE
 from app.core.stores import STORES
 from app.dto.inbound_supplies import InboundSnapshot
@@ -28,10 +29,12 @@ def load_products(
     *,
     inbound_snapshots: Mapping[str, InboundSnapshot] | None = None,
     include_legacy_metrics: bool = True,
-) -> list[dict]:
+    paused: frozenset[tuple[str, str]] = frozenset(),
+    included: frozenset[tuple[str, str]] | None = None,
+) -> list[dict[str, Any]]:
     period_to = period_to or datetime.now(MOSCOW_TIMEZONE).date() - timedelta(days=1)
     period_from = period_from or period_to - timedelta(days=6)
-    products: list[dict] = []
+    products: list[dict[str, Any]] = []
     health = unit_economics_data_errors.source_states(store_slugs, MARKETPLACE)
     source_values = unit_economics_repository.get_ozon_source_values(store_slugs)
     turnover, turnover_errors = (
@@ -64,6 +67,15 @@ def load_products(
     }
     for slug in store_slugs:
         catalog = db.get_catalog_items(slug, MARKETPLACE)
+        working_catalog = [
+            item
+            for item in catalog
+            if (not article or item["article"] == article)
+            and (slug, item["article"]) not in paused
+            and (included is None or (slug, item["article"]) in included)
+        ]
+        if not working_catalog:
+            continue
         stocks = {row["article"]: row for row in db.get_stock_items(slug, MARKETPLACE)}
         reputation = ozon_reputation.get_store(slug)
         inbound = (
@@ -71,12 +83,10 @@ def load_products(
             if inbound_snapshots is not None
             else stock_sheet_inbound.load(slug, MARKETPLACE, catalog)
         )
-        stock_source = health.get(slug, {}).get("stocks") or {}
+        stock_source = health.get(slug, {}).get(OZON_STOCK_SOURCE) or {}
         source_error = (health.get(slug, {}).get("unit_economics_1c_source") or {}).get("error")
-        for item in catalog:
+        for item in working_catalog:
             sku = str(item["article"])
-            if article and sku != article:
-                continue
             stock = stocks.get(sku)
             quantities = stock_quantities(
                 OzonStockEvidence.model_validate(

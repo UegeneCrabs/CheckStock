@@ -260,8 +260,8 @@ window.OzonLogisticsUI = (() => {
         else if (!source.volume_l) notes.push('Нет объёма упаковки.');
         else if (result?.up_to_price_limit != null && result.upper_l == null) notes.push('Объём вне таблицы тарифов.');
         else if (result?.up_to_price_limit == null) notes.push('Нужна цена продавца.');
-        if (!pending && !error && !source.locality.local && !source.locality.nonlocal_count) notes.push('Нет отправлений FBO с известным маршрутом.');
-        if (!pending && !error && (source.locality.local || source.locality.nonlocal_count) && (source.locality.covered_days < 30 || source.locality.unknown > 0)) notes.push('Доли рассчитаны по доступным отправлениям FBO.');
+        if (!pending && !error && result?.inputs.forward == null && !source.locality.local && !source.locality.nonlocal_count) notes.push('Для расчёта «Туда» нужны отправления FBO с известным маршрутом.');
+        if (!pending && !error && (source.locality.local || source.locality.nonlocal_count) && (source.locality.covered_days < 30 || source.locality.unknown > 0)) notes.push('Доли для расчёта «Туда» определены по доступным отправлениям FBO.');
         if (!pending && !error && result?.total == null && result?.inputs.forward != null && !(Number(result.inputs.buyout_percent) > 0)) notes.push('Для расчёта на один выкуп нужен выкуп больше 0%.');
         updateNote(session, notes.join(' '));
     }

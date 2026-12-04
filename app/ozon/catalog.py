@@ -3,8 +3,11 @@ from datetime import UTC, datetime
 from app import db
 from app.core.logging_config import log_tags, tagged_logger
 from app.core.stores import STORES
+from app.infrastructure.database import database_for_path
+from app.infrastructure.ozon_stock_repository import catalog_stock_exclusions
 from app.ozon import api as ozon_api
 from app.ozon import tokens as ozon_tokens
+from app.repositories import core
 
 logger = tagged_logger(__name__, "ozon", "catalog")
 
@@ -48,9 +51,18 @@ def sync_store(store_slug: str) -> dict:
     if not listing:
         return {"total": 0, "added": 0, "updated": 0, "removed": 0, "service": 0, "no_barcode": 0}
 
-    product_ids = [
-        row.get("product_id") or row.get("id") for row in listing if row.get("product_id") or row.get("id")
-    ]
+    paused = catalog_stock_exclusions(database_for_path(core.DB_PATH), store_slug)
+    retained: set[str] = set()
+    product_ids: list[int] = []
+    for row in listing:
+        product_id = row.get("product_id") or row.get("id")
+        if not product_id:
+            continue
+        article = str(row.get("offer_id") or "").strip()
+        if (article, str(product_id)) in paused:
+            retained.add(article)
+        else:
+            product_ids.append(int(product_id))
     raw = ozon_api.get_product_info(client_id, api_key, product_ids)
 
     items = []
@@ -85,10 +97,12 @@ def sync_store(store_slug: str) -> dict:
         )
 
     with db.WRITE_LOCK:
-        result = db.replace_catalog(store_slug, MARKETPLACE, items, _now())
+        result = db.replace_catalog(
+            store_slug, MARKETPLACE, items, _now(), retained_articles=frozenset(retained)
+        )
 
     report = {
-        "total": len(items),
+        "total": len(items) + len(retained),
         "service": service,
         "no_barcode": no_barcode,
         **result,

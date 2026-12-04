@@ -56,6 +56,7 @@ def get_stock_items(
     schemes: tuple[str, ...] | None = None,
     *,
     article: str | None = None,
+    include_yandex_sellable: bool = False,
 ) -> list[dict]:
 
     schemes = tuple(schemes or ("fbs", "rfbs", "fbo"))
@@ -73,6 +74,32 @@ def get_stock_items(
             f" AND {alias}.marketplace = ? AND {alias}.scheme = ?"
         )
         params.extend([marketplace, scheme])
+
+    article_filter = " AND article=?" if article is not None else ""
+    if include_yandex_sellable and marketplace == "YANDEX MARKET":
+        # Older warehouse rows contain only the physical quantity. A positive
+        # marketplace quantity without matching warehouse coverage is unknown.
+        for scheme in ("fbs", "fbo"):
+            if scheme not in schemes:
+                continue
+            alias = f"available_{scheme}"
+            physical = f"s{schemes.index(scheme)}.quantity"
+            columns.append(
+                f"CASE WHEN {alias}.unknown_count = 0 AND "
+                f"{alias}.physical = COALESCE({physical}, 0) THEN {alias}.available "
+                f"WHEN {alias}.article IS NULL AND {physical} IS NULL THEN 0 END AS {scheme}_sellable"
+            )
+            joins.append(
+                f"""LEFT JOIN (
+                    SELECT article, SUM(quantity) AS physical, SUM(available_for_order) AS available,
+                           COUNT(*) - COUNT(available_for_order) AS unknown_count
+                    FROM mp_warehouse_stock WHERE store_slug=? AND marketplace=? AND scheme=?{article_filter}
+                    GROUP BY article
+                ) {alias} ON {alias}.article=si.article"""
+            )
+            params.extend([store_slug, marketplace, scheme])
+            if article is not None:
+                params.append(article)
 
     params.append(marketplace)
     params.extend([store_slug, marketplace])
@@ -145,12 +172,18 @@ def replace_catalog(
     items: list[dict],
     updated_at: str,
     force_remove_articles: set[str] | None = None,
+    *,
+    retained_articles: frozenset[str] = frozenset(),
 ) -> dict:
     with get_connection() as conn:
-        return _replace_catalog(conn, store_slug, marketplace, items, updated_at, force_remove_articles)
+        return _replace_catalog(
+            conn, store_slug, marketplace, items, updated_at, force_remove_articles, retained_articles
+        )
 
 
-def _replace_catalog(conn, store_slug, marketplace, items, updated_at, force_remove_articles):
+def _replace_catalog(
+    conn, store_slug, marketplace, items, updated_at, force_remove_articles, retained_articles
+):
 
     yandex_active = yandex_assortment.load_active_products() if marketplace == "YANDEX MARKET" else None
     protected = articles_with_own_stock(store_slug, marketplace, conn)
@@ -230,8 +263,9 @@ def _replace_catalog(conn, store_slug, marketplace, items, updated_at, force_rem
     reconciled = reconcile_renames(conn, store_slug, marketplace, existing, items, updated_at)
     protected -= reconciled
     forced_missing = missing & forced
-    kept = sorted((missing & protected) - forced_missing)
-    gone = sorted((missing - protected) | forced_missing)
+    preserved = protected | retained_articles
+    kept = sorted((missing & preserved) - forced_missing)
+    gone = sorted((missing - preserved) | forced_missing)
 
     for article in gone:
         conn.execute(

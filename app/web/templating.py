@@ -116,6 +116,7 @@ def render_page(
         "unit_1c_reports",
         "unit_1c_spp_report",
         "unit_1c_yandex_spp_report",
+        "unit_1c_yandex_advertising_report",
         "unit_1c_rating_report",
         "unit_1c_target_price",
         "unit_1c_reports_yandex",
@@ -141,6 +142,7 @@ def render_page(
         "unit_1c_reports": ("wb", "WB", "Wildberries"),
         "unit_1c_spp_report": ("wb", "WB", "Wildberries"),
         "unit_1c_yandex_spp_report": ("ym", "Я", "Яндекс Маркет"),
+        "unit_1c_yandex_advertising_report": ("ym", "Я", "Яндекс Маркет"),
         "unit_1c_rating_report": ("wb", "WB", "Wildberries"),
         "unit_1c_target_price": ("wb", "WB", "Wildberries"),
         "unit_1c_reports_yandex": ("ym", "Я", "Яндекс Маркет"),
@@ -219,6 +221,10 @@ def render_page(
         unit_1c_reports_hidden=hidden(visible[SectionName.REPORT_UNIT_PROFIT]),
         unit_1c_spp_report_hidden=hidden(visible[SectionName.REPORT_SPP]),
         unit_1c_yandex_spp_report_hidden=hidden(visible[SectionName.REPORT_SPP_YANDEX]),
+        unit_1c_yandex_advertising_report_active="active"
+        if active == "unit_1c_yandex_advertising_report"
+        else "",
+        unit_1c_yandex_advertising_report_hidden=hidden(visible[SectionName.REPORT_ADVERTISING_YANDEX]),
         unit_1c_rating_report_hidden=hidden(visible[SectionName.REPORT_RATING]),
         unit_1c_target_price_hidden=hidden(visible[SectionName.REPORT_TARGET_PRICE]),
         admin_link=admin_link,

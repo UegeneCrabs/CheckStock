@@ -146,7 +146,7 @@ window.CheckStockOperations.initBlock('отгрузка', 'sh-status', function 
                 if (!res.ok || !res.data.ok) {
                     rows.showServerMessage('Ошибка: ' + (res.data.error === 'fbo_manual_disabled'
                         ? 'Для поставки FBO выберите ФФ и нажмите «Провести» в «Движении товаров».'
-                        : res.data.error || 'не удалось отгрузить'), true);
+                        : window.CheckStockOperations.errorMessage(res.data.error, 'не удалось отгрузить')), true);
                     return;
                 }
                 var list = res.data.results || [];

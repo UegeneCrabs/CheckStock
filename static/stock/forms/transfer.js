@@ -90,7 +90,7 @@ window.CheckStockOperations.initBlock('перемещение', 'mv-status', fun
             })
             .then(function (res) {
                 if (!res.ok || !res.data.ok) {
-                    rows.showServerMessage('Ошибка: ' + (res.data.error || 'не удалось переместить'), true);
+                    rows.showServerMessage('Ошибка: ' + window.CheckStockOperations.errorMessage(res.data.error, 'не удалось переместить'), true);
                     return;
                 }
                 var list = res.data.results || [];

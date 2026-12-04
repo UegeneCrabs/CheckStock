@@ -12,6 +12,18 @@ class StockTransitKind(StrEnum):
     FBO_SHIPMENT = "fbo_shipment"
 
 
+class StockErrorCode(StrEnum):
+    INBOUND_ONLY_FULFILLMENT = "stock_fulfillment_inbound_only"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class FulfillmentPolicyConfig:
+    inbound_only: tuple[str, ...] = ("ДЕТСКИЙ МИР", "АВИТО")
+
+
+FULFILLMENT_POLICY: Final = FulfillmentPolicyConfig()
+
+
 class FboStockState(StrEnum):
     PENDING = "pending"
     ACTIVE = "active"
@@ -36,6 +48,7 @@ class FboStockAction(StrEnum):
 
 
 class FboStockErrorCode(StrEnum):
+    INBOUND_ONLY_FULFILLMENT = StockErrorCode.INBOUND_ONLY_FULFILLMENT
     INVALID_FULFILLMENT = "fbo_invalid_fulfillment"
     FULFILLMENT_REQUIRED = "fbo_fulfillment_required"
     FULFILLMENT_LOCKED = "fbo_fulfillment_locked"
@@ -217,6 +230,28 @@ class Marketplace(StrEnum):
 class OrderScheme(StrEnum):
     FBO = "fbo"
     FBS = "fbs"
+
+
+class OzonStockScheme(StrEnum):
+    FBO = "fbo"
+    FBS = "fbs"
+    RFBS = "rfbs"
+
+
+class OzonProductWorkState(StrEnum):
+    ACTIVE = "active"
+    NO_STOCK = "no_stock"
+    NOT_FOUND = "not_found"
+
+
+class OzonStockView(StrEnum):
+    WORKING = "working"
+    IN_STOCK = "in_stock"
+    ALL = "all"
+    OUT_OF_STOCK = "out_of_stock"
+
+
+OZON_STOCK_SOURCE: Final = "stocks"
 
 
 class OrderSyncStage(StrEnum):
@@ -949,6 +984,70 @@ class OzonCabinetConfig:
 
 
 OZON_CABINET: Final = OzonCabinetConfig()
+
+
+class OzonBuyoutStage(StrEnum):
+    PRODUCT_PRIMARY = "product_primary"
+    PRODUCT_BACKUP = "product_backup"
+    CATEGORY_PRIMARY = "category_primary"
+    CATEGORY_BACKUP = "category_backup"
+    CABINET_DEFAULT = "cabinet_default"
+    MISSING = "missing"
+
+
+class OzonCancellationStage(StrEnum):
+    BEFORE_DELIVERY = "before_delivery"
+    AFTER_HANDOFF = "after_handoff"
+    UNKNOWN = "unknown"
+
+
+class OzonCancellationEvidence(StrEnum):
+    VERIFIED_EVENT = "verified_event"
+    FBS_MARKER_AND_ACCEPTANCE = "fbs_marker_and_acceptance"
+    FBS_MARKER_AND_RETURN = "fbs_marker_and_return"
+    FBS_MARKER_UNCONFIRMED = "fbs_marker_unconfirmed"
+    ABSENT = "absent"
+
+
+class OzonUnifiedBuyoutIssue(StrEnum):
+    ORDER_DAYS_MISSING = "order_days_missing"
+    ORDER_CONFLICT = "order_conflict"
+    CANCELLATION_STAGE_UNKNOWN = "cancellation_stage_unknown"
+    RETURNS_INCOMPLETE = "returns_incomplete"
+    RETURN_UNMATCHED = "return_unmatched"
+    RETURN_CONFLICT = "return_conflict"
+    RETURNS_EXCEED_DELIVERED = "returns_exceed_delivered"
+    CATEGORIES_INCOMPLETE = "categories_incomplete"
+    CATEGORY_UNKNOWN = "category_unknown"
+    MINIMUM_DELIVERIES = "minimum_deliveries"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OzonUnifiedBuyoutConfig:
+    formula_version: int = 3
+    backup_period_days: int = 60
+    minimum_delivered_units: int = 10
+    file_format_version: int = 1
+    capture_interval: float = 0.8
+    cancellation_return_type: str = "Cancellation"
+    in_transit_statuses: frozenset[str] = frozenset(
+        {
+            "acceptance_in_progress",
+            "arbitration",
+            "awaiting_approve",
+            "awaiting_deliver",
+            "awaiting_packaging",
+            "awaiting_passport_data",
+            "awaiting_registration",
+            "client_arbitration",
+            "delivering",
+            "driver_pickup",
+            "sent_by_seller",
+        }
+    )
+
+
+OZON_UNIFIED_BUYOUT: Final = OzonUnifiedBuyoutConfig()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -2361,6 +2460,7 @@ class WebErrorCode(StrEnum):
     INVALID_PRICE_CALCULATION = "invalid_price_calculation"
     INVALID_CALCULATOR_SCENARIO = "invalid_calculator_scenario"
     OZON_CATEGORY_UNAVAILABLE = "ozon_category_unavailable"
+    OZON_PRODUCT_NO_STOCK = "ozon_product_no_stock"
     OZON_RELATED_UNAVAILABLE = "ozon_related_unavailable"
     OZON_PROMOTIONS_UNAVAILABLE = "ozon_promotions_unavailable"
     OZON_PROMOTIONS_ACCESS_DENIED = "ozon_promotions_access_denied"

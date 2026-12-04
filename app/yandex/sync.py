@@ -168,7 +168,7 @@ def sync_store(store_slug: str) -> int:
                 continue
 
             stock = ya_api.warehouse_stock_quantities(row["stocks"])
-            if max(stock.on_hand, stock.available_for_order, stock.reserved) <= 0:
+            if max(stock.on_hand, stock.available_for_order or 0, stock.reserved or 0) <= 0:
                 continue
 
             if stock.on_hand > 0:
