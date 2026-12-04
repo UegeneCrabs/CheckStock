@@ -6,8 +6,8 @@ from uuid import UUID
 from pydantic import AwareDatetime, Field, StrictBool
 
 from app.core.constants import (
-    OZON_PRICES,
     OZON_PRICE_CHANGES,
+    OZON_PRICES,
     OZON_SCENARIO,
     OzonPriceChangeIssue,
     OzonPriceChangeState,
