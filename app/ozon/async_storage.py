@@ -110,7 +110,13 @@ class AsyncStorageClient(AsyncSellerApi):
                         if product.commission is None:
                             continue
                         amount = product.commission.sale_amount
-                        if amount.currency != OZON_STORAGE.currency or not product.sku or amount.amount == 0:
+                        if (
+                            amount.currency != OZON_STORAGE.currency
+                            or not product.sku
+                            or amount.amount == 0
+                            or product.quantity is None
+                            or product.quantity <= 0
+                        ):
                             raise ValueError("Ambiguous storage realization quantity")
                         target = sold if amount.amount > 0 else returned
                         target[day, product.sku] += product.quantity

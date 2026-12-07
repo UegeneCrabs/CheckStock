@@ -1,12 +1,30 @@
 from datetime import date, datetime, timedelta
-from typing import Self
+from decimal import Decimal, InvalidOperation
+from typing import Annotated, Self
 
-from pydantic import Field, model_validator
+from pydantic import BeforeValidator, Field, model_validator
 
 from app.core.constants import OZON_STORAGE, OzonStorageState
 from app.dto.common import DtoModel
 from app.dto.ozon_logistics import LogisticsAccrued, Money
-from app.dto.ozon_orders import Identifier, OzonPayload, Quantity
+from app.dto.ozon_orders import Identifier, OzonPayload
+
+
+def storage_quantity(value: object) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        raise ValueError("expected a non-negative integer quantity")
+    try:
+        number = Decimal(str(value))
+    except InvalidOperation:
+        raise ValueError("invalid quantity") from None
+    if not number.is_finite() or number < 0 or number != number.to_integral_value():
+        raise ValueError("expected a non-negative integer quantity")
+    return int(number)
+
+
+StorageQuantity = Annotated[int | None, BeforeValidator(storage_quantity)]
 
 
 class StoragePeriod(DtoModel):
@@ -79,7 +97,7 @@ class StorageSaleCommission(OzonPayload):
 
 class StorageSaleProduct(OzonPayload):
     sku: Identifier
-    quantity: Quantity
+    quantity: StorageQuantity = None
     commission: StorageSaleCommission | None = None
 
 
