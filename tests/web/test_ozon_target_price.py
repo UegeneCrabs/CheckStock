@@ -863,7 +863,7 @@ class TargetPriceTests(unittest.IsolatedAsyncioTestCase):
 
     # Тест-кейс: записывающий процесс не имеет доступа к памяти читающего процесса.
     async def test_external_writer(self):
-        """Тест-кейс: PUT-репозиторий в независимом процессе. Следующий GET видит новую цель."""
+        """Тест-кейс: PUT-репозиторий в независимом процессе. Новую цель публикует фоновая сборка."""
         # Given
         self.assertEqual((await self.get()).json()["rows"][0]["target_roi"], 25)
         command = "import asyncio;from tests.web.test_ozon_target_price import change_in_other_process;asyncio.run(change_in_other_process(),loop_factory=asyncio.SelectorEventLoop)"
@@ -876,6 +876,8 @@ class TargetPriceTests(unittest.IsolatedAsyncioTestCase):
             env=os.environ | {"TARGET_TEST_CHILD_DB": self.database_url},
         )
         # Then
+        self.assertEqual((await self.get()).json()["rows"][0]["target_roi"], 25)
+        await self.cache._refresh_reports()
         self.assertEqual((await self.get()).json()["rows"][0]["target_roi"], 48)
 
     # Тест-кейс: общий слот занят, квота исчерпана, кеш отключён.
@@ -904,7 +906,7 @@ class TargetPriceTests(unittest.IsolatedAsyncioTestCase):
 
     # Тест-кейс: изменения реальных финансовых входов и сигнал успешной выгрузки.
     async def test_source_revisions(self):
-        """Тест-кейс: настройка кабинета и публикация цен. Следующее чтение использует новые значения."""
+        """Тест-кейс: настройка кабинета и публикация цен. Новые значения видны после пересборки."""
         # Given
         original = (await self.get()).json()["rows"][0]
         repo = OzonCabinetRepository(self.db)
@@ -931,6 +933,7 @@ class TargetPriceTests(unittest.IsolatedAsyncioTestCase):
                     change=OzonCabinetUpdate(revision=revision, **change),
                 )
             )
+            await self.cache._refresh_reports()
             row = (await self.get()).json()["rows"][0]
             self.assertEqual(row["weekly"]["buyout_percent"], 50)
         # Then
@@ -969,6 +972,7 @@ class TargetPriceTests(unittest.IsolatedAsyncioTestCase):
                     updated_at=self.now.isoformat(),
                 )
             )
+        await self.cache._refresh_reports()
         updated = (await self.get()).json()["rows"][0]
         self.assertEqual(updated["current_price"], 1600)
         self.assertEqual(Decimal(updated["source_values"]["commission_amount"]), 240)
@@ -1016,7 +1020,9 @@ class TargetPriceTests(unittest.IsolatedAsyncioTestCase):
             replace(OZON_NEW_PRODUCT_LOGISTICS, last_mile_estimate=Decimal(45)),
         ):
             self.assertEqual((await self.get()).json()["rows"][0], row)
-            tick.return_value += self.cache.target_cache.limits.ttl + 1
+            tick.return_value += self.cache.refresh_seconds + 1
+            self.assertEqual((await self.get()).json()["rows"][0], row)
+            await self.cache._refresh_reports()
             adjusted = (await self.get()).json()["rows"][0]
         # Then
         self.assertGreater(adjusted["target_price"], row["target_price"])

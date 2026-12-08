@@ -64,7 +64,9 @@ export function Photo({src, className, name}: {src?: string | null; className: s
     : <span aria-label="Нет фотографии">{name?.slice(0, 1).toLocaleUpperCase('ru') || '—'}</span>}</span>
 }
 
-export function Copy({text, label, className = 'ue1c-copy-value'}: {text: string; label: string; className?: string}) {
+export function Copy({text, label, prefix = '', className = 'ue1c-copy-value'}: {
+  text: string; label: string; prefix?: string; className?: string
+}) {
   const [result, setResult] = useState('')
   function copy() {
     void navigator.clipboard?.writeText(text).then(
@@ -73,5 +75,5 @@ export function Copy({text, label, className = 'ue1c-copy-value'}: {text: string
     )
   }
   return <button className={className} title={result || label} aria-label={label + ' ' + text}
-    type="button" onClick={copy}>{text} ⧉</button>
+    type="button" onClick={copy}>{prefix}{text} ⧉</button>
 }

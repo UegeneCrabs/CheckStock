@@ -99,38 +99,13 @@ window.OzonCalculatorUI = (() => {
         paintTarget(root, session);
     }
 
-    async function refreshExpenses(root, session) {
-        if (session.expensesController) session.expensesController.abort();
-        const controller = new AbortController();
-        session.expensesController = controller;
-        try {
-            const response = await window.fetch('/api/unit-economics-1c/ozon/cabinets/' + encodeURIComponent(session.product.store_slug), {
-                signal: controller.signal, cache: 'no-store', headers: { Accept: 'application/json', 'X-Requested-With': 'fetch' },
-            });
-            if (!response.ok || response.redirected) throw new Error('Не удалось обновить ставки кабинета. Показаны последние загруженные значения; повторная проверка — при возвращении во вкладку.');
-            const record = await response.json();
-            if (sessions.get(root) !== session || session.expensesController !== controller) return;
-            const expenses = record.values.expenses;
-            let changed = false;
-            expensePairs.forEach(prefix => {
-                const key = prefix + '_percent';
-                if (numericValue(session.expenses[key]) !== numericValue(expenses[key]) && !pairModified(session, prefix)) {
-                    edit(session, key, expenses[key]);
-                    changed = true;
-                }
-            });
-            session.expenses = expenses;
-            session.expensesUpdatedAt = record.updated_at;
-            session.product.cabinet = { ...session.product.cabinet, expenses };
-            session.settingsError = '';
-            if (changed) queue(root, session);
-            else paint(root, session);
-        } catch (error) {
-            if (error.name !== 'AbortError' && sessions.get(root) === session && session.expensesController === controller) {
-                session.settingsError = error.message;
-                paint(root, session);
-            }
-        }
+    function syncExpenses(session, expenses) {
+        expensePairs.forEach(prefix => {
+            const key = prefix + '_percent';
+            if (numericValue(session.expenses[key]) !== numericValue(expenses[key]) && !pairModified(session, prefix))
+                edit(session, key, expenses[key]);
+        });
+        session.expenses = expenses;
     }
 
     function source(product) {
@@ -181,7 +156,6 @@ window.OzonCalculatorUI = (() => {
             window.clearTimeout(session.timer);
             window.clearTimeout(session.refreshTimer);
             if (session.controller) session.controller.abort();
-            if (session.expensesController) session.expensesController.abort();
             if (session.targetController) session.targetController.abort();
             root.removeEventListener('ozon-prices-changed', session.pricesChanged);
             root.removeEventListener('ozon-prices-pending', session.pricesPending);
@@ -211,10 +185,15 @@ window.OzonCalculatorUI = (() => {
         const calculator = root.querySelector('#ue1c-panel-economics > .ue1c-calculator:not(.ue1c-placeholder-calculator)');
         if (!calculator) return;
         const container = calculator.querySelector('.ue1c-calculator-inputs');
+        const original = source(product);
+        const expenses = Object.fromEntries(expensePairs.map(prefix => {
+            const key = prefix + '_percent';
+            return [key, original[key]];
+        }));
         let session = sessions.get(root);
         if (!session || session.productId !== product.id) {
             clear(root);
-            session = { productId: product.id, product, values: source(product), expenses: { ...(product.cabinet || {}).expenses },
+            session = { productId: product.id, product, values: original, expenses,
                 edits: [], draft: {}, invalid: new Set(), modified: new Set(), sequence: 0, initialized: false, changed: false };
             session.pricesChanged = event => {
                 if (event.detail.productId !== session.productId) return;
@@ -269,10 +248,7 @@ window.OzonCalculatorUI = (() => {
             session.refresh = () => {
                 if (document.visibilityState === 'hidden') return;
                 window.clearTimeout(session.refreshTimer);
-                session.refreshTimer = window.setTimeout(() => {
-                    refreshExpenses(root, session);
-                    refreshTarget(root, session);
-                }, 100);
+                session.refreshTimer = window.setTimeout(() => refreshTarget(root, session), 100);
             };
             session.settingsChanged = event => {
                 if (event.key !== 'checkstock.ozon.cabinet-updated' || !event.newValue) return;
@@ -285,15 +261,15 @@ window.OzonCalculatorUI = (() => {
             document.addEventListener('visibilitychange', session.refresh);
             session.refresh();
         }
-        const previous = session.product.calculator;
-        const next = product.calculator;
-        const buyoutChanged = previous?.buyout_percent !== next?.buyout_percent && !session.modified.has('buyout_percent');
-        if (buyoutChanged) session.values.buyout_percent = next?.buyout_percent ?? null;
+        const buyoutChanged = session.sourceBuyout !== original.buyout_percent && !session.modified.has('buyout_percent');
+        if (buyoutChanged) session.values.buyout_percent = original.buyout_percent;
         const factChanged = !product.new_product_costs?.logistics && !session.logisticsEdited &&
-            session.product.logistics?.snapshot?.actual_per_unit !== product.logistics?.snapshot?.actual_per_unit;
-        if (factChanged) session.values.logistics_amount = source(product).logistics_amount;
+            session.sourceLogistics !== original.logistics_amount;
+        if (factChanged) session.values.logistics_amount = original.logistics_amount;
+        session.sourceBuyout = original.buyout_percent;
+        session.sourceLogistics = original.logistics_amount;
         session.product = product;
-        product.cabinet = { ...product.cabinet, expenses: session.expenses };
+        syncExpenses(session, expenses);
         const totalDrr = container.querySelector('[data-calculator-input="drr"]');
         const totalDrrRow = totalDrr.closest('.ue1c-calculator-row');
         totalDrrRow.hidden = false;
@@ -367,7 +343,6 @@ window.OzonCalculatorUI = (() => {
             note.setAttribute('role', 'status');
             container.append(note);
         }
-        const original = source(product);
         const advertisingChanged = syncAdvertising(session, original);
         const costs = original.new_product_costs;
         const costsChanged = JSON.stringify(costs) !== JSON.stringify(session.values.new_product_costs);
@@ -404,14 +379,14 @@ window.OzonCalculatorUI = (() => {
         const note = root.querySelector('[data-ozon-scenario-note]');
         const week = session.values.advertising_week;
         const unknown = session.product.calculator?.buyout?.unknown_cancelled;
-        const notes = [session.error, session.settingsError];
+        const notes = [session.error];
         if (week?.unknown_cancelled) notes.push('Из заказов для расчёта рекламы за 7 дней исключено ' + week.unknown_cancelled + ' шт. с неизвестным моментом отмены.');
         if (unknown && !session.modified.has('buyout_percent')) notes.push('Из расчёта выкупа за 30 дней исключено ' + unknown + ' шт. с неизвестным моментом отмены.');
         if (!week || week.missing_dates?.length || week.partial_dates?.length) notes.push('За 7 дней есть пропуски в выгрузке заказов или рекламы.');
         if (week?.other_incomplete) notes.push('В рекламе на штуку учтены известные расходы прочих форматов по артикулу.');
         note.textContent = notes.filter(Boolean).join(' ');
         note.hidden = !note.textContent;
-        note.classList.toggle('is-error', Boolean(session.error || session.settingsError));
+        note.classList.toggle('is-error', Boolean(session.error));
         paintResult(root, session);
         window.OzonLogisticsUI?.paintEstimate(
             root, session.productId, session.values.new_logistics_estimate, waiting, session.error,

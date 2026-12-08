@@ -72,7 +72,7 @@ export interface Stock {
   coverage: Coverage | null
   fulfillment_locations: {name: string; quantity: number}[]
 }
-export interface Metrics extends Identity {
+export interface Metrics extends Product {
   rating: number | null
   reviews_count: number | null
   manager: string | null
@@ -88,6 +88,10 @@ export interface Metrics extends Identity {
   period_issues: string[]
   calculation_incomplete: boolean
 }
+export interface ReportPublication {
+  version: string
+  published_at: string
+}
 export interface DashboardMetrics {
   products: Metrics[]
   period_days: number
@@ -95,6 +99,7 @@ export interface DashboardMetrics {
   period_to: string
   period_mode: 'custom' | 'preset'
   last_complete_day: string
+  publication?: ReportPublication
 }
 export interface Store { slug: string; name: string; marketplaces: string[] }
 export interface Context { economics_preview: boolean; stores: Store[] }
@@ -121,7 +126,7 @@ interface CalculatorMetrics {
   clicks: {drr: number | null}
   orders: {drr: number | null}
 }
-export interface Detail extends Product, Omit<Metrics, 'period_issues'> {
+export interface Detail extends Omit<Metrics, 'period_issues'> {
   price: Record<PriceField, {amount: Amount | null; currency: string | null; stale: boolean; state: string; received_at: string | null}>
   details: {purchase_cost: number | null; fulfillment_cost: number | null; team_commission_percent: number | null; source_sheet_title: string | null; source_row: number | null; source_synced_at: string | null}
   commission: {amount: Amount | null; percent: Amount | null}
@@ -169,7 +174,15 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
     ...options, credentials: 'same-origin', cache: 'no-store', redirect: 'error', headers,
   })
   if (response.status === 401 && !options.signal?.aborted) await useSession.getState().checkSession()
-  if (response.ok) return response.json() as Promise<T>
+  if (response.ok) {
+    const body = await response.json() as T
+    const version = response.headers.get('X-Ozon-Report-Version')
+    const published_at = response.headers.get('X-Ozon-Report-Published-At')
+    if (path.startsWith(ozon + '/metrics?') && version && published_at) {
+      return {...body, publication: {version, published_at}}
+    }
+    return body
+  }
   const body: {detail?: unknown; error?: unknown} = await response.json().catch(() => ({}))
   const code = typeof body.detail === 'string' ? body.detail : ''
   const message = {

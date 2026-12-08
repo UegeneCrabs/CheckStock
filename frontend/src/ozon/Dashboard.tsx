@@ -2,9 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useSearchParams } from 'react-router'
 import { useSession } from '../auth/session'
-import { commentsUrl, ozon, productKey, write } from './api'
-import type { Comment, Context, DashboardMetrics, Product } from './api'
-import { cancelResource, refreshMetrics, updateResource, useOzon, useResource } from './store'
+import { commentsUrl, ozon, productKey, request, write } from './api'
+import type { Comment, Context, DashboardMetrics, Product, ReportPublication } from './api'
+import { cancelResource, updateResource, useOzon, useResource } from './store'
 import { groups, matchingRows, tableRows, totals } from './table'
 import type { Cell } from './table'
 import { Copy, Failure, Photo, Shimmer } from './ui'
@@ -87,7 +87,8 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
   const revision = useOzon((state) => state.revision)
   const [status, setStatus] = useState<(typeof statusOptions)[number]>(statusOptions[0])
   const catalogPath = ozon + '/catalog?stock=' + status.stock
-  const metricsPath = ozon + '/metrics?' + period + '&stock=' + status.stock
+  const tableQuery = period + '&stock=' + status.stock
+  const metricsPath = ozon + '/metrics?' + tableQuery
   const catalog = useResource<{products: Product[]}>('catalog', catalogPath)
   const metrics = useResource<DashboardMetrics>('metrics', metricsPath, revision)
   const comments = useResource<{comments: Comment[]}>('comments', commentsUrl)
@@ -101,7 +102,8 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
   const [filterColumn, setFilterColumn] = useState<number | null>(null)
   const [dateForm, setDateForm] = useState<{period: string; from: string; to: string} | null>(null)
   const [selectedKey, setSelected] = useState<string | null>(null)
-  const selected = catalog.data?.products.find((item) => productKey(item) === selectedKey)
+  const tableProducts = metrics.data?.products ?? catalog.data?.products
+  const selected = tableProducts?.find((item) => productKey(item) === selectedKey)
   const [showColumns, setShowColumns] = useState(false)
   const resizeStart = useRef(0)
   const preferenceKey = namespace + '.columns.' + userId
@@ -112,12 +114,12 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
   const rows = useMemo(() => {
     const byProduct = new Map(metrics.data?.products.map((product) => [productKey(product), product]))
     const byComment = new Map(comments.data?.comments.map((comment) => [productKey(comment), comment.text]))
-    return catalog.data?.products.map((product) => ({
+    return tableProducts?.map((product) => ({
       product, metrics: byProduct.get(productKey(product)), comment: byComment.get(productKey(product)) ?? '',
     })) ?? []
-  }, [catalog.data, metrics.data, comments.data])
+  }, [tableProducts, metrics.data, comments.data])
   const matching = useMemo(() => matchingRows(rows, query, store, status.value), [rows, query, store, status])
-  const loadingRows = !catalog.data && catalog.loading || status.stock === 'working' && !metrics.data && metrics.loading
+  const loadingRows = !tableProducts && (catalog.loading || metrics.loading) || status.stock === 'working' && !metrics.data && metrics.loading
   const commentChoices = useMemo(() => [...new Set(matching.map((row) => row.comment))]
     .sort((a, b) => a.localeCompare(b, 'ru')), [matching])
   const filtered = useMemo(() => tableRows(matching, metrics.data ? filters : {}, commentFilter,
@@ -131,28 +133,41 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
   }
   const selection = dateForm?.period === period || custom ? 'custom' : currentQuery.get('period_days') ?? '7'
 
+  const publication = metrics.data?.publication
+  const publishedAt = publication ? new Date(publication.published_at) : null
+  const shownVersion = publication?.version
+  const [availableUpdate, setAvailableUpdate] = useState<{path: string; shown: string} | null>(null)
+  const updateAvailable = availableUpdate?.path === metricsPath && availableUpdate.shown === shownVersion
   useEffect(() => {
-    function refresh(force: boolean) {
-      if (document.hidden || document.activeElement?.matches('.ue1c-comment-input')) return
-      const cached = useOzon.getState().resources.metrics
-      if (!force && cached?.loading) return
-      void refreshMetrics(catalogPath, metricsPath)
+    if (!shownVersion) return
+    const controller = new AbortController()
+    let checking = false
+    async function checkVersion() {
+      if (document.hidden || checking) return
+      checking = true
+      try {
+        const ready = await request<ReportPublication | null>(ozon + '/table-version?' + tableQuery + '&view=metrics', {
+          signal: controller.signal,
+        })
+        if (!controller.signal.aborted && shownVersion) {
+          setAvailableUpdate(ready && ready.version !== shownVersion ? {path: metricsPath, shown: shownVersion} : null)
+        }
+      } catch {
+        return
+      } finally {
+        checking = false
+      }
     }
-    let last = window.performance.now()
-    const focus = () => {
-      if (window.performance.now() - last < 60_000) return
-      last = window.performance.now()
-      refresh(false)
-    }
-    const timer = window.setInterval(() => { last = window.performance.now(); refresh(true) }, 300_000)
-    window.addEventListener('focus', focus)
-    document.addEventListener('visibilitychange', focus)
+    const timer = window.setInterval(checkVersion, 30_000)
+    window.addEventListener('focus', checkVersion)
+    document.addEventListener('visibilitychange', checkVersion)
     return () => {
+      controller.abort()
       window.clearInterval(timer)
-      window.removeEventListener('focus', focus)
-      document.removeEventListener('visibilitychange', focus)
+      window.removeEventListener('focus', checkVersion)
+      document.removeEventListener('visibilitychange', checkVersion)
     }
-  }, [catalogPath, metricsPath])
+  }, [metricsPath, shownVersion, tableQuery])
 
   function changePeriod(values: Record<string, string>) {
     const next = new URLSearchParams(params)
@@ -278,8 +293,20 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
             </div>)}
         </div>}
       </div>
+      {publication && publishedAt && <div className="ue1c-report-publication">
+        <time dateTime={publication.published_at}>Таблица сформирована {publishedAt.toLocaleDateString('ru-RU', {
+          timeZone: 'Europe/Moscow',
+        })} в {publishedAt.toLocaleTimeString('ru-RU', {
+          timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit',
+        })} МСК</time>
+        {updateAvailable && <>
+          <span role="status">Доступно обновление</span>
+          <button type="button" className="ue1c-ghost-button" disabled={metrics.loading}
+            onClick={() => {void metrics.retry()}}>Обновить таблицу</button>
+        </>}
+      </div>}
     </div>
-    {[catalog, metrics, comments].map((resource, index) => resource.error &&
+    {[catalog, metrics, comments].map((resource, index) => resource.error && (index !== 0 || !metrics.data) &&
       <Failure key={index} error={new Error(['Каталог', 'Показатели', 'Комментарии'][index] + ' · ' + resource.error.message)} retry={resource.retry} />)}
     <section className="ue1c-table-card" aria-label="Таблица товаров">
       <div className="ue1c-table-wrap">
@@ -310,7 +337,7 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
                   <Photo src={product.image_url} name={product.name} className="ue1c-product-thumb" />
                   <div><button className="ue1c-product-name" type="button" onClick={() => setSelected(productKey(product))}
                     title={metric?.data_issues.map((item) => item.detail || reason(item.code)).join('\n') || undefined}>{product.name}</button>
-                    <div className="ue1c-product-meta"><button className="ue1c-open-article" type="button" onClick={() => setSelected(productKey(product))}>Арт. <strong>{product.article}</strong></button>
+                    <div className="ue1c-product-meta"><Copy text={product.article} label="Скопировать артикул" prefix="Арт. " />
                       {product.barcode && <Copy text={product.barcode} label="Скопировать баркод" />}
                       <span>{product.store_name}</span>{metric && <><span>★ {format(metric.rating)}</span><span>{format(metric.reviews_count)} отзывов</span></>}
                     </div>
@@ -332,7 +359,7 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
             </tr>)}
           </tbody>
         </table>
-        {catalog.data && !loadingRows && !items.length && <div className="ue1c-empty">Ничего не найдено. Измените поиск или фильтр.</div>}
+        {tableProducts && !loadingRows && !items.length && <div className="ue1c-empty">Ничего не найдено. Измените поиск или фильтр.</div>}
       </div>
       <footer className="ue1c-table-footer"><span>Показано {items.length ? (currentPage - 1) * size + 1 + '–' + ((currentPage - 1) * size + items.length) : '0'} из {filtered.length} товаров</span>
         <div className="ue1c-footer-actions">
@@ -352,7 +379,7 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
     {selected && <ProductDrawer key={productKey(selected) + ':' + selected.stock_paused} product={selected} period={period} userId={userId}
       onClose={() => setSelected(null)} openProduct={(article) => {
         const key = productKey({store_slug: selected.store_slug, article})
-        if (!catalog.data?.products.some((item) => productKey(item) === key)) {
+        if (!tableProducts?.some((item) => productKey(item) === key)) {
           setStatus(statusOptions[1])
           setPage(1)
         }

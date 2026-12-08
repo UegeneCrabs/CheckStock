@@ -76,11 +76,6 @@ export function useResource<T>(slot: string, path: string | null, revision = 0) 
   }
 }
 
-export function refreshMetrics(catalogPath: string, metricsPath: string) {
-  void load('catalog', catalogPath, true)
-  return load('metrics', metricsPath, true)
-}
-
 export function updateResource<T>(slot: string, update: (data: T) => T) {
   const state = useOzon.getState().resources[slot] as Resource<T> | undefined
   if (state?.data !== undefined) save(slot, {...state, data: update(state.data), loading: false, error: undefined})

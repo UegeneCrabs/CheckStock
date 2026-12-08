@@ -11,7 +11,7 @@ from app.access.resources import accessible_stores
 from app.application.json_representation import JsonBytes, joined_thread
 from app.application.loading_cache import Lookup
 from app.container import ozon_cabinet_service, ozon_reports_service
-from app.core.constants import OZON_REPORTS, OZON_SCENARIO, TIME, Marketplace
+from app.core.constants import OZON_REPORTS, OZON_SCENARIO, TIME, Marketplace, OzonCacheRefreshCause
 from app.core.request_profile import CacheState, cache_state
 from app.dto.ozon_cabinet import OzonCabinetGoals, OzonCabinetUpdate
 from app.dto.ozon_economics import OzonProductsQuery, OzonReportRequest
@@ -187,7 +187,7 @@ async def target_save(
         record = await ozon_reports_service(resources).save_target(
             store, payload, request.state.user.id, request.state.user.full_name
         )
-        resources.ozon_list_cache.invalidate_store(store)
+        resources.ozon_list_cache.invalidate_store(store, cause=OzonCacheRefreshCause.TARGET_SETTINGS)
         return record
     except OzonTargetConflict:
         raise HTTPException(409, "settings_conflict") from None

@@ -6,6 +6,8 @@ from urllib.parse import urlsplit
 from dotenv import dotenv_values
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.constants import OZON_REPORTS
+
 MIN_PBKDF2_ITERATIONS = 100_000
 MAX_PBKDF2_ITERATIONS = 5_000_000
 TRUE_VALUES = {"1", "true", "yes", "on"}
@@ -209,6 +211,12 @@ class Settings(BaseModel):
     ozon_advertising_tokens_path: Path | None = None
     ozon_list_cache_enabled: bool = Field(
         default_factory=lambda: _env_bool("CHECKSTOCK_OZON_LIST_CACHE_ENABLED", True)
+    )
+    ozon_report_refresh_seconds: int = Field(
+        default_factory=lambda: _env_int(
+            "CHECKSTOCK_OZON_REPORT_REFRESH_SECONDS", OZON_REPORTS.report_refresh_seconds, minimum=1
+        ),
+        ge=1,
     )
     ozon_list_cache_seconds: int = Field(
         default_factory=lambda: _env_int("CHECKSTOCK_OZON_LIST_CACHE_TTL_SECONDS", 120, minimum=0), ge=0

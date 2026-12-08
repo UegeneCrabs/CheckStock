@@ -1331,12 +1331,33 @@ class OzonTargetIssue(StrEnum):
     PARTIAL = "partial_sources"
 
 
+class OzonCacheRefreshCause(StrEnum):
+    CACHE_MISS = "cache_miss"
+    VERSION_REQUEST = "version_request"
+    REFRESH_INTERVAL = "refresh_interval"
+    SOURCE_REVISION = "source_revision"
+    CABINET_SETTINGS = "cabinet_settings_changed"
+    TARGET_SETTINGS = "target_settings_changed"
+
+
+class OzonCacheBuildResult(StrEnum):
+    FAILED = "failed"
+    INVALIDATED = "invalidated"
+    CANCELLED = "cancelled"
+    OVERSIZED = "oversized"
+    NOT_RETAINED = "not_retained"
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OzonReportsConfig:
     identity_stream_slots: int = 2
     identity_stream_chunk: int = 256 << 10
     identity_stream_timeout: int = 120
     scoped_revision_slots: int = 4
+    report_refresh_seconds: int = 4 * TIME.seconds_per_hour
+    report_probe_seconds: int = 5
+    report_retry_seconds: int = 30
+    report_watch_seconds: int = 300
     history_cache_entries: int = 256
     history_cache_bytes: int = 2 << 20
     history_cache_entry_bytes: int = 128 << 10

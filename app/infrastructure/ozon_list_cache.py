@@ -1,7 +1,12 @@
 import asyncio
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable
+from contextvars import Context
 from dataclasses import asdict, dataclass, replace
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from functools import partial
+from time import perf_counter
+from uuid import uuid4
 
 from pydantic import TypeAdapter
 
@@ -16,9 +21,10 @@ from app.application.loading_cache import (
 )
 from app.application.ozon_report_profile import report_build
 from app.config import Settings
-from app.core.constants import OZON_HISTORY, OZON_REPORTS, TIME
+from app.core.constants import OZON_HISTORY, OZON_REPORTS, TIME, OzonCacheBuildResult, OzonCacheRefreshCause
+from app.core.logging_config import log_tags, tagged_logger
 from app.core.request_profile import CacheState, cache_state, current_profile, stage
-from app.dto.ozon_economics import OzonProductsQuery
+from app.dto.ozon_economics import OzonProductsQuery, OzonReportPublication
 from app.dto.ozon_history import OzonHistory, OzonHistoryQuery
 from app.dto.ozon_product_list import OzonProductList
 from app.dto.ozon_reports import OzonProfitQuery, OzonProfitReport
@@ -37,6 +43,8 @@ LIST_NAMESPACE = "ozon.products.list.v1"
 METRICS_NAMESPACE = "ozon.products.metrics.v1"
 HISTORY_NAMESPACE = "ozon.history.v1"
 PROFIT_NAMESPACE = "ozon.reports.unit_profit.v1"
+RETAINED_NAMESPACES = frozenset((FULL_NAMESPACE, LIST_NAMESPACE, METRICS_NAMESPACE, TARGET_NAMESPACE))
+logger = tagged_logger(__name__, "ozon", "report_cache")
 _history_adapter = TypeAdapter(OzonHistory)
 _profit_adapter = TypeAdapter(OzonProfitReport)
 _adapter = TypeAdapter(OzonProductList)
@@ -54,8 +62,67 @@ class ListKey:
     custom: bool
     last_complete_day: date
     today: date
-    revision: ListRevision
+    revision: ListRevision | None
     gzip_level: int | None
+    published: bool = False
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class PublishedListBytes(JsonBytes):
+    publication: OzonReportPublication
+    revision: ListRevision
+    refresh_after: float
+    store_edit: int
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ReportStoreEdit:
+    number: int
+    cause: OzonCacheRefreshCause
+    store: str = ""
+
+
+NO_STORE_EDIT = ReportStoreEdit(number=0, cause=OzonCacheRefreshCause.SOURCE_REVISION)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ReportBuildTrigger:
+    cause: OzonCacheRefreshCause
+    jobs: tuple[str, ...] = ()
+    sources: tuple[str, ...] = ()
+    changed_stores: tuple[str, ...] = ()
+
+    @classmethod
+    def from_revisions(
+        cls, before: ListRevision, after: ListRevision, edit: ReportStoreEdit
+    ) -> "ReportBuildTrigger":
+        jobs = {name for name, _ in set(before.imports) ^ set(after.imports)}
+        sources = {item.source for item in set(before.sources) ^ set(after.sources)}
+        if before.marker != after.marker:
+            sources.add("advertising_import_marker")
+        if before.advertising != after.advertising:
+            sources.add("advertising_files")
+        old_stores, new_stores = dict(before.stores), dict(after.stores)
+        changed_stores = {
+            store
+            for store in old_stores.keys() | new_stores.keys()
+            if old_stores.get(store) != new_stores.get(store)
+        }
+        return cls(
+            cause=edit.cause if edit.store in changed_stores else OzonCacheRefreshCause.SOURCE_REVISION,
+            jobs=tuple(sorted(jobs)),
+            sources=tuple(sorted(sources)),
+            changed_stores=tuple(sorted(changed_stores)),
+        )
+
+
+@dataclass(slots=True)
+class ReportRefresh:
+    cache: LoadingCache[ListKey, JsonBytes]
+    build: Callable[[], Awaitable[JsonBytes]]
+    active_until: float
+    prepare_missing: bool
+    retry_at: float = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,6 +146,7 @@ class OzonListCache:
         self.target_enabled = config.ozon_target_cache_enabled
         self.dimensions_retry = config.ozon_dimensions_retry
         self.timeout = config.ozon_list_cache_timeout
+        self.refresh_seconds = config.ozon_report_refresh_seconds
         self.threaded_json = config.ozon_report_threaded_json
         self.identity_limit = config.ozon_large_identity_limit
         self.identity_streams = BuildCapacity(
@@ -182,6 +250,10 @@ class OzonListCache:
         self._version_lock = asyncio.Lock()
         self._probes = 0
         self._revision_errors = 0
+        self._watched: OrderedDict[ListKey, ReportRefresh] = OrderedDict()
+        self._watcher: asyncio.Task[None] | None = None
+        self._store_edits: dict[str, ReportStoreEdit] = {}
+        self._edit_number = 0
 
     def capacity_for(self, selection: OzonProductsQuery | None) -> BuildCapacity:
         if (
@@ -258,9 +330,20 @@ class OzonListCache:
         finally:
             self._probes -= 1
 
-    def invalidate_store(self, store: str) -> None:
+    def invalidate_store(
+        self, store: str, *, cause: OzonCacheRefreshCause = OzonCacheRefreshCause.CABINET_SETTINGS
+    ) -> None:
         for cache in (*self.list_caches, self.profit_cache):
             cache.invalidate_group("store:" + store)
+        self._edit_number += 1
+        self._store_edits[store] = ReportStoreEdit(number=self._edit_number, cause=cause, store=store)
+
+    def _store_edit(self, key: ListKey) -> ReportStoreEdit:
+        return max(
+            (self._store_edits.get(store, NO_STORE_EDIT) for store in key.selection.stores),
+            key=lambda edit: edit.number,
+            default=NO_STORE_EDIT,
+        )
 
     def enable_source_revisions(self) -> None:
         if self._source_reader is not None:
@@ -426,6 +509,250 @@ class OzonListCache:
             self.cache, LIST_NAMESPACE, _adapter, access, selection, custom, day, level, load
         )
 
+    def watch_publication[T](
+        self,
+        cache: LoadingCache[ListKey, JsonBytes],
+        namespace: str,
+        adapter: TypeAdapter[T],
+        access: tuple[str, ...],
+        selection: OzonProductsQuery,
+        custom: bool,
+        day: date,
+        level: int | None,
+        load: Callable[[], Awaitable[T]],
+    ) -> OzonReportPublication | None:
+        if not cache.limits.ttl or cache.closed:
+            return None
+        key = self._key(namespace, access, selection, custom, day, level)
+        value = cache.peek(key)
+        self._watch(
+            cache, key, partial(self._encode, adapter, namespace, level, load), prepare_missing=value is None
+        )
+        return value.publication if isinstance(value, PublishedListBytes) else None
+
+    @staticmethod
+    def _key(
+        namespace: str,
+        access: tuple[str, ...],
+        selection: OzonProductsQuery,
+        custom: bool,
+        day: date,
+        level: int | None,
+        revision: ListRevision | None = None,
+    ) -> ListKey:
+        return ListKey(
+            namespace,
+            tuple(sorted(set(access))),
+            selection,
+            custom,
+            day - timedelta(days=1) if custom else selection.period_to,
+            day,
+            revision,
+            level,
+            published=revision is None,
+        )
+
+    async def _encode[T](
+        self,
+        adapter: TypeAdapter[T],
+        namespace: str,
+        level: int | None,
+        load: Callable[[], Awaitable[T]],
+    ) -> JsonBytes:
+        encoded = await json_bytes(
+            adapter,
+            await load(),
+            level,
+            threaded_json=self.threaded_json
+            and namespace in (FULL_NAMESPACE, LIST_NAMESPACE, METRICS_NAMESPACE),
+        )
+        return encoded.for_cache(self.identity_limit) if namespace == FULL_NAMESPACE else encoded
+
+    def _watch(
+        self,
+        cache: LoadingCache[ListKey, JsonBytes],
+        key: ListKey,
+        build: Callable[[], Awaitable[JsonBytes]],
+        *,
+        prepare_missing: bool = False,
+    ) -> ReportRefresh:
+        active_until = cache.clock() + OZON_REPORTS.report_watch_seconds
+        refresh = self._watched.get(key)
+        if refresh is None:
+            refresh = ReportRefresh(cache, build, active_until, prepare_missing)
+            self._watched[key] = refresh
+        else:
+            refresh.active_until = active_until
+            refresh.prepare_missing |= prepare_missing
+            self._watched.move_to_end(key)
+        while len(self._watched) > sum(cache.limits.entries for cache in self.list_caches):
+            self._watched.popitem(last=False)
+        if self._watched and (self._watcher is None or self._watcher.done()):
+            self._watcher = asyncio.create_task(self._watch_reports(), context=Context())
+        return refresh
+
+    async def _watch_reports(self) -> None:
+        while self._watched:
+            await asyncio.sleep(OZON_REPORTS.report_probe_seconds)
+            await self._refresh_reports()
+
+    async def _refresh_reports(self) -> None:
+        day = self.today()
+        due: list[tuple[ListKey, ReportRefresh]] = []
+        for key, refresh in tuple(self._watched.items()):
+            now = refresh.cache.clock()
+            if key.today != day or refresh.active_until <= now:
+                del self._watched[key]
+            elif refresh.retry_at <= now:
+                due.append((key, refresh))
+        if not due:
+            return
+        stores = tuple(sorted({store for key, _ in due for store in key.selection.stores}))
+        try:
+            revision = await self.revision(stores)
+        except (RevisionUnavailable, CacheBusy, TimeoutError):
+            return
+        for key, refresh in due:
+            if self._watched.get(key) is not refresh or refresh.active_until <= refresh.cache.clock():
+                continue
+            ready = refresh.cache.peek(key)
+            if ready is None and not refresh.prepare_missing:
+                if refresh.cache.needs_load(replace(key, published=False)):
+                    del self._watched[key]
+                continue
+            trigger = ReportBuildTrigger(cause=OzonCacheRefreshCause.VERSION_REQUEST)
+            if isinstance(ready, PublishedListBytes):
+                current = revision.scoped(key.selection.stores)
+                edit = self._store_edit(key)
+                edited = edit.number != ready.store_edit
+                if current != ready.revision:
+                    trigger = ReportBuildTrigger.from_revisions(
+                        ready.revision, current, edit if edited else NO_STORE_EDIT
+                    )
+                elif key.namespace == TARGET_NAMESPACE and edited:
+                    trigger = ReportBuildTrigger(cause=edit.cause, changed_stores=(edit.store,))
+                elif ready.refresh_after <= refresh.cache.clock():
+                    trigger = ReportBuildTrigger(cause=OzonCacheRefreshCause.REFRESH_INTERVAL)
+                else:
+                    continue
+            try:
+                result = await self._refresh(key, refresh, trigger)
+                if isinstance(result.value, PublishedListBytes):
+                    continue
+            except Exception:
+                pass
+            refresh.retry_at = refresh.cache.clock() + OZON_REPORTS.report_retry_seconds
+
+    async def _refresh(
+        self, key: ListKey, refresh: ReportRefresh, trigger: ReportBuildTrigger
+    ) -> Lookup[JsonBytes]:
+        cache = refresh.cache
+        stores = key.selection.stores
+        capacity = self.capacity_for(key.selection if key.namespace == TARGET_NAMESPACE else None)
+
+        async def assemble() -> JsonBytes:
+            started = perf_counter()
+            build_id = uuid4()
+            tags = log_tags(*stores)
+            logger.info(
+                "ozon_cache_build_started report=%s build_id=%s reason=%s period_from=%s period_to=%s "
+                "stock=%s jobs=%s sources=%s changed_stores=%s",
+                key.namespace,
+                build_id,
+                trigger.cause,
+                key.selection.period_from,
+                key.selection.period_to,
+                key.selection.stock,
+                ",".join(trigger.jobs) or "-",
+                ",".join(trigger.sources) or "-",
+                ",".join(trigger.changed_stores) or "-",
+                extra=tags,
+            )
+            publication: OzonReportPublication | None = None
+            outcome = OzonCacheBuildResult.FAILED
+            error_type = "-"
+            try:
+                with report_build(key.namespace):
+                    if self.today() != key.today:
+                        raise CacheInvalidated
+                    edit_number = self._store_edit(key).number
+                    revision = await self.revision(stores)
+                    encoded = await refresh.build()
+                    if (
+                        await self.revision(stores, publishing=True) != revision
+                        or self.today() != key.today
+                        or (key.namespace == TARGET_NAMESPACE and self._store_edit(key).number != edit_number)
+                    ):
+                        raise CacheInvalidated
+                    capacity.check_deadline()
+                    limits = cache.limits
+                    if not limits.entries or encoded.size > min(limits.bytes, limits.entry_bytes):
+                        cache.stats.oversized += 1
+                        outcome = OzonCacheBuildResult.OVERSIZED
+                        return encoded
+                    published = PublishedListBytes(
+                        encoded.body,
+                        encoded.gzip_body,
+                        encoded.identity_size,
+                        publication=OzonReportPublication(version=build_id, published_at=datetime.now(UTC)),
+                        revision=revision,
+                        refresh_after=cache.clock() + self.refresh_seconds,
+                        store_edit=edit_number,
+                    )
+                    cache.remember({key: published}, retain=True)
+                    refresh.prepare_missing = False
+                    if cache.peek(key) is published:
+                        publication = published.publication
+                    else:
+                        outcome = OzonCacheBuildResult.NOT_RETAINED
+                    return published
+            except CacheInvalidated:
+                outcome = OzonCacheBuildResult.INVALIDATED
+                raise
+            except asyncio.CancelledError:
+                outcome = OzonCacheBuildResult.CANCELLED
+                raise
+            except Exception as error:
+                error_type = type(error).__name__
+                raise
+            finally:
+                duration = (perf_counter() - started) * TIME.milliseconds_per_second
+                if publication is not None:
+                    logger.info(
+                        "ozon_cache_published report=%s version=%s reason=%s duration_ms=%.3f published_at=%s",
+                        key.namespace,
+                        publication.version,
+                        trigger.cause,
+                        duration,
+                        publication.published_at.astimezone(TIME.moscow_timezone).isoformat(
+                            timespec="milliseconds"
+                        ),
+                        extra=tags,
+                    )
+                else:
+                    log = logger.debug if outcome == OzonCacheBuildResult.CANCELLED else logger.warning
+                    log(
+                        "ozon_cache_build_finished report=%s build_id=%s reason=%s outcome=%s "
+                        "duration_ms=%.3f error_type=%s",
+                        key.namespace,
+                        build_id,
+                        trigger.cause,
+                        outcome,
+                        duration,
+                        error_type,
+                        extra=tags,
+                    )
+
+        return await cache.get_or_load(
+            replace(key, published=False),
+            frozenset(),
+            assemble,
+            timeout=self.timeout,
+            value_ttl=lambda _: 0,
+            capacity=capacity,
+            scope=tuple(sorted(stores)),
+        )
+
     async def lookup_as[T](
         self,
         cache: LoadingCache[ListKey, JsonBytes],
@@ -440,17 +767,43 @@ class OzonListCache:
         *,
         lifetime: Callable[[T], float] | None = None,
     ) -> Lookup[JsonBytes]:
-        version = await self.revision(selection.stores)
-        key = ListKey(
-            namespace,
-            tuple(sorted(set(access))),
-            selection,
-            custom,
-            day - timedelta(days=1) if custom else selection.period_to,
-            day,
-            version,
-            level,
+        result: Lookup[JsonBytes]
+        retained = (
+            namespace in RETAINED_NAMESPACES
+            and cache.limits.ttl
+            and lifetime is None
+            and (not selection.article or namespace == TARGET_NAMESPACE)
         )
+        if retained:
+            key = self._key(namespace, access, selection, custom, day, level)
+            if self.today() != day:
+                raise CacheInvalidated
+            refresh = self._watch(cache, key, partial(self._encode, adapter, namespace, level, load))
+            value = cache.get(key)
+            try:
+                edit = self._store_edit(key)
+                if isinstance(value, PublishedListBytes) and (
+                    namespace != TARGET_NAMESPACE or value.store_edit == edit.number
+                ):
+                    result = Lookup(value, CacheState.HIT, 0, 0)
+                else:
+                    trigger = (
+                        ReportBuildTrigger(cause=edit.cause, changed_stores=(edit.store,))
+                        if isinstance(value, PublishedListBytes)
+                        else ReportBuildTrigger(cause=OzonCacheRefreshCause.CACHE_MISS)
+                    )
+                    result = await self._refresh(key, refresh, trigger)
+            except Exception:
+                if value is None or self.today() != day:
+                    raise
+                result = Lookup(value, CacheState.STALE, 0, 0)
+            finally:
+                self._profile_metrics(cache)
+            self._profile_state(cache, namespace, result.state)
+            return result
+
+        version = await self.revision(selection.stores)
+        key = self._key(namespace, access, selection, custom, day, level, version)
         groups = frozenset((LIST_NAMESPACE, *("store:" + s for s in selection.stores)))
 
         ttl = cache.limits.ttl
@@ -492,30 +845,41 @@ class OzonListCache:
             )
             if self.today() != day:
                 raise CacheInvalidated
-            cache_state(
-                {
-                    LIST_NAMESPACE: "product_list",
-                    METRICS_NAMESPACE: "product_metrics",
-                    TARGET_NAMESPACE: "target_price",
-                }.get(namespace, "products"),
-                result.state if cache.limits.ttl else CacheState.BYPASS,
-            )
+            self._profile_state(cache, namespace, result.state)
             return result
         finally:
-            if (request_profile := current_profile.get()) is not None:
-                request_profile.cache_metrics.update(
-                    asdict(cache.stats),
-                    entries=cache.entries,
-                    flights=cache.flights,
-                    report_bytes=self.legacy_size() + sum(c.stats.size for c in self.caches),
-                    slots_peak=self.capacity.peak,
-                    slots_rejected=self.capacity.rejected,
-                    slot_timeouts=self.capacity.queue_timeouts,
-                    build_timeouts=self.capacity.build_timeouts,
-                    addressed_peak=self.addressed.peak,
-                    addressed_rejected=self.addressed.rejected,
-                    revision_errors=self._revision_errors,
-                )
+            self._profile_metrics(cache)
+
+    @staticmethod
+    def _profile_state(cache: LoadingCache[ListKey, JsonBytes], namespace: str, state: CacheState) -> None:
+        cache_state(
+            {
+                LIST_NAMESPACE: "product_list",
+                METRICS_NAMESPACE: "product_metrics",
+                TARGET_NAMESPACE: "target_price",
+            }.get(namespace, "products"),
+            state if cache.limits.ttl else CacheState.BYPASS,
+        )
+
+    def _profile_metrics(self, cache: LoadingCache[ListKey, JsonBytes]) -> None:
+        if (request_profile := current_profile.get()) is not None:
+            request_profile.cache_metrics.update(
+                asdict(cache.stats),
+                entries=cache.entries,
+                flights=cache.flights,
+                report_bytes=self.legacy_size() + sum(c.stats.size for c in self.caches),
+                slots_peak=self.capacity.peak,
+                slots_rejected=self.capacity.rejected,
+                slot_timeouts=self.capacity.queue_timeouts,
+                build_timeouts=self.capacity.build_timeouts,
+                addressed_peak=self.addressed.peak,
+                addressed_rejected=self.addressed.rejected,
+                revision_errors=self._revision_errors,
+            )
 
     async def close(self) -> None:
+        self._watched.clear()
+        if self._watcher is not None:
+            self._watcher.cancel()
+            await asyncio.gather(self._watcher, return_exceptions=True)
         await asyncio.gather(*(cache.close() for cache in self.caches))

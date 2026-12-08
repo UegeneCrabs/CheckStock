@@ -175,6 +175,23 @@ body:has(.content--unit-1c) {
     align-items: center;
     flex: 0 0 auto;
 }
+.ue1c-report-publication:not([hidden]) {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    align-items: center;
+    color: var(--ue-muted);
+    font-size: 12px;
+}
+.ue1c-report-publication [role="status"] {
+    font-weight: 650;
+}
+.ue1c-report-publication .ue1c-ghost-button:not([hidden]) {
+    height: auto;
+    min-height: 28px;
+    padding: 3px 8px;
+}
 .ue1c-period-select {
     position: relative;
     min-width: 0;

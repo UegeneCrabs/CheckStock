@@ -15,6 +15,7 @@ from app.application.json_representation import JsonBytes
 from app.application.loading_cache import CacheBusy, CacheInvalidated, Lookup
 from app.application.ozon_logistics import with_new_product_volume
 from app.application.ozon_promotion_entry import OzonPromotionEntryService
+from app.config import settings
 from app.container import (
     ozon_cabinet_service,
     ozon_history_service,
@@ -43,7 +44,9 @@ from app.dto.ozon_economics import (
     OzonProductListRequest,
     OzonProducts,
     OzonProductsQuery,
+    OzonReportPublication,
     OzonReportRequest,
+    OzonReportVersionRequest,
     OzonTableMetrics,
 )
 from app.dto.ozon_history import OzonChartSettings, OzonHistory, OzonHistoryQuery
@@ -469,7 +472,63 @@ async def catalog(
 ) -> OzonCatalog:
     require_preview(request.state.user)
     stores = accessible_stores(request.state.user, Marketplace.OZON)
-    return await OzonEconomicsRepository(resources.database).catalog(stores, stock_view=stock)
+    repo = OzonEconomicsRepository(
+        resources.database, article_daily_path=settings.ozon_advertising_daily_path
+    )
+    return await repo.catalog(stores, stock_view=stock)
+
+
+async def load_table_metrics(
+    resources: AsyncResourcesDependency, selection: OzonProductsQuery, custom: bool, day: date
+) -> OzonTableMetrics:
+    repo = OzonEconomicsRepository(
+        resources.database, article_daily_path=settings.ozon_advertising_daily_path, inbound=resources.inbound
+    )
+    last_complete_day = day - timedelta(days=1) if custom else selection.period_to
+    return await repo.metrics(selection, last_complete_day, custom, today=day)
+
+
+@router.get("/api/unit-economics-1c/ozon/table-version")
+async def table_version(
+    request: Request,
+    query: Annotated[OzonReportVersionRequest, Query()],
+    resources: AsyncResourcesDependency,
+) -> OzonReportPublication | None:
+    require_preview(request.state.user)
+    stores = accessible_stores(request.state.user, Marketplace.OZON)
+    if query.store and query.store not in stores:
+        raise HTTPException(403, WebErrorCode.FORBIDDEN)
+    service = resources.ozon_list_cache
+    day = service.today()
+    selection = query.query_on(stores, day)
+    custom = bool(query.date_from)
+    policy = getattr(request.state, "json_gzip_policy", None)
+    level = policy[1] if policy else None
+    if query.view == "metrics" and service.enabled:
+        return service.watch_publication(
+            service.cache,
+            METRICS_NAMESPACE,
+            _metrics_json,
+            stores,
+            selection,
+            custom,
+            day,
+            level,
+            partial(load_table_metrics, resources, selection, custom, day),
+        )
+    if query.view == "full" and service.full_enabled:
+        return service.watch_publication(
+            service.full_cache,
+            FULL_NAMESPACE,
+            _report_json,
+            stores,
+            selection,
+            custom,
+            day,
+            level,
+            partial(load_products, resources, selection, custom=custom, today=day),
+        )
+    return None
 
 
 @router.get("/api/unit-economics-1c/ozon/metrics", response_model=OzonTableMetrics)
@@ -481,12 +540,10 @@ async def table_metrics(
     if (query.store and query.store not in stores) or (query.article and not query.store):
         raise HTTPException(403, WebErrorCode.FORBIDDEN)
     service = resources.ozon_list_cache
-    repo = OzonEconomicsRepository(resources.database, inbound=resources.inbound)
     custom = bool(query.date_from)
 
     async def load(selection: OzonProductsQuery, day: date) -> OzonTableMetrics:
-        last_complete_day = day - timedelta(days=1) if custom else selection.period_to
-        return await repo.metrics(selection, last_complete_day, custom, today=day)
+        return await load_table_metrics(resources, selection, custom, day)
 
     if not service.enabled:
         day = service.today()
@@ -595,7 +652,8 @@ async def products(
             identity_streams=getattr(resources.ozon_list_cache, "identity_streams", None),
         )
 
-    if query == OzonReportRequest():
+    service = resources.ozon_list_cache
+    if query == OzonReportRequest() and not service.full_enabled:
         standard = resources.ozon_products_cache
         if standard.revision is not None and not standard.gzip_enabled:
             preferences = EncodingPreferences.read(request.headers)
@@ -603,8 +661,6 @@ async def products(
                 raise HTTPException(406, headers={"Vary": "Accept-Encoding"})
             return UncompressedReportResponse(resources.ozon_list_cache.identity_streams, standard_response)
         return await standard_response()
-
-    service = resources.ozon_list_cache
 
     async def detail(selection: OzonProductsQuery, day: date) -> OzonProductDetail:
         return await product_detail(resources, await load(selection, today=day))

@@ -12,6 +12,7 @@ from app.core.constants import (
     OZON_ORDERS,
     TIME,
     AdvertisingKind,
+    AdvertisingState,
     InboundAvailability,
     Marketplace,
     OzonDataIssueCode,
@@ -257,7 +258,13 @@ class OzonEconomicsRepository:
         self.inbound = inbound if inbound is not None else InboundReadRepository(database)
 
     async def catalog(
-        self, stores: tuple[str, ...], *, stock_view: OzonStockView = OzonStockView.WORKING, article: str = ""
+        self,
+        stores: tuple[str, ...],
+        *,
+        stock_view: OzonStockView = OzonStockView.WORKING,
+        article: str = "",
+        today: date | None = None,
+        omit_inactive: bool = True,
     ) -> OzonCatalog:
         if not stores:
             return OzonCatalog(products=())
@@ -271,6 +278,13 @@ class OzonEconomicsRepository:
             {(item.store_slug, item.article) for item in await repository.paused_products(stores, article)}
             if stocked is None
             else set()
+        )
+        inactive = (
+            await self._inactive_products(
+                frozenset(paused), today or datetime.now(TIME.moscow_timezone).date()
+            )
+            if paused and omit_inactive and not article and stock_view != OzonStockView.WORKING
+            else frozenset()
         )
         stock = table_for(StockItemRecord)
         statement = (
@@ -310,11 +324,70 @@ class OzonEconomicsRepository:
                     stock_paused=(row.store_slug, row.article) in paused,
                 )
                 for row in rows
-                if (stocked is None or (row.store_slug, row.article) in stocked)
+                if (row.store_slug, row.article) not in inactive
+                and (stocked is None or (row.store_slug, row.article) in stocked)
                 and (stock_view != OzonStockView.WORKING or (row.store_slug, row.article) not in paused)
                 and (stock_view != OzonStockView.OUT_OF_STOCK or (row.store_slug, row.article) in paused)
             )
         )
+
+    async def _inactive_products(self, candidates: OzonProductKeys, today: date) -> OzonProductKeys:
+        stores = tuple(sorted({store for store, _ in candidates}))
+        order_period = AdvertisingPeriod(
+            start=today - timedelta(days=OZON_ORDERS.lookback_days), end=today - timedelta(days=1)
+        )
+        order_states = await AsyncOrdersRepository(self.database).state_evidence(
+            stores, order_period.start, order_period.end
+        )
+        turnover = await AsyncTurnoverRepository(self.database).load(
+            OzonProductsQuery(stores=stores, period_from=order_period.start, period_to=order_period.end),
+            order_states=order_states,
+            today=today,
+        )
+        required_days = frozenset(period_days(order_period))
+        complete_stores = {
+            store
+            for store in stores
+            if store not in turnover.stale_stores
+            and required_days <= turnover.eligible_days.get(store, frozenset())
+        }
+        no_orders = {
+            key
+            for key in candidates
+            if key[0] in complete_stores
+            and not any(day.ordered or day.cancelled for day in turnover.products.get(key, ()))
+        }
+        if not no_orders:
+            return frozenset()
+        stores = tuple(sorted({store for store, _ in no_orders}))
+        ad_period = drr.calculator_advertising_period(today)
+        statuses = await article_advertising_history(
+            self.database, self.article_daily_path, stores, ad_period, ""
+        )
+        by_store: dict[str, list[AdvertisingSourceStatus]] = defaultdict(list)
+        for status in statuses:
+            by_store[status.store_slug].append(status)
+        days = period_days(ad_period)
+        indexes = {
+            store: AdvertisingReadIndex(source_days_for_dates(days, tuple(by_store[store])))
+            for store in stores
+        }
+        configured = {store: tokens.has_performance_credentials(store) for store in stores}
+        inactive = set()
+        for store, article in no_orders:
+            advertising = spend_summary(
+                ad_period,
+                indexes[store].article(article),
+                article=article,
+                credentials_present=configured[store],
+            )
+            if all(
+                expense.amount == 0 and expense.state == AdvertisingState.READY and not expense.stale
+                for day in advertising.days
+                for expense in day.breakdown
+            ):
+                inactive.add((store, article))
+        return frozenset(inactive)
 
     async def metrics(
         self,
@@ -439,7 +512,13 @@ class OzonEconomicsRepository:
                 )
             )
         elif query.stores:
-            catalog = await self.catalog(query.stores, stock_view=query.stock, article=query.article)
+            catalog = await self.catalog(
+                query.stores,
+                stock_view=query.stock,
+                article=query.article,
+                today=today,
+                omit_inactive=target is None,
+            )
             included = frozenset(
                 (item.store_slug, item.article) for item in catalog.products if not item.stock_paused
             )

@@ -164,13 +164,20 @@ class ListCacheTests(unittest.IsolatedAsyncioTestCase):
         await self.get("?store=a")
         before = self.loader.await_count
         self.service.invalidate_store("a")
-        await self.get("?store=b")
+        self.revision = ListRevision((), None, stores=(("a", "new"),))
+        unaffected = await self.get("?store=b")
         await self.get("?store=a")
         # Then
-        self.assertEqual(self.loader.await_count, before + 1)
+        self.assertEqual(self.loader.await_count, before)
+        await self.service._refresh_reports()
+        self.assertEqual(self.loader.await_count, before + 4)
+        self.assertEqual(
+            (await self.get("?store=b")).headers["x-ozon-report-version"],
+            unaffected.headers["x-ozon-report-version"],
+        )
         self.revision = ListRevision((), uuid4())
-        await self.get("?store=b")
-        self.assertEqual(self.loader.await_count, before + 2)
+        await self.service._refresh_reports()
+        self.assertEqual(self.loader.await_count, before + 9)
         self.day = date(2026, 12, 3)
         new_day = await self.get()
         self.assertEqual(new_day.json()["period_to"], "2026-12-02")
@@ -205,24 +212,26 @@ class ListCacheTests(unittest.IsolatedAsyncioTestCase):
 
     # Тест-кейс: неудачная проверка версии и отключение пилота.
     async def test_unavailable_and_disabled(self):
-        """Тест-кейс: ошибка версии. Ожидается 503 без выдачи старой записи и штатный BYPASS при отключении."""
+        """Тест-кейс: ошибка версии. Готовая версия доступна, холодный отчёт возвращает 503."""
         # Given
         ok = await self.get()
         self.service._read = AsyncMock(side_effect=RevisionUnavailable)
         # When
-        err = await self.get()
+        warm = await self.get()
+        cold = await self.get("?store=a")
         self.service.enabled = False
         with patch("app.dto.ozon_economics.datetime") as clock:
             clock.now.return_value.date.return_value = self.day
             fallback = await self.get()
         # Then
-        self.assertEqual((err.status_code, err.headers["retry-after"]), (503, "1"))
+        self.assertEqual((warm.status_code, warm.content), (200, ok.content))
+        self.assertEqual((cold.status_code, cold.headers["retry-after"]), (503, "1"))
         self.assertEqual((fallback.status_code, fallback.content), (200, ok.content))
         self.assertEqual(self.loader.await_count, 2)
 
     # Тест-кейс: сохранение настроек кабинета и отказ из-за конфликта.
     async def test_store_write_invalidation(self):
-        """Тест-кейс: изменение настроек. Ожидается инвалидация затронутых выборок после успеха."""
+        """Тест-кейс: изменение настроек. Фоновая сборка обновляет затронутые выборки после успеха."""
         # Given
         await self.get()
         await self.get("?store=a")
@@ -239,11 +248,14 @@ class ListCacheTests(unittest.IsolatedAsyncioTestCase):
             await self.get("?store=a")
             self.assertEqual(self.loader.await_count, 3)
             self.assertEqual((await self.client.put(url, json=data, headers=headers)).status_code, 200)
+            self.revision = ListRevision((), None, stores=(("a", str(uuid4())),))
             # Then
             await self.get("?store=b")
             self.assertEqual(self.loader.await_count, 3)
             await self.get("?store=a")
             await self.get()
+            self.assertEqual(self.loader.await_count, 3)
+            await self.service._refresh_reports()
             self.assertEqual(self.loader.await_count, 5)
 
     # Тест-кейс: инициатор уходит, профилирование общей работы продолжается.
@@ -339,7 +351,7 @@ class ListCacheTests(unittest.IsolatedAsyncioTestCase):
 
     # Тест-кейс: атомарный маркер и коммит состояния задания из другого процесса.
     async def test_external_revision(self):
-        """Тест-кейс: внешний писатель. Ожидается новая версия в веб-процессе при следующем GET."""
+        """Тест-кейс: внешний писатель. Веб-процесс публикует новую версию в фоне."""
         # Given
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "jobs.db"
@@ -354,12 +366,17 @@ class ListCacheTests(unittest.IsolatedAsyncioTestCase):
                 await connection.run_sync(table_for(InboundSupplySnapshotRecord).create)
             self.service._read = OzonListRevisionReader(database, marker)
             try:
-                await self.get()
-                await self.get()
+                initial = await self.get()
                 # When
                 script = "from pathlib import Path; import sys,os,uuid; p=Path(sys.argv[1]); t=p.with_suffix('.tmp'); t.write_text(str(uuid.uuid4()),encoding='ascii'); os.replace(t,p)"
                 subprocess.run([sys.executable, "-c", script, str(marker)], check=True)
-                await self.get()
+                self.assertEqual((await self.get()).content, initial.content)
+                self.assertEqual(self.loader.await_count, 1)
+                await self.service._refresh_reports()
+                marked = await self.get()
+                self.assertNotEqual(
+                    marked.headers["x-ozon-report-version"], initial.headers["x-ozon-report-version"]
+                )
                 subprocess.run(
                     [
                         sys.executable,
@@ -370,11 +387,20 @@ class ListCacheTests(unittest.IsolatedAsyncioTestCase):
                     ],
                     check=True,
                 )
-                await self.get()
-                await self.get()
+                self.assertEqual(
+                    (await self.get()).headers["x-ozon-report-version"],
+                    marked.headers["x-ozon-report-version"],
+                )
+                await self.service._refresh_reports()
+                latest = await self.get()
                 # Then
                 self.assertEqual(self.loader.await_count, 3)
                 marker.write_text("invalid", encoding="ascii")
-                self.assertEqual((await self.get()).status_code, 503)
+                await self.service._refresh_reports()
+                warm = await self.get()
+                self.assertEqual((warm.status_code, warm.content), (200, latest.content))
+                self.assertEqual(
+                    warm.headers["x-ozon-report-version"], latest.headers["x-ozon-report-version"]
+                )
             finally:
                 await database.close()

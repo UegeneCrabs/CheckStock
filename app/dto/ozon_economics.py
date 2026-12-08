@@ -1,7 +1,8 @@
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Self
+from typing import Literal, Self
+from uuid import UUID
 
 from pydantic import Field, model_validator
 
@@ -329,6 +330,15 @@ class OzonReportRequest(OzonProductListRequest):
         return self._query(stores, self.article, today=today)
 
 
+class OzonReportVersionRequest(OzonProductListRequest):
+    view: Literal["full", "metrics"]
+
+
+class OzonReportPublication(DtoModel):
+    version: UUID
+    published_at: datetime
+
+
 class OzonPeriodSelection(DtoModel):
     period_days: int
     period_from: date
@@ -373,8 +383,7 @@ class OzonTableAdvertising(DtoModel):
     drr_basis: OzonDrrMetrics | None
 
 
-class OzonTableProduct(OzonProductIdentity):
-    stock_paused: bool = False
+class OzonTableProduct(OzonCatalogProduct):
     rating: float | None
     reviews_count: int | None
     manager: str | None

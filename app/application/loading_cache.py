@@ -195,15 +195,19 @@ class LoadingCache[K: Hashable, V]:
     def _remove(self, key: K) -> None:
         self.stats.size -= self._entries.pop(key).size
 
-    def _fresh(self, key: K) -> Entry[V] | None:
+    def _fresh(self, key: K, *, touch: bool = True) -> Entry[V] | None:
         entry = self._entries.get(key)
         if entry is not None and entry.expires <= self.clock():
             self._remove(key)
             self.stats.expired += 1
             return None
-        if entry is not None:
+        if entry is not None and touch:
             self._entries.move_to_end(key)
         return entry
+
+    def peek(self, key: K) -> V | None:
+        entry = self._fresh(key, touch=False)
+        return entry.value if entry is not None else None
 
     def get(self, key: K) -> V | None:
         entry = self._fresh(key)
@@ -215,14 +219,14 @@ class LoadingCache[K: Hashable, V]:
     def needs_load(self, key: K) -> bool:
         return key not in self._flights and self._fresh(key) is None
 
-    def remember(self, values: Mapping[K, V]) -> None:
+    def remember(self, values: Mapping[K, V], *, retain: bool = False) -> None:
         if self.closed or not self.limits.ttl or not values:
             return
         now = self.clock()
         self._expire(now)
         for key, value in values.items():
             self.invalidate(key)
-            self._store(key, value, frozenset(), self.limits.ttl, now=now)
+            self._store(key, value, frozenset(), float("inf") if retain else self.limits.ttl, now=now)
 
     def invalidate(self, key: K) -> None:
         if key in self._entries:

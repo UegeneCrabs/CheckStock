@@ -5,14 +5,6 @@
 .is-ozon-preview .ue1c-drawer-head button[hidden],
 .is-ozon-preview .ue1c-detail-loading i[hidden] { display: none; }
 .is-ozon-preview .ue1c-drawer-head { grid-template-columns: 52px minmax(0, 1fr); }
-.is-ozon-preview .ue1c-open-article {
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--ue-accent);
-    cursor: pointer;
-    text-decoration: underline;
-}
 .is-ozon-preview .ue1c-column-resize {
     position: absolute;
     z-index: 1;

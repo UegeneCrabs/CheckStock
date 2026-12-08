@@ -85,18 +85,23 @@ window.OzonPricesUI = (() => {
             const input = calculator.querySelector('[data-calculator-input="' + key + '"]');
             if (input) input.closest('.ue1c-calculator-row').hidden = true;
         });
+        const commission = product.commission || {};
+        const values = { commission_percent: commission.percent ?? null, commission_amount: commission.amount ?? null };
+        priceFields.forEach(input => {
+            const key = input.dataset.ozonPriceInput;
+            const price = (product.price || {})[key] || {};
+            values[key] = price.state === 'conflict' ? null : price.amount ?? null;
+        });
+        const sourceSnapshot = JSON.stringify(values);
         let session = sessions.get(root);
         if (!session || session.productId !== product.id) {
             clear(root);
-            const commission = product.commission || {};
-            const values = { commission_percent: commission.percent ?? null, commission_amount: commission.amount ?? null };
-            priceFields.forEach(input => {
-                const key = input.dataset.ozonPriceInput;
-                const price = (product.price || {})[key] || {};
-                values[key] = price.state === 'conflict' ? null : price.amount ?? null;
-            });
-            session = { productId: product.id, values, draft: {}, edits: [], invalid: new Set(), initialized: false, sequence: 0, helpDiscounts: new Set() };
+            session = { productId: product.id, values, sourceSnapshot, draft: {}, edits: [], invalid: new Set(), initialized: false, sequence: 0, helpDiscounts: new Set() };
             sessions.set(root, session);
+        } else if (session.sourceSnapshot !== sourceSnapshot && !session.modified && !session.tariffId) {
+            session.sourceSnapshot = sourceSnapshot;
+            session.values = values;
+            session.initialized = false;
         }
         session.helpProduct = product;
         priceFields.forEach(input => {

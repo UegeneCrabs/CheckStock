@@ -14,7 +14,7 @@ from app.application.loading_cache import BuildCapacity, CacheBusy, CacheInvalid
 from app.core.constants import OZON_REPORTS
 from app.core.request_profile import current_profile, response_sizes, stage
 from app.dto.ozon_economics import OzonProductListRequest, OzonProductsQuery
-from app.infrastructure.ozon_list_cache import OzonListCache
+from app.infrastructure.ozon_list_cache import OzonListCache, PublishedListBytes
 from app.infrastructure.ozon_list_revision import RevisionUnavailable
 from app.web.json_gzip import EncodingPreferences
 
@@ -118,6 +118,10 @@ def prepared_response(
     request.state.ozon_products_representation = True
     response_sizes(encoded.raw_size, len(encoded.gzip_body) if encoded.gzip_body else None)
     headers = {"Vary": "Accept-Encoding"} if vary else {}
+    if isinstance(encoded, PublishedListBytes):
+        publication = encoded.publication
+        headers["X-Ozon-Report-Version"] = str(publication.version)
+        headers["X-Ozon-Report-Published-At"] = publication.published_at.isoformat()
     if compressed:
         headers["Content-Encoding"] = "gzip"
         return Response(encoded.gzip_body, media_type=JSONResponse.media_type, headers=headers)

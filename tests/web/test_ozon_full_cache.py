@@ -1014,16 +1014,19 @@ class FullCacheTests(unittest.IsolatedAsyncioTestCase):
                 paths = ("store=b", "store=a&article=one", "period_days=14", "")
                 for q in paths:
                     await self.get(q)
+                other_version = (await self.get(paths[0])).headers["x-ozon-report-version"]
                 # When
                 for operation, expected in (("cabinet", 61), ("set", 42), ("reset", 61)):
+                    count = self.load.await_count
                     await asyncio.to_thread(
                         subprocess.run,
                         [sys.executable, "-m", "tests.web.test_ozon_full_cache", str(db.path), operation],
                         check=True,
                     )
-                    count = self.load.await_count
-                    await self.get(paths[0])
-                    self.assertEqual(self.load.await_count, count)
+                    await self.service._refresh_reports()
+                    self.assertEqual(
+                        (await self.get(paths[0])).headers["x-ozon-report-version"], other_version
+                    )
                     for q in paths[1:]:
                         res = await self.get(q)
                         item = res.json()["product"] if "article" in q else res.json()["products"][0]

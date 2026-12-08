@@ -701,7 +701,8 @@ async def lifespan(application: FastAPI):
             await reconcile_saved(resources.database)
             watcher = None
             if (
-                settings.ozon_products_cache_seconds
+                not resources.ozon_list_cache.full_enabled
+                and settings.ozon_products_cache_seconds
                 and settings.ozon_products_cache_import_marker is not None
             ):
                 from app.infrastructure.ozon_products_report import watch_advertising_imports
