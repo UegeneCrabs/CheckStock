@@ -102,7 +102,7 @@ show_service_failure() {
 }
 
 wait_healthy() {
-  local service="$1" attempts="$2" id state i
+  local service="$1" attempts="$2" wait_for_startup="${3:-false}" id state running restarts health i
   echo "Waiting for $service to become healthy" >&2
   id="$("${compose[@]}" ps -a -q "$service")"
   if [[ -z "$id" ]]; then
@@ -110,13 +110,18 @@ wait_healthy() {
     return 1
   fi
   for ((i=0; i<attempts; i++)); do
-    state="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$id")"
-    if [[ "$state" == healthy ]]; then
+    state="$(docker inspect --format '{{.State.Running}} {{.RestartCount}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$id")"
+    read -r running restarts health <<< "$state"
+    if [[ "$wait_for_startup" == true && ( "$running" != true || "$restarts" != 0 ) ]]; then
+      show_service_failure "$service" 'container stopped or restarted during startup'
+      return 1
+    fi
+    if [[ "$health" == healthy ]]; then
       echo "Service $service is healthy" >&2
       return 0
     fi
-    if [[ "$state" == unhealthy || "$state" == none ]]; then
-      show_service_failure "$service" "health status is $state"
+    if [[ "$health" == none || ( "$health" == unhealthy && "$wait_for_startup" == false ) ]]; then
+      show_service_failure "$service" "health status is $health"
       return 1
     fi
     sleep 5
@@ -273,7 +278,7 @@ deploy_stage='dashboard mount verification'
 echo 'Grafana dashboard mounts match release files'
 
 deploy_stage='app healthcheck'
-wait_healthy app 24
+wait_healthy app 120 true
 if [[ -n "$ui_origin" ]]; then
   deploy_stage='React subdomain verification'
   check_react_ui
