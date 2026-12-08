@@ -20,6 +20,7 @@ from app.application.loading_cache import (
     Lookup,
 )
 from app.application.ozon_report_profile import report_build
+from app.application.ozon_versioned_cache import OzonVersionedCache, SourceRefresh
 from app.config import Settings
 from app.core.constants import OZON_HISTORY, OZON_REPORTS, TIME, OzonCacheBuildResult, OzonCacheRefreshCause
 from app.core.logging_config import log_tags, tagged_logger
@@ -85,6 +86,12 @@ class ReportStoreEdit:
 NO_STORE_EDIT = ReportStoreEdit(number=0, cause=OzonCacheRefreshCause.SOURCE_REVISION)
 
 
+@dataclass(frozen=True, slots=True)
+class EditableReportVersion:
+    revision: ListRevision
+    edit: int
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ReportBuildTrigger:
     cause: OzonCacheRefreshCause
@@ -133,7 +140,6 @@ class ScopedReportKey:
     day: date
     period_from: date
     comparison_from: date | None
-    revision: ListRevision
     level: int | None
 
 
@@ -147,6 +153,7 @@ class OzonListCache:
         self.dimensions_retry = config.ozon_dimensions_retry
         self.timeout = config.ozon_list_cache_timeout
         self.refresh_seconds = config.ozon_report_refresh_seconds
+        self.profit_category_refresh = config.ozon_category_cache_seconds or float("inf")
         self.threaded_json = config.ozon_report_threaded_json
         self.identity_limit = config.ozon_large_identity_limit
         self.identity_streams = BuildCapacity(
@@ -194,7 +201,7 @@ class OzonListCache:
             lambda value: value.size,
             capacity=self.capacity,
         )
-        self.detail_cache: LoadingCache[ListKey, JsonBytes] = LoadingCache(
+        self.detail_cache: OzonVersionedCache[ListKey, JsonBytes, EditableReportVersion] = OzonVersionedCache(
             replace(
                 self.cache.limits,
                 ttl=config.ozon_detail_cache_seconds,
@@ -203,7 +210,7 @@ class OzonListCache:
                 entries=config.ozon_detail_cache_entries,
             ),
             lambda value: value.size,
-            capacity=self.capacity,
+            capacity=self.addressed,
         )
         self.target_cache: LoadingCache[ListKey, JsonBytes] = LoadingCache(
             replace(
@@ -216,27 +223,31 @@ class OzonListCache:
             lambda value: value.size,
             capacity=self.capacity,
         )
-        self.history_cache: LoadingCache[ScopedReportKey, JsonBytes] = LoadingCache(
-            replace(
-                self.cache.limits,
-                ttl=config.ozon_history_cache_seconds,
-                entries=OZON_REPORTS.history_cache_entries,
-                bytes=OZON_REPORTS.history_cache_bytes,
-                entry_bytes=OZON_REPORTS.history_cache_entry_bytes,
-            ),
-            lambda value: value.size,
-            capacity=self.addressed,
+        self.history_cache: OzonVersionedCache[ScopedReportKey, JsonBytes, EditableReportVersion] = (
+            OzonVersionedCache(
+                replace(
+                    self.cache.limits,
+                    ttl=config.ozon_history_cache_seconds,
+                    entries=OZON_REPORTS.history_cache_entries,
+                    bytes=OZON_REPORTS.history_cache_bytes,
+                    entry_bytes=OZON_REPORTS.history_cache_entry_bytes,
+                ),
+                lambda value: value.size,
+                capacity=self.addressed,
+            )
         )
-        self.profit_cache: LoadingCache[ScopedReportKey, JsonBytes] = LoadingCache(
-            replace(
-                self.cache.limits,
-                ttl=config.ozon_unit_profit_cache_seconds,
-                entries=OZON_REPORTS.profit_cache_entries,
-                bytes=OZON_REPORTS.profit_cache_bytes,
-                entry_bytes=OZON_REPORTS.profit_cache_entry_bytes,
-            ),
-            lambda value: value.size,
-            capacity=self.capacity,
+        self.profit_cache: OzonVersionedCache[ScopedReportKey, JsonBytes, EditableReportVersion] = (
+            OzonVersionedCache(
+                replace(
+                    self.cache.limits,
+                    ttl=config.ozon_unit_profit_cache_seconds,
+                    entries=OZON_REPORTS.profit_cache_entries,
+                    bytes=OZON_REPORTS.profit_cache_bytes,
+                    entry_bytes=OZON_REPORTS.profit_cache_entry_bytes,
+                ),
+                lambda value: value.size,
+                capacity=self.capacity,
+            )
         )
         self.list_caches = (self.cache, self.full_cache, self.detail_cache, self.target_cache)
         self.caches = (*self.list_caches, self.history_cache, self.profit_cache)
@@ -339,8 +350,11 @@ class OzonListCache:
         self._store_edits[store] = ReportStoreEdit(number=self._edit_number, cause=cause, store=store)
 
     def _store_edit(self, key: ListKey) -> ReportStoreEdit:
+        return self._latest_edit(key.selection.stores)
+
+    def _latest_edit(self, stores: tuple[str, ...]) -> ReportStoreEdit:
         return max(
-            (self._store_edits.get(store, NO_STORE_EDIT) for store in key.selection.stores),
+            (self._store_edits.get(store, NO_STORE_EDIT) for store in stores),
             key=lambda edit: edit.number,
             default=NO_STORE_EDIT,
         )
@@ -383,7 +397,6 @@ class OzonListCache:
                 day=day,
                 period_from=period_from,
                 comparison_from=comparison_from,
-                revision=await self._read_scoped(RevisionReport.HISTORY, selection.stores),
                 level=level,
             ),
             self.capacity_for(selection),
@@ -411,7 +424,6 @@ class OzonListCache:
                 day=day,
                 period_from=query.date_from,
                 comparison_from=None,
-                revision=await self._read_scoped(RevisionReport.PROFIT, stores),
                 level=level,
             ),
             self.capacity,
@@ -441,7 +453,7 @@ class OzonListCache:
 
     async def _lookup_report[T](
         self,
-        cache: LoadingCache[ScopedReportKey, JsonBytes],
+        cache: OzonVersionedCache[ScopedReportKey, JsonBytes, EditableReportVersion],
         report: RevisionReport,
         namespace: str,
         adapter: TypeAdapter[T],
@@ -451,40 +463,34 @@ class OzonListCache:
         *,
         keep: Callable[[T], bool] | None = None,
     ) -> Lookup[JsonBytes]:
-        group = frozenset((namespace, *("store:" + store for store in key.stores)))
-        lifetime = cache.limits.ttl
+        lifetime = float("inf")
 
-        async def assemble() -> JsonBytes:
+        async def read() -> EditableReportVersion:
+            revision = await self._read_scoped(report, key.stores)
+            edit = self._latest_edit(key.stores).number if report == RevisionReport.PROFIT else 0
+            return EditableReportVersion(revision, edit)
+
+        async def assemble(_: EditableReportVersion) -> JsonBytes:
             nonlocal lifetime
             with report_build(namespace):
-                if self.today() != key.day:
-                    raise CacheInvalidated
                 model = await load()
-                if keep is not None and not keep(model):
-                    lifetime = 0
-                encoded = await json_bytes(adapter, model, key.level, threaded_json=self.threaded_json)
-                del model
-                if (
-                    await self._read_scoped(report, key.stores, publishing=True) != key.revision
-                    or self.today() != key.day
-                ):
-                    raise CacheInvalidated
-                return encoded
+                if keep is not None:
+                    lifetime = self.profit_category_refresh if keep(model) else 0
+                return await json_bytes(adapter, model, key.level, threaded_json=self.threaded_json)
 
-        if self.today() != key.day:
-            raise CacheInvalidated
         try:
-            hit = await cache.get_or_load(
+            hit = await cache.lookup_source(
                 key,
-                group,
-                assemble,
-                timeout=self.timeout,
-                value_ttl=lambda _: lifetime,
-                capacity=capacity,
-                scope=tuple(sorted(key.stores)),
+                SourceRefresh(
+                    scope=tuple(sorted(key.stores)),
+                    read=read,
+                    build=assemble,
+                    current=lambda: self.today() == key.day,
+                    timeout=self.timeout,
+                    capacity=capacity,
+                    value_ttl=lambda _: lifetime,
+                ),
             )
-            if self.today() != key.day:
-                raise CacheInvalidated
             cache_state("unit_profit" if report == RevisionReport.PROFIT else "history", hit.state)
             return hit
         finally:
@@ -768,6 +774,37 @@ class OzonListCache:
         lifetime: Callable[[T], float] | None = None,
     ) -> Lookup[JsonBytes]:
         result: Lookup[JsonBytes]
+        if namespace == DETAIL_NAMESPACE and cache is self.detail_cache and cache.limits.ttl:
+            key = self._key(namespace, access, selection, custom, day, level)
+            refresh_after = float("inf")
+
+            async def read() -> EditableReportVersion:
+                revision = await self.revision(selection.stores)
+                return EditableReportVersion(revision, self._store_edit(key).number)
+
+            async def assemble(_: EditableReportVersion) -> JsonBytes:
+                nonlocal refresh_after
+                with report_build(namespace):
+                    model = await load()
+                    refresh_after = lifetime(model) if lifetime is not None else float("inf")
+                    return await json_bytes(adapter, model, level)
+
+            try:
+                result = await self.detail_cache.lookup_source(
+                    key,
+                    SourceRefresh(
+                        scope=tuple(sorted(selection.stores)),
+                        read=read,
+                        build=assemble,
+                        current=lambda: self.today() == day,
+                        timeout=self.timeout,
+                        value_ttl=lambda _: refresh_after,
+                    ),
+                )
+                self._profile_state(cache, namespace, result.state)
+                return result
+            finally:
+                self._profile_metrics(cache)
         retained = (
             namespace in RETAINED_NAMESPACES
             and cache.limits.ttl

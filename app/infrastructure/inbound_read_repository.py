@@ -1,6 +1,6 @@
 import asyncio
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from sys import getsizeof
 
@@ -8,7 +8,8 @@ from pydantic import BaseModel, TypeAdapter
 from sqlalchemy import ColumnElement, and_, case, or_, select, tuple_
 
 from app.application.json_representation import joined_thread
-from app.application.loading_cache import BuildCapacity, CacheInvalidated, CacheLimits, LoadingCache
+from app.application.loading_cache import BuildCapacity, CacheInvalidated, CacheLimits
+from app.application.ozon_versioned_cache import OzonVersionedCache, SourceRefresh
 from app.config import Settings
 from app.core.constants import OZON_INBOUND, Marketplace
 from app.core.request_profile import CacheState, cache_state, current_profile, stage
@@ -18,7 +19,6 @@ from app.infrastructure.async_database import AsyncDatabase, table_for
 from app.infrastructure.orm import InboundSupplySnapshotRecord
 
 _SUPPLIES = TypeAdapter(tuple[InboundSupply, ...])
-_CONTENT_GROUP = "ozon.inbound.payload.v1"
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +63,7 @@ class SnapshotMetadata:
 class SnapshotContents:
     supplies: tuple[InboundSupply, ...]
     weight: int
+    publication: InboundContentKey | None = None
 
 
 def decode_inbound_supplies(payload: str) -> tuple[InboundSupply, ...]:
@@ -114,10 +115,10 @@ class InboundReadRepository:
         self.database = database
         self.timeout = config.ozon_inbound_cache_timeout if config is not None else None
         self._batch = asyncio.Lock()
-        self.cache: LoadingCache[InboundContentKey, SnapshotContents] | None = None
+        self.cache: OzonVersionedCache[StockTarget, SnapshotContents, InboundContentKey] | None = None
         if config is not None and config.ozon_inbound_cache_enabled and config.ozon_inbound_cache_seconds:
             limits = inbound_limits(config)
-            self.cache = LoadingCache(
+            self.cache = OzonVersionedCache(
                 limits,
                 lambda value: value.weight,
                 capacity=BuildCapacity(
@@ -128,21 +129,26 @@ class InboundReadRepository:
                 ),
             )
 
-    async def snapshots(self, targets: tuple[StockTarget, ...]) -> tuple[InboundSnapshot, ...]:
-        return tuple(observation.snapshot for observation in await self.observations(targets))
+    async def snapshots(
+        self, targets: tuple[StockTarget, ...], *, wait_for_fresh: bool = True
+    ) -> tuple[InboundSnapshot, ...]:
+        return tuple(
+            observation.snapshot
+            for observation in await self.observations(targets, wait_for_fresh=wait_for_fresh)
+        )
 
     async def observations(
-        self, targets: tuple[StockTarget, ...], *, published_only: bool = False
+        self, targets: tuple[StockTarget, ...], *, published_only: bool = False, wait_for_fresh: bool = True
     ) -> tuple[InboundObservation, ...]:
         if not targets:
             return ()
         if self.cache is not None and len(targets) > 1:
             async with self._batch:
-                return await self._observations(targets, published_only, batch=True)
-        return await self._observations(targets, published_only, batch=False)
+                return await self._observations(targets, published_only, wait_for_fresh, batch=True)
+        return await self._observations(targets, published_only, wait_for_fresh, batch=False)
 
     async def _observations(
-        self, targets: tuple[StockTarget, ...], published_only: bool, *, batch: bool
+        self, targets: tuple[StockTarget, ...], published_only: bool, wait_for_fresh: bool, *, batch: bool
     ) -> tuple[InboundObservation, ...]:
         width = OZON_INBOUND.snapshot_read_batch if batch else 1
         cache = self.cache
@@ -160,13 +166,14 @@ class InboundReadRepository:
                         and target.marketplace == Marketplace.OZON
                         and (metadata := rows.get(target)) is not None
                         and (not published_only or metadata.key.last_success)
-                        and cache.needs_load(metadata.key)
+                        and (wait_for_fresh or cache.peek(target) is None)
+                        and cache.needs_load(target, revision=metadata.key)
                     )
                     payloads = await self._payloads(pending) if len(pending) > 1 else {}
                     for target in window:
                         observations.append(
                             await self._observe(
-                                target, rows.get(target), published_only, payloads.get(target)
+                                target, rows.get(target), published_only, wait_for_fresh, payloads.get(target)
                             )
                         )
                 return tuple(observations)
@@ -215,6 +222,7 @@ class InboundReadRepository:
         target: StockTarget,
         metadata: SnapshotMetadata | None,
         published_only: bool,
+        wait_for_fresh: bool,
         payload: str | None = None,
     ) -> InboundObservation:
         if metadata is None:
@@ -232,9 +240,28 @@ class InboundReadRepository:
             cache_state("inbound_contents", CacheState.BYPASS)
         else:
             key = metadata.key
-            load = partial(self._load, key, payload) if payload is not None else partial(self._load, key)
-            result = await cache.get_or_load(key, frozenset((_CONTENT_GROUP,)), load, timeout=self.timeout)
+
+            async def build(version: InboundContentKey) -> SnapshotContents:
+                if payload is not None and version == key:
+                    return await self._load(version, payload)
+                return await self._load(version)
+
+            result = await cache.lookup_observed(
+                target,
+                SourceRefresh(
+                    scope=target,
+                    read=partial(self._read_key, target),
+                    build=build,
+                    timeout=self.timeout,
+                    validate=self.is_current,
+                ),
+                key,
+                wait_for_fresh=wait_for_fresh,
+            )
+            payload = None
             supplies = result.value.supplies
+            if result.value.publication is not None:
+                metadata = replace(metadata, key=result.value.publication)
             cache_state("inbound_contents", result.state)
             if (profile := current_profile.get()) is not None:
                 profile.cache_metrics["inbound_bytes"] = cache.stats.size
@@ -242,6 +269,10 @@ class InboundReadRepository:
                 label = "inbound_" + result.state.value.lower()
                 profile.cache_metrics[label] = profile.cache_metrics.get(label, 0) + 1
         return InboundObservation(metadata.key, metadata.snapshot(supplies))
+
+    async def _read_key(self, target: StockTarget) -> InboundContentKey:
+        metadata = (await self._metadata((target,))).get(target)
+        return metadata.key if metadata is not None else InboundContentKey(target, None, None)
 
     @staticmethod
     def _conditions(key: InboundContentKey) -> tuple[ColumnElement[bool], ...]:
@@ -280,9 +311,7 @@ class InboundReadRepository:
         if payload is None:
             raise CacheInvalidated
         value = await joined_thread(lambda: snapshot_contents(payload))
-        if not await self.is_current(key):
-            raise CacheInvalidated
-        return value
+        return replace(value, publication=key)
 
     async def close(self) -> None:
         if self.cache is not None:

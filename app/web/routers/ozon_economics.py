@@ -697,7 +697,7 @@ async def products(
                 costs = item.product.new_product_costs
                 if costs is not None and costs.logistics is not None and costs.logistics.volume_l is None:
                     return service.dimensions_retry
-                return service.detail_cache.limits.ttl
+                return float("inf")
 
             return await service.lookup_as(
                 service.detail_cache,

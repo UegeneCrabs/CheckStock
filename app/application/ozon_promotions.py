@@ -1,7 +1,8 @@
 import asyncio
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
-from dataclasses import asdict, dataclass
+from contextvars import Context
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from functools import partial
 from time import monotonic
@@ -13,6 +14,7 @@ from app.config import settings
 from app.core.constants import (
     OZON_PROMOTIONS,
     OZON_REFERENCE_CACHE,
+    OZON_REPORTS,
     HTTPStatus,
     OzonPromotionIssue,
     OzonPromotionStatus,
@@ -48,6 +50,7 @@ class CachedPromotions:
     response: OzonPromotions
     expires: float
     size: int
+    retry_at: float = 0
 
 
 class OzonPromotionsCache:
@@ -56,6 +59,7 @@ class OzonPromotionsCache:
         self.items: OrderedDict[PromotionKey, CachedPromotions] = OrderedDict()
         self.locks = tuple(asyncio.Lock() for _ in range(OZON_REFERENCE_CACHE.lock_stripes))
         self.loading: dict[PromotionKey, bool] = {}
+        self.refreshes: dict[PromotionKey, asyncio.Task[None]] = {}
         self.stats = CacheStats()
         self.closed = False
 
@@ -70,16 +74,40 @@ class OzonPromotionsCache:
         self.stats.invalidated += 1
 
     def ready(self, key: PromotionKey) -> OzonPromotions | None:
+        entry = self.entry(key)
+        return entry.response if entry is not None else None
+
+    def entry(self, key: PromotionKey) -> CachedPromotions | None:
         entry = self.items.get(key)
         if entry is None:
             return None
-        if entry.expires <= monotonic():
-            self._remove(key)
-            self.stats.expired += 1
-            return None
         self.items.move_to_end(key)
         self.stats.hits += 1
-        return entry.response
+        return entry
+
+    def refresh(self, key: PromotionKey, load: Callable[[], Awaitable[OzonPromotions]]) -> None:
+        if (
+            self.closed
+            or key in self.refreshes
+            or key in self.loading
+            or len(self.refreshes) >= self.capacity.limit
+        ):
+            return
+
+        async def run() -> None:
+            previous = self.items.get(key)
+            try:
+                await load()
+            except Exception:
+                pass
+            finally:
+                if previous is not None and self.items.get(key) is previous:
+                    self.items[key] = replace(
+                        previous, retry_at=monotonic() + OZON_REPORTS.report_retry_seconds
+                    )
+                del self.refreshes[key]
+
+        self.refreshes[key] = asyncio.create_task(run(), context=Context())
 
     async def publish(self, key: PromotionKey, value: OzonPromotions) -> None:
         if not value.complete or not settings.ozon_promotions_cache_seconds:
@@ -88,10 +116,10 @@ class OzonPromotionsCache:
         limits = OZON_REFERENCE_CACHE
         if self.closed or not self.loading.get(key):
             return
-        self._remove(key)
         if size > min(limits.promotion_bytes, limits.promotion_entry_bytes):
             self.stats.oversized += 1
             return
+        self._remove(key)
         while self.items and (
             len(self.items) >= OZON_PROMOTIONS.cache_size or self.stats.size + size > limits.promotion_bytes
         ):
@@ -106,6 +134,13 @@ class OzonPromotionsCache:
         self.closed = True
         self.items.clear()
         self.stats.size = 0
+        for task in self.refreshes.values():
+            task.cancel()
+
+    async def wait_closed(self) -> None:
+        if self.refreshes:
+            await asyncio.gather(*self.refreshes.values(), return_exceptions=True)
+            self.refreshes.clear()
 
 
 class OzonPromotionsService:
@@ -141,15 +176,13 @@ class OzonPromotionsService:
         key = (self.scope, article)
         cache = self.cache
         try:
-            if not fresh and (cached := cache.ready(key)) is not None:
-                cache_state("promotions", CacheState.HIT)
-                return cached
+            if not fresh and (cached := cache.entry(key)) is not None:
+                return self._cached(key, cached, article, product_id)
             gate = cache.locks[hash(self.scope) % len(cache.locks)]
             async with cache.capacity.slot(gate, enforce_build_timeout=False):
-                if not fresh and (cached := cache.ready(key)) is not None:
-                    cache_state("promotions", CacheState.WAIT)
+                if not fresh and (cached := cache.entry(key)) is not None:
                     cache.stats.waits += 1
-                    return cached
+                    return self._cached(key, cached, article, product_id)
                 cache_state("promotions", CacheState.BYPASS if fresh else CacheState.MISS)
                 cache.stats.misses += not fresh
                 cache.stats.builds += 1
@@ -171,6 +204,18 @@ class OzonPromotionsService:
                 profile.cache_metrics.update(
                     asdict(cache.stats), entries=len(cache.items), flights=len(cache.loading)
                 )
+
+    def _cached(
+        self, key: PromotionKey, cached: CachedPromotions, article: str, product_id: int | None
+    ) -> OzonPromotions:
+        now = monotonic()
+        if cached.expires > now:
+            cache_state("promotions", CacheState.HIT)
+        else:
+            cache_state("promotions", CacheState.STALE)
+            if cached.retry_at <= now:
+                self.cache.refresh(key, partial(self._promotions, article, fresh=True, product_id=product_id))
+        return cached.response
 
     async def _load(self, article: str, product_id: int | None) -> OzonPromotions:
         deadline = asyncio.get_running_loop().time() + settings.ozon_promotions_timeout_seconds

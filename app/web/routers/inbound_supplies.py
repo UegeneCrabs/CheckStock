@@ -47,7 +47,7 @@ async def inbound_data(request: Request, container: ContainerDependency, store: 
         StockTarget(store_slug=slug, marketplace=marketplace)
         for slug, marketplace in allowed_targets(request, store, mp)
     )
-    snapshots = await request.app.state.async_resources.inbound.snapshots(targets)
+    snapshots = await request.app.state.async_resources.inbound.snapshots(targets, wait_for_fresh=False)
     for snapshot in snapshots:
         diagnostic(
             "inbound_source_failed",

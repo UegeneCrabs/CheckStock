@@ -26,7 +26,7 @@ from app.application.loading_cache import (
     LoadingCache,
 )
 from app.application.ozon_products_cache import OzonProductsCache
-from app.application.ozon_promotions import OzonPromotionsCache
+from app.application.ozon_promotions import OzonPromotionsCache, OzonPromotionsService
 from app.config import settings
 from app.core.constants import (
     INBOUND_SCHEDULE,
@@ -54,6 +54,7 @@ from app.dto.ozon_logistics import LogisticsDimensions, LogisticsPeriod
 from app.dto.ozon_new_product_costs import OzonFboLocality, OzonNewLogisticsSource, OzonNewProductCosts
 from app.dto.ozon_product_list import OzonProductList
 from app.dto.ozon_promotions import OzonPromotions
+from app.dto.ozon_related import OzonRelatedItem, OzonRelatedProducts
 from app.dto.ozon_reports import (
     OzonProfitMetrics,
     OzonProfitQuery,
@@ -117,6 +118,12 @@ from app.web.json_gzip import OZON_API, OZON_PAGE
 from app.web.ozon_cached_response import IdentityResponse
 from tests.web.ozon_target_fixture import seed
 from tests.web.test_ozon_product_list import product
+
+
+async def wait_for_background_cache(cache):
+    async with asyncio.timeout(5):
+        while cache.flights:
+            await asyncio.sleep(0.005)
 
 
 class SettingsCacheTests(unittest.IsolatedAsyncioTestCase):
@@ -308,6 +315,92 @@ class SettingsCacheTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ReferenceCacheTests(unittest.IsolatedAsyncioTestCase):
+    # Тест-кейс: после истечения интервала категория остаётся доступной до ответа API.
+    async def test_category_refresh_keeps_the_published_type(self):
+        """Тест-кейс: изменение типа товара. Ожидается один запрос в фоне и замена готового ответа."""
+        # Given
+        started = asyncio.Event()
+        release = asyncio.Event()
+        product_calls = 0
+        elapsed = 0
+
+        async def upstream(request):
+            nonlocal product_calls
+            if request.url.path == OZON_TARIFFS.category_tree_path:
+                return Response(
+                    200,
+                    json={
+                        "result": [
+                            {"type_id": 1, "type_name": "Первый"},
+                            {"type_id": 2, "type_name": "Второй"},
+                        ]
+                    },
+                )
+            product_calls += 1
+            if product_calls > 1:
+                started.set()
+                await release.wait()
+            return Response(200, json={"items": [{"offer_id": "one", "type_id": product_calls}]})
+
+        http = AsyncClient(transport=MockTransport(upstream))
+        self.addAsyncCleanup(http.aclose)
+        reader = AsyncCategoryReader(AsyncHttp(http), reference_capacity())
+        self.addAsyncCleanup(reader.close)
+        reader._products.clock = lambda: elapsed
+        credentials = OzonCredentials("client", "first")
+        await reader.product("trusthome", credentials, "one")
+        # When
+        elapsed = reader._products.limits.ttl + 1
+        stale = await reader.product("trusthome", credentials, "one")
+        await asyncio.wait_for(started.wait(), 2)
+        repeats = await asyncio.gather(*(reader.product("trusthome", credentials, "one") for _ in range(5)))
+        release.set()
+        await asyncio.gather(*reader._refreshes.values())
+        updated = await reader.product("trusthome", credentials, "one")
+        # Then
+        self.assertEqual(stale.type_name, "Первый")
+        self.assertEqual([item.type_name for item in repeats], ["Первый"] * 5)
+        self.assertEqual((updated.type_name, product_calls), ("Второй", 2))
+
+    # Тест-кейс: фоновое чтение акций и обязательная свежая проверка перед записью.
+    async def test_promotions_refresh_keeps_the_published_result(self):
+        """Тест-кейс: обновление списка после интервала. Ожидаются старый ответ и один фоновый вызов."""
+        # Given
+        cache = OzonPromotionsCache(BuildCapacity(1, 2))
+        self.addCleanup(cache.close)
+        started = asyncio.Event()
+        release = asyncio.Event()
+        elapsed = 0
+        client = SimpleNamespace(product_id=AsyncMock(side_effect=(1, 2)), actions=AsyncMock())
+        catalog = OzonRelatedProducts(items=(OzonRelatedItem(article="one", name="Один"),))
+        service = OzonPromotionsService(
+            client, AsyncMock(return_value=catalog), cache, "fixture", lambda: datetime.now(UTC)
+        )
+
+        async def actions():
+            if client.actions.await_count == 2:
+                started.set()
+                await release.wait()
+            return ()
+
+        client.actions.side_effect = actions
+        # When
+        with patch("app.application.ozon_promotions.monotonic", side_effect=lambda: elapsed):
+            await service.promotions("one")
+            elapsed = settings.ozon_promotions_cache_seconds + 1
+            stale = await service.promotions("one")
+            await asyncio.wait_for(started.wait(), 2)
+            again = await service.promotions("one")
+            release.set()
+            await asyncio.gather(*cache.refreshes.values())
+            ready = await service.promotions("one")
+            forced = await service.for_product("one", 3)
+        # Then
+        self.assertEqual(
+            (stale.product_id, again.product_id, ready.product_id, forced.product_id), (1, 1, 2, 3)
+        )
+        self.assertEqual(client.actions.await_count, 3)
+
     # Тест-кейс: полоса занятого магазина оставляет сетевой слот другим справочникам.
     async def test_waiting_category_leaves_network_slot_free(self):
         """Тест-кейс: четыре разные категории одного магазина. Ожидается независимый ответ Related."""
@@ -426,6 +519,8 @@ class ReferenceCacheTests(unittest.IsolatedAsyncioTestCase):
         warm = await reader.load("trusthome", credentials, ("b", "a"))
         clock += reader._products.limits.ttl + 1
         expired = await reader.load("trusthome", credentials, ("b", "a"))
+        self.assertIs(expired, complete)
+        await wait_for_background_cache(reader._products)
 
         # Then
         self.assertEqual(len(partial.items), 1)
@@ -839,6 +934,8 @@ class FullCacheTests(unittest.IsolatedAsyncioTestCase):
         await orders.save(failure)
         after = await revisions()
         self.assertNotEqual(before, after)
+        self.assertFalse(stale(await self.get(options)))
+        await wait_for_background_cache(self.service.detail_cache)
         self.assertTrue(stale(await self.get(options)))
         await orders.save(
             failure.model_copy(update={"attempted_at": batch.attempted_at + timedelta(seconds=1)})
@@ -847,7 +944,7 @@ class FullCacheTests(unittest.IsolatedAsyncioTestCase):
 
         self.service.invalidate_store("a")
         pause = True
-        pending = asyncio.create_task(self.get(options))
+        pending = await self.get(options)
         try:
             await asyncio.wait_for(entered.wait(), 10)
             await orders.save(
@@ -855,10 +952,12 @@ class FullCacheTests(unittest.IsolatedAsyncioTestCase):
             )
         finally:
             resume.set()
-            result = await pending
+            await wait_for_background_cache(self.service.detail_cache)
         # Then
         self.assertNotEqual(after, await revisions())
-        self.assertFalse(stale(result))
+        self.assertTrue(stale(pending))
+        self.assertTrue(stale(await self.get(options)))
+        await wait_for_background_cache(self.service.detail_cache)
         self.assertFalse(stale(await self.get(options)))
         self.assertEqual(self.load.await_count, 4)
 
@@ -969,6 +1068,9 @@ class FullCacheTests(unittest.IsolatedAsyncioTestCase):
             now = 9
             repeat = await self.get("store=a&article=one")
             now = 10
+            still_ready = await self.get("store=a&article=one")
+            self.assertEqual(still_ready.content, first.content)
+            await wait_for_background_cache(self.service.detail_cache)
             recovered = await self.get("store=a&article=one")
             now = 21
             warm = await self.get("store=a&article=one")
@@ -1029,6 +1131,9 @@ class FullCacheTests(unittest.IsolatedAsyncioTestCase):
                     )
                     for q in paths[1:]:
                         res = await self.get(q)
+                        if "article" in q:
+                            await wait_for_background_cache(self.service.detail_cache)
+                            res = await self.get(q)
                         item = res.json()["product"] if "article" in q else res.json()["products"][0]
                         self.assertEqual(float(item["economics_7d"]["roi"]), expected)
                     self.assertEqual(self.load.await_count, count + 3)
@@ -1426,7 +1531,7 @@ class WarehouseCacheTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(load.await_count, 3)
             self.elapsed = 61
             self.assertEqual((await self.get()).status_code, 200)
-            self.assertEqual(load.await_count, 4)
+            self.assertEqual(load.await_count, 3)
             self.day += timedelta(days=1)
             self.assertNotEqual(cold.json()["period_to"], (await self.get()).json()["period_to"])
             self.stores = ("trusthome", "tris")
@@ -1471,6 +1576,8 @@ class WarehouseCacheTests(unittest.IsolatedAsyncioTestCase):
         with SqlAlchemyStockUnitOfWork(writer.session_factory) as uow:
             uow.repository.increment(command)
             uow.commit()
+        self.assertEqual((await self.get()).content, original.content)
+        await wait_for_background_cache(self.cache.cache)
         changed = await self.get()
         inbound = table_for(InboundSupplySnapshotRecord)
         health = table_for(SyncHealthRecord)
@@ -1479,14 +1586,20 @@ class WarehouseCacheTests(unittest.IsolatedAsyncioTestCase):
                 inbound.update().where(inbound.c.store_slug == "trusthome").values(error="failure")
             )
             await conn.execute(health.update().where(health.c.scope == "stocks").values(ok=0))
+        self.assertTrue((await self.get()).json()["inbound_complete"])
+        await wait_for_background_cache(self.cache.cache)
         failed = (await self.get()).json()
         async with self.db.transaction(write=True) as conn:
             await conn.execute(inbound.update().where(inbound.c.store_slug == "trusthome").values(error=""))
         expired = self.now + timedelta(seconds=INBOUND_SCHEDULE.stale_after_seconds + 1)
+        self.assertFalse((await self.get()).json()["inbound_complete"])
+        await wait_for_background_cache(self.cache.cache)
         self.assertTrue((await self.get()).json()["inbound_complete"])
         with patch("app.infrastructure.ozon_warehouse_repository.datetime") as clock:
             clock.now.return_value = expired
             clock.fromisoformat.side_effect = datetime.fromisoformat
+            self.assertTrue((await self.get()).json()["inbound_complete"])
+            await wait_for_background_cache(self.cache.cache)
             stale = (await self.get()).json()
         # Then
         self.assertEqual(changed.json()["groups"][2]["total"]["available"], 7)
@@ -1777,6 +1890,36 @@ class InboundReuseTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(publication.key, legacy.key)
         self.assertEqual((publication.snapshot.status, publication.snapshot.supplies[0].key), ("ok", "async"))
 
+    # Тест-кейс: табло поставок получает готовый снимок во время обработки новой публикации.
+    async def test_published_inbound_survives_refresh(self):
+        """Тест-кейс: новый снимок ещё разбирается. Ожидаются старая поставка и атомарная замена."""
+        # Given
+        await self.publish(self.target, [self.supply("old")])
+        targets = (self.target,)
+        (old,) = await self.reader.snapshots(targets, wait_for_fresh=False)
+        load = self.reader._load
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def hold(key):
+            started.set()
+            await release.wait()
+            return await load(key)
+
+        # When
+        await self.overwrite(self.target, [self.supply("new")])
+        with patch.object(self.reader, "_load", side_effect=hold):
+            (stale,) = await self.reader.snapshots(targets, wait_for_fresh=False)
+            await asyncio.wait_for(started.wait(), 2)
+            release.set()
+            await wait_for_background_cache(self.reader.cache)
+        (ready,) = await self.reader.snapshots(targets, wait_for_fresh=False)
+        # Then
+        self.assertEqual(stale.supplies, old.supplies)
+        self.assertEqual(stale.last_success, old.last_success)
+        self.assertEqual(ready.supplies[0].key, "new")
+        self.assertEqual(self.reader.cache.stats.builds, 2)
+
     # Тест-кейс: замена снимка во время декодирования и отмена одного из десяти читателей.
     async def test_inflight_publication(self):
         """Тест-кейс: Single Flight и новая версия. Ожидается актуальный ответ остальных читателей."""
@@ -1885,7 +2028,7 @@ class InboundReuseTests(unittest.IsolatedAsyncioTestCase):
         (recovered,) = await tiny.snapshots((self.target,))
         # Then
         self.assertNotEqual(before.stores, expired.stores)
-        self.assertEqual(cache.stats.builds, 2)
+        self.assertEqual(cache.stats.builds, 1)
         self.assertEqual(tiny.cache.entries, 0)
         self.assertEqual(recovered.supplies, ())
 
@@ -1972,11 +2115,13 @@ class ScopedReportCacheTests(unittest.IsolatedAsyncioTestCase):
         async with self.writer.transaction(write=True) as conn:
             await funnel(conn)
         changed = await get()
+        await wait_for_background_cache(self.cache.history_cache)
+        updated = await get()
 
         # Then
         self.assertEqual(
-            [x.state for x in (cold, unrelated, unchanged, changed)],
-            [CacheState.MISS, CacheState.HIT, CacheState.HIT, CacheState.MISS],
+            [x.state for x in (cold, unrelated, unchanged, changed, updated)],
+            [CacheState.MISS, CacheState.HIT, CacheState.HIT, CacheState.STALE, CacheState.HIT],
         )
         self.assertEqual(load.await_count, 2)
 
@@ -2006,13 +2151,18 @@ class ScopedReportCacheTests(unittest.IsolatedAsyncioTestCase):
         self.cache.invalidate_store("trusthome")
         load.return_value = result.model_copy(update={"category_unavailable_stores": stores})
         partial = await get(query)
+        await wait_for_background_cache(self.cache.profit_cache)
         retry = await get(query)
 
         # Then
         self.assertEqual(len({entry.value.body for entry in first}), 1)
         self.assertEqual(sum(entry.state == CacheState.MISS for entry in first), 1)
-        self.assertEqual([x.state for x in (independent, partial, retry)], [CacheState.MISS] * 3)
-        self.assertEqual(load.await_count, 4)
+        self.assertEqual(
+            [x.state for x in (independent, partial, retry)],
+            [CacheState.MISS, CacheState.STALE, CacheState.STALE],
+        )
+        self.assertEqual(first[0].value.body, retry.value.body)
+        self.assertEqual(load.await_count, 3)
 
     # Тест-кейс: при запуске найдена новая таблица, но пропущен триггер старого писателя.
     async def test_incomplete_trigger_schema_is_detected_and_repaired(self):

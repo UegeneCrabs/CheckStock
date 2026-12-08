@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Mapping
+from contextvars import Context
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from types import MappingProxyType
@@ -7,7 +8,7 @@ from typing import NamedTuple
 
 from app.application.loading_cache import BuildCapacity, LoadingCache
 from app.config import settings
-from app.core.constants import OZON_API, OZON_REFERENCE_CACHE, OZON_TARIFFS
+from app.core.constants import OZON_API, OZON_REFERENCE_CACHE, OZON_REPORTS, OZON_TARIFFS
 from app.core.request_profile import CacheState, cache_state
 from app.dto.orders import OzonCredentials
 from app.dto.ozon_orders import OzonProductInfoRequest
@@ -45,25 +46,33 @@ class AsyncCategoryReader:
         self._trees = LoadingCache[bytes, CategoryIndex](
             reference_limits(ttl, limits.tree_entries, limits.tree_bytes, limits.tree_entry_bytes),
             lambda tree: tree.weight,
+            refresh_retry=OZON_REPORTS.report_retry_seconds,
         )
         self._products = LoadingCache[tuple[bytes, str], OzonProductCategorySelection](
             reference_limits(
                 ttl, limits.category_entries, limits.category_bytes, limits.category_entry_bytes
             ),
             reference_weight,
+            refresh_retry=OZON_REPORTS.report_retry_seconds,
         )
         self._batches = LoadingCache[
             tuple[bytes, tuple[str, ...], bool], tuple[OzonProductCategorySelection, ...]
         ](reference_limits(0, 0, 0, 0), reference_weight, capacity=capacity)
         self._locks = tuple(asyncio.Lock() for _ in range(limits.lock_stripes))
+        self._refreshes: dict[tuple[bytes, tuple[str, ...]], asyncio.Task[None]] = {}
 
     async def close(self) -> None:
+        tasks = tuple(self._refreshes.values())
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        self._refreshes.clear()
         await self._batches.close()
         await self._products.close()
         await self._trees.close()
 
     async def product(self, store: str, credentials: OzonCredentials, article: str) -> OzonCategorySelection:
-        products = await self.products(store, credentials, (article,), refresh=True)
+        products = await self.products(store, credentials, (article,))
         if len(products) != 1:
             raise OzonApiError(None, "Product category unavailable")
         product = products[0]
@@ -83,37 +92,47 @@ class AsyncCategoryReader:
         }
 
     async def products(
-        self, store: str, credentials: OzonCredentials, articles: tuple[str, ...], *, refresh: bool = False
+        self,
+        store: str,
+        credentials: OzonCredentials,
+        articles: tuple[str, ...],
+        *,
+        wait_for_fresh: bool = False,
     ) -> tuple[OzonProductCategorySelection, ...]:
         articles = tuple(sorted({article for article in articles if article}))
         if not articles:
             return ()
         scope = credential_scope(store, credentials)
         lock = self._locks[scope[0] % len(self._locks)]
-        if (
-            not refresh
-            and not lock.locked()
-            and len(cached := self._cached(scope, articles)) == len(articles)
-        ):
-            cache_state("category_products", CacheState.HIT)
+        if not wait_for_fresh and len(cached := self._cached(scope, articles)) == len(articles):
+            pending = tuple(article for article in articles if self._products.needs_refresh((scope, article)))
+            if pending:
+                self._refresh(store, credentials, scope, pending)
+            cache_state("category_products", CacheState.STALE if pending else CacheState.HIT)
             return tuple(cached.values())
 
         async def load() -> tuple[OzonProductCategorySelection, ...]:
-            cached = {} if refresh else self._cached(scope, articles)
-            pending = tuple(article for article in articles if article not in cached)
+            cached = self._cached(scope, articles)
+            pending = tuple(article for article in articles if self._products.needs_refresh((scope, article)))
             if pending:
-                loaded = await self._load(scope, credentials, pending)
-                self._batches.capacity.check_deadline()
-                fresh = {(scope, item.article): item for item in loaded if item.type_name}
-                for article in pending:
-                    if (scope, article) not in fresh:
-                        self._products.invalidate((scope, article))
-                self._products.remember(fresh)
-                cached.update({item.article: item for item in loaded})
+                try:
+                    loaded = await self._load(scope, credentials, pending)
+                    self._batches.capacity.check_deadline()
+                    fresh = {(scope, item.article): item for item in loaded if item.type_name}
+                    self._products.remember(fresh)
+                    for article in pending:
+                        cached.pop(article, None)
+                        if (scope, article) not in fresh:
+                            self._products.retry_later((scope, article))
+                    cached.update({item.article: item for item in loaded})
+                except Exception:
+                    for article in pending:
+                        self._products.retry_later((scope, article))
+                    raise
             return tuple(cached[article] for article in articles if article in cached)
 
         result = await self._batches.get_or_load(
-            (scope, articles, refresh),
+            (scope, articles, wait_for_fresh),
             frozenset(),
             load,
             timeout=settings.ozon_request_timeout_seconds,
@@ -122,11 +141,36 @@ class AsyncCategoryReader:
         cache_state("category_products", result.state)
         return result.value
 
+    def _refresh(
+        self, store: str, credentials: OzonCredentials, scope: bytes, articles: tuple[str, ...]
+    ) -> None:
+        key = (scope, articles)
+        if key in self._refreshes or len(self._refreshes) >= self._batches.capacity.limit:
+            return
+
+        async def run() -> None:
+            try:
+                await self.products(store, credentials, articles, wait_for_fresh=True)
+            except Exception:
+                pass
+            finally:
+                del self._refreshes[key]
+
+        self._refreshes[key] = asyncio.create_task(run(), context=Context())
+
     async def _tree(self, api: AsyncSellerApi, scope: bytes) -> CategoryIndex:
-        if (cached := self._trees.get(scope)) is not None:
-            cache_state("category_tree", CacheState.HIT)
-            return cached
-        cache_state("category_tree", CacheState.MISS)
+        result = await self._trees.get_or_load(
+            scope,
+            frozenset(),
+            lambda: self._load_tree(api),
+            timeout=settings.ozon_request_timeout_seconds,
+            value_ttl=lambda value: self._trees.limits.ttl if value.names else 0,
+            wait_for_fresh=True,
+        )
+        cache_state("category_tree", result.state)
+        return result.value
+
+    async def _load_tree(self, api: AsyncSellerApi) -> CategoryIndex:
         response = await api._response(
             OZON_TARIFFS.category_tree_path, OzonCategoryTreeRequest(language=OZON_TARIFFS.language)
         )
@@ -139,11 +183,7 @@ class AsyncCategoryReader:
             )
             for item in category_identities(tree.result)
         }
-        index = CategoryIndex(names=MappingProxyType(names), weight=reference_weight(names))
-        self._batches.capacity.check_deadline()
-        if names:
-            self._trees.remember({scope: index})
-        return index
+        return CategoryIndex(names=MappingProxyType(names), weight=reference_weight(names))
 
     async def _load(
         self, scope: bytes, credentials: OzonCredentials, articles: tuple[str, ...]

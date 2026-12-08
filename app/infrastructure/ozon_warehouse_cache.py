@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass
 from datetime import date
+from functools import partial
 
 from pydantic import TypeAdapter
 from sqlalchemy import select
@@ -11,12 +12,11 @@ from app.application.json_representation import JsonBytes, json_bytes
 from app.application.loading_cache import (
     BuildCapacity,
     CacheBusy,
-    CacheInvalidated,
     CacheLimits,
-    LoadingCache,
     Lookup,
 )
 from app.application.ozon_report_profile import report_build
+from app.application.ozon_versioned_cache import OzonVersionedCache, SourceRefresh
 from app.config import Settings
 from app.core.constants import JOBS, OZON_WAREHOUSES, Marketplace
 from app.core.request_profile import CacheState, cache_state, current_profile
@@ -53,7 +53,6 @@ class WarehouseKey:
     store: str
     article: str
     day: date
-    revision: WarehouseRevision
     gzip_level: int | None
 
 
@@ -71,7 +70,7 @@ class OzonWarehouseCache:
             queue_seconds=self.timeout,
             build_seconds=self.timeout,
         )
-        self.cache: LoadingCache[WarehouseKey, JsonBytes] = LoadingCache(
+        self.cache: OzonVersionedCache[WarehouseKey, JsonBytes, WarehouseRevision] = OzonVersionedCache(
             CacheLimits(
                 ttl=config.ozon_warehouse_cache_seconds,
                 entries=config.ozon_warehouse_cache_entries,
@@ -152,24 +151,23 @@ class OzonWarehouseCache:
         level: int | None,
         load: Callable[[], Awaitable[OzonWarehouses]],
     ) -> Lookup[JsonBytes]:
-        version = await self.revision(query.store)
-        key = WarehouseKey(tuple(sorted(set(access))), query.store, query.article, day, version, level)
+        key = WarehouseKey(tuple(sorted(set(access))), query.store, query.article, day, level)
 
-        async def build() -> JsonBytes:
+        async def build(_: WarehouseRevision) -> JsonBytes:
             with report_build(WAREHOUSES_NAMESPACE):
-                encoded = await json_bytes(_adapter, await load(), level)
-                if await self.revision(query.store, publishing=True) != version or self.today() != day:
-                    raise CacheInvalidated
-                return encoded
+                return await json_bytes(_adapter, await load(), level)
 
-        if self.today() != day:
-            raise CacheInvalidated
         try:
-            result = await self.cache.get_or_load(
-                key, frozenset((WAREHOUSES_NAMESPACE,)), build, timeout=self.timeout
+            result = await self.cache.lookup_source(
+                key,
+                SourceRefresh(
+                    scope=query.store,
+                    read=partial(self.revision, query.store),
+                    build=build,
+                    current=lambda: self.today() == day,
+                    timeout=self.timeout,
+                ),
             )
-            if self.today() != day:
-                raise CacheInvalidated
             cache_state("warehouses", result.state)
             return result
         finally:

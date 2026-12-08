@@ -2,8 +2,8 @@ import asyncio
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable, Hashable, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
-from contextvars import ContextVar
-from dataclasses import dataclass
+from contextvars import Context, ContextVar
+from dataclasses import dataclass, replace
 from time import monotonic
 
 from app.core.request_profile import CacheState, stage
@@ -34,11 +34,14 @@ class Entry[V]:
     size: int
     expires: float
     groups: frozenset[str]
+    revision: Hashable | None = None
+    retry_at: float = 0
 
 
 @dataclass(slots=True)
 class Flight[V]:
     groups: frozenset[str]
+    revision: Hashable | None = None
     task: asyncio.Task[V] | None = None
     invalid: bool = False
     slot_ms: float = 0
@@ -167,6 +170,7 @@ class LoadingCache[K: Hashable, V]:
         *,
         clock: Callable[[], float] = monotonic,
         capacity: BuildCapacity | None = None,
+        refresh_retry: float | None = None,
     ) -> None:
         if (
             min(limits.ttl, limits.entries, limits.bytes, limits.entry_bytes, limits.queue) < 0
@@ -176,6 +180,7 @@ class LoadingCache[K: Hashable, V]:
         self.limits = limits
         self.weight = weight
         self.clock = clock
+        self.refresh_retry = refresh_retry
         self._entries: OrderedDict[K, Entry[V]] = OrderedDict()
         self._flights: dict[K, Flight[V]] = {}
         self._deliveries: dict[int, tuple[K, Flight[V]]] = {}
@@ -197,7 +202,7 @@ class LoadingCache[K: Hashable, V]:
 
     def _fresh(self, key: K, *, touch: bool = True) -> Entry[V] | None:
         entry = self._entries.get(key)
-        if entry is not None and entry.expires <= self.clock():
+        if entry is not None and entry.expires <= self.clock() and self.refresh_retry is None:
             self._remove(key)
             self.stats.expired += 1
             return None
@@ -216,8 +221,14 @@ class LoadingCache[K: Hashable, V]:
             return entry.value
         return None
 
-    def needs_load(self, key: K) -> bool:
-        return key not in self._flights and self._fresh(key) is None
+    def needs_load(self, key: K, *, revision: Hashable | None = None) -> bool:
+        entry = self._fresh(key, touch=False)
+        return key not in self._flights and (entry is None or entry.revision != revision)
+
+    def needs_refresh(self, key: K) -> bool:
+        entry = self._fresh(key, touch=False)
+        now = self.clock()
+        return entry is None or (entry.expires <= now and entry.retry_at <= now)
 
     def remember(self, values: Mapping[K, V], *, retain: bool = False) -> None:
         if self.closed or not self.limits.ttl or not values:
@@ -225,7 +236,8 @@ class LoadingCache[K: Hashable, V]:
         now = self.clock()
         self._expire(now)
         for key, value in values.items():
-            self.invalidate(key)
+            if self.refresh_retry is None:
+                self.invalidate(key)
             self._store(key, value, frozenset(), float("inf") if retain else self.limits.ttl, now=now)
 
     def invalidate(self, key: K) -> None:
@@ -247,30 +259,42 @@ class LoadingCache[K: Hashable, V]:
             self.invalidate(key)
 
     def _expire(self, now: float) -> None:
+        if self.refresh_retry is not None:
+            return
         for old in tuple(k for k, e in self._entries.items() if e.expires <= now):
             self._remove(old)
             self.stats.expired += 1
 
     def _store(
-        self, key: K, value: V, groups: frozenset[str], ttl: float, *, now: float | None = None
-    ) -> None:
+        self,
+        key: K,
+        value: V,
+        groups: frozenset[str],
+        ttl: float,
+        *,
+        now: float | None = None,
+        revision: Hashable | None = None,
+    ) -> bool:
         limits = self.limits
-        if not (ttl and limits.entries and limits.bytes and limits.entry_bytes):
-            return
+        if not (limits.ttl and ttl and limits.entries and limits.bytes and limits.entry_bytes):
+            return False
         size = self.weight(value)
         if size < 0:
             raise ValueError("Negative cache weight")
         if size > min(limits.entry_bytes, limits.bytes):
             self.stats.oversized += 1
-            return
+            return False
         if now is None:
             now = self.clock()
             self._expire(now)
+        if key in self._entries:
+            self._remove(key)
         while len(self._entries) >= limits.entries or self.stats.size + size > limits.bytes:
             self._remove(next(iter(self._entries)))
             self.stats.evicted += 1
-        self._entries[key] = Entry(value, size, now + ttl, groups)
+        self._entries[key] = Entry(value, size, now + ttl, groups, revision)
         self.stats.size += size
+        return True
 
     async def get_or_load(
         self,
@@ -283,27 +307,40 @@ class LoadingCache[K: Hashable, V]:
         capacity: BuildCapacity | None = None,
         gate: asyncio.Lock | None = None,
         scope: Hashable | None = None,
+        revision: Hashable | None = None,
+        wait_for_fresh: bool = False,
     ) -> Lookup[V]:
         if self.closed:
             raise CacheBusy
         expired = key in self._entries
         entry = self._fresh(key)
-        if entry is not None:
+        if entry is not None and entry.revision == revision and entry.expires > self.clock():
             self.stats.hits += 1
             return Lookup(entry.value, CacheState.HIT, 0, 0)
         flight = self._flights.get(key)
+        if flight is not None and flight.revision != revision and wait_for_fresh:
+            flight.invalid = True
+            del self._flights[key]
+            flight = None
+        stale = entry if not wait_for_fresh and self.refresh_retry is not None else None
+        if stale is not None and (flight is not None or stale.retry_at > self.clock()):
+            return Lookup(stale.value, CacheState.STALE, 0, 0)
         if self.stats.waiting >= self.limits.waiters or (
             flight is None and self.flights >= self.limits.slots + self.limits.queue
         ):
             self.stats.rejected += 1
+            if stale is not None:
+                self.retry_later(key)
+                return Lookup(stale.value, CacheState.STALE, 0, 0)
             raise CacheBusy
         started = self.clock()
         if flight is None:
             state = CacheState.EXPIRED if expired else CacheState.MISS
-            flight = Flight(groups)
+            flight = Flight(groups, revision)
             self._flights[key] = flight
             task = asyncio.create_task(
-                self._build(key, flight, loader, value_ttl, capacity or self.capacity, gate, scope)
+                self._build(key, flight, loader, value_ttl, capacity or self.capacity, gate, scope),
+                context=Context() if stale is not None else None,
             )
             flight.task = task
             self._tasks.add(task)
@@ -312,6 +349,8 @@ class LoadingCache[K: Hashable, V]:
         else:
             state = CacheState.WAIT
             self.stats.waits += 1
+        if stale is not None:
+            return Lookup(stale.value, CacheState.STALE, 0, 0)
         assert flight.task is not None
         self._deliveries[id(flight)] = (key, flight)
         flight.clients += 1
@@ -320,7 +359,7 @@ class LoadingCache[K: Hashable, V]:
             with stage("cache.wait"):
                 async with asyncio.timeout(timeout):
                     result = await asyncio.shield(flight.task)
-            if flight.invalid:
+            if flight.invalid or flight.revision != revision:
                 raise CacheInvalidated
             return Lookup(result, state, (self.clock() - started) * 1000, flight.slot_ms)
         finally:
@@ -328,6 +367,10 @@ class LoadingCache[K: Hashable, V]:
             flight.clients -= 1
             if not flight.clients:
                 self._deliveries.pop(id(flight), None)
+
+    def retry_later(self, key: K) -> None:
+        if self.refresh_retry is not None and (entry := self._entries.get(key)) is not None:
+            self._entries[key] = replace(entry, retry_at=self.clock() + self.refresh_retry)
 
     async def _build(
         self,
@@ -351,12 +394,17 @@ class LoadingCache[K: Hashable, V]:
                     if flight.invalid or self.closed:
                         raise CacheInvalidated
                     capacity.check_deadline()
-                    self._store(
+                    ttl = self.limits.ttl if value_ttl is None else max(0, value_ttl(value))
+                    if self.refresh_retry is None:
+                        ttl = min(self.limits.ttl, ttl)
+                    if not self._store(
                         key,
                         value,
                         flight.groups,
-                        min(self.limits.ttl, max(0, value_ttl(value))) if value_ttl else self.limits.ttl,
-                    )
+                        ttl,
+                        revision=flight.revision,
+                    ):
+                        self.retry_later(key)
                     return value
                 finally:
                     self.stats.active -= 1
@@ -364,6 +412,8 @@ class LoadingCache[K: Hashable, V]:
             raise
         except Exception:
             self.stats.errors += 1
+            if not flight.invalid:
+                self.retry_later(key)
             raise
         finally:
             if self._flights.get(key) is flight:

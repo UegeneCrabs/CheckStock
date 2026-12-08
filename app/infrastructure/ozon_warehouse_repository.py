@@ -11,6 +11,7 @@ from app.application.loading_cache import BuildCapacity, CacheInvalidated, Loadi
 from app.config import Settings
 from app.core.constants import (
     INBOUND_SCHEDULE,
+    OZON_REPORTS,
     OZON_WAREHOUSES,
     Marketplace,
     OzonHistoryPeriod,
@@ -147,6 +148,7 @@ class OzonWarehouseRepository:
                     queue_seconds=config.ozon_inbound_cache_timeout,
                     build_seconds=config.ozon_inbound_cache_timeout,
                 ),
+                refresh_retry=OZON_REPORTS.report_retry_seconds,
             )
 
     async def _catalog_version(self, store: str) -> WarehouseCatalogVersion:
@@ -214,7 +216,9 @@ class OzonWarehouseRepository:
                     raise CacheInvalidated
                 return index
 
-            result = await cache.get_or_load(key, frozenset((_INDEX_GROUP,)), build, timeout=self.timeout)
+            result = await cache.get_or_load(
+                key, frozenset((_INDEX_GROUP,)), build, timeout=self.timeout, value_ttl=lambda _: float("inf")
+            )
             index = result.value
             cache_state("inbound_index", result.state)
             if (profile := current_profile.get()) is not None:

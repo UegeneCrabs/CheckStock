@@ -1,9 +1,17 @@
 import asyncio
 import unittest
 from dataclasses import replace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
-from app.application.loading_cache import CacheBusy, CacheInvalidated, CacheLimits, LoadingCache
+from app.application.loading_cache import (
+    BuildCapacity,
+    CacheBusy,
+    CacheInvalidated,
+    CacheLimits,
+    LoadingCache,
+)
+from app.application.ozon_versioned_cache import OzonVersionedCache, SourceRefresh
+from app.core.constants import OZON_REPORTS
 from app.core.request_profile import CacheState
 
 
@@ -14,6 +22,47 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         cache = LoadingCache(replace(limits, **changes), len, clock=lambda: self.now)
         self.addAsyncCleanup(cache.close)
         return cache
+
+    # Тест-кейс: новый снимок источника обнаруживается между запросами.
+    async def test_source_revision_refreshes_an_active_cache(self):
+        """Тест-кейс: версия меняется после первого чтения. Ожидается фоновая сборка и доступный старый ответ."""
+        # Given
+        cache = OzonVersionedCache[str, str, str](
+            CacheLimits(ttl=1, entries=3, bytes=20, entry_bytes=8, slots=1, queue=2, waiters=10),
+            len,
+            capacity=BuildCapacity(1, 2),
+        )
+        self.addAsyncCleanup(cache.close)
+        version = AsyncMock(return_value="old")
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def assemble(revision):
+            if revision == "new":
+                started.set()
+                await release.wait()
+            return revision
+
+        source = SourceRefresh(scope="store", read=version, build=AsyncMock(side_effect=assemble))
+        # When
+        with patch(
+            "app.application.ozon_versioned_cache.OZON_REPORTS",
+            replace(OZON_REPORTS, report_probe_seconds=0.01),
+        ):
+            cold = await cache.lookup_source("product", source)
+            version.return_value = "new"
+            await asyncio.wait_for(started.wait(), 2)
+            stale = await asyncio.gather(*(cache.lookup_source("product", source) for _ in range(5)))
+            release.set()
+            async with asyncio.timeout(2):
+                while cache.flights:
+                    await asyncio.sleep(0.005)
+            ready = await cache.lookup_source("product", source)
+        # Then
+        self.assertEqual((cold.value, ready.value), ("old", "new"))
+        self.assertEqual([(item.value, item.state) for item in stale], [("old", CacheState.STALE)] * 5)
+        self.assertEqual(source.build.await_count, 2)
+        self.assertEqual((cache.entries, cache.stats.size), (1, 3))
 
     # Тест-кейс: TTL и вытеснение по двум ограничениям.
     async def test_retention(self):

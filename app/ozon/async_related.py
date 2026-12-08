@@ -3,7 +3,7 @@ from hashlib import sha256
 
 from app.application.loading_cache import BuildCapacity, LoadingCache
 from app.config import settings
-from app.core.constants import OZON_API, OZON_REFERENCE_CACHE
+from app.core.constants import OZON_API, OZON_REFERENCE_CACHE, OZON_REPORTS
 from app.core.request_profile import cache_state
 from app.dto.orders import OzonCredentials
 from app.dto.ozon_orders import OzonProductInfoRequest
@@ -27,6 +27,7 @@ class AsyncRelatedReader:
             ),
             reference_weight,
             capacity=capacity,
+            refresh_retry=OZON_REPORTS.report_retry_seconds,
         )
 
     async def close(self) -> None:

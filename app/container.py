@@ -140,7 +140,9 @@ def ozon_analytics_service(
 
 def ozon_reports_service(resources: "AsyncResources") -> OzonReportsService:
     async def categories(store: str, articles: tuple[str, ...]) -> tuple[OzonProductCategorySelection, ...]:
-        return await resources.ozon_categories.products(store, get_order_credentials(store), articles)
+        return await resources.ozon_categories.products(
+            store, get_order_credentials(store), articles, wait_for_fresh=True
+        )
 
     return OzonReportsService(
         OzonReportsRepository(resources.database, getattr(resources, "inbound", None)),

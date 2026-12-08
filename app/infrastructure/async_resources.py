@@ -165,6 +165,7 @@ class AsyncResources:
             self.ozon_warehouse_cache.close(),
             self.ozon_categories.close(),
             self.ozon_related.close(),
+            self.ozon_promotions_cache.wait_closed(),
         )
         await asyncio.gather(self.ozon_warehouses.close(), self.inbound.close())
         tasks = tuple(self.tasks)
