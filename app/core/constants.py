@@ -144,6 +144,9 @@ class OzonInboundConfig:
     snapshot_read_batch: int = 2
     acceptance_act: str = "ACCEPTANCE"
     act_minimum_spacing_seconds: float = 2
+    act_exhausted_wait_seconds: float = 60
+    act_retry_timeout_seconds: float = 75
+    act_pass_timeout_seconds: float = 300
     act_states: frozenset[str] = frozenset(
         {
             "ACCEPTANCE_AT_STORAGE_WAREHOUSE",

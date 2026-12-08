@@ -78,6 +78,9 @@ class OzonLimitsService:
                 else max(spacing, OZON_INBOUND.act_minimum_spacing_seconds)
                 if target.path == OZON_INBOUND.acts_path
                 else spacing,
+                exhausted_wait_seconds=OZON_INBOUND.act_exhausted_wait_seconds
+                if target.path == OZON_INBOUND.acts_path
+                else OZON_API_LIMITS.minimum_retry_seconds,
                 policy=OzonRatePolicy.RETRY_AFTER,
             ),
         )

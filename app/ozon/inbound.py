@@ -1,5 +1,9 @@
-from collections.abc import Mapping
+import asyncio
+from collections import deque
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from itertools import zip_longest
 from typing import Final
 
 from app.application.inbound_supplies import InboundSourceError
@@ -59,6 +63,37 @@ def act_quantities(acts: SupplyActs) -> tuple[dict[str, int | None], bool, str]:
     return quantities, bool(acts.skus_defects), warning
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class PendingAct:
+    order: SupplyOrder
+    supply: OzonSupply
+    goods: tuple[SupplyGood, ...]
+
+    @property
+    def completed(self) -> bool:
+        return (self.supply.state or self.order.state) == FBO_STOCK.ozon_accepted
+
+
+def act_queue(pending: list[PendingAct], known: Mapping[str, InboundSupply]) -> Iterator[PendingAct]:
+    def priority(row: PendingAct) -> tuple[str, str]:
+        old = known.get(row.supply.supply_id)
+        stamp = row.order.created_date or row.order.state_updated_date
+        since = old.acceptance_checked_at if old else ""
+        return since or (stamp.astimezone(UTC).isoformat() if stamp else ""), row.supply.supply_id
+
+    last_checked = {False: "", True: ""}
+    for supply in known.values():
+        if supply.status in OZON_INBOUND.act_states:
+            completed = supply.status == FBO_STOCK.ozon_accepted
+            last_checked[completed] = max(last_checked[completed], supply.acceptance_checked_at)
+    completed_first = last_checked[True] < last_checked[False]
+    ordered = sorted(pending, key=priority)
+    first = (row for row in ordered if row.completed == completed_first)
+    second = (row for row in ordered if row.completed != completed_first)
+    for pair in zip_longest(first, second):
+        yield from (row for row in pair if row is not None)
+
+
 def normalize(
     order: SupplyOrder,
     supply: OzonSupply,
@@ -94,6 +129,12 @@ def normalize(
     dropoff = order.drop_off_warehouse.display if order.drop_off_warehouse else ""
     timeslot = supply.timeslot or order.timeslot
     planned = timeslot.timeslot.start if timeslot and timeslot.timeslot else None
+    if (
+        acts is not None
+        and status == FBO_STOCK.ozon_accepted
+        and (not items or any(item.accepted_quantity is None for item in items))
+    ):
+        warning = warning or "В акте Ozon пока нет фактического количества по всем позициям поставки."
     return InboundSupply(
         key=supply.supply_id,
         supply_id=supply.supply_id,
@@ -204,6 +245,12 @@ class AsyncOzonInbound(AsyncSellerApi):
         except (OzonApiError, ValueError):
             return {}
 
+    async def acceptance_act(self, supply_id: str) -> SupplyActs:
+        response = await self._acts._response(
+            OZON_INBOUND.acts_path, SupplyActRequest(supply_id=int(supply_id))
+        )
+        return SupplyActs.model_validate(response.json())
+
     async def load(self, previous: tuple[InboundSupply, ...]) -> tuple[InboundSupply, ...]:
         known = {supply.key: supply for supply in previous}
         open_ids = {
@@ -221,15 +268,25 @@ class AsyncOzonInbound(AsyncSellerApi):
             orders.extend(await self.details(ids[offset : offset + OZON_INBOUND.details_batch_size]))
         for order_id in missing:
             orders.extend(await self.details((order_id,), allow_missing=True))
+        rate_retry_available = True
+
+        async def read_act(supply_id: str) -> SupplyActs:
+            nonlocal rate_retry_available
+            try:
+                return await self.acceptance_act(supply_id)
+            except OzonApiError as limited:
+                if limited.status != HTTPStatus.TOO_MANY_REQUESTS or not rate_retry_available:
+                    raise
+                rate_retry_available = False
+                try:
+                    async with asyncio.timeout(OZON_INBOUND.act_retry_timeout_seconds):
+                        return await self.acceptance_act(supply_id)
+                except TimeoutError:
+                    raise limited from None
+
         result = []
-        acts_limited = False
-        supply_rows = [(order, supply) for order in orders for supply in order.supplies]
-        supply_rows.sort(
-            key=lambda pair: (
-                (pair[1].state or pair[0].state) in closed_states,
-                old.acceptance_checked_at if (old := known.get(pair[1].supply_id)) else "",
-            )
-        )
+        pending: list[PendingAct] = []
+        supply_rows = ((order, supply) for order in orders for supply in order.supplies)
         for order, supply in supply_rows:
             status = supply.state or order.state
             old = known.get(supply.supply_id)
@@ -249,7 +306,14 @@ class AsyncOzonInbound(AsyncSellerApi):
                 and old.status == status
                 and old.updated_at
                 == (order.state_updated_date.isoformat() if order.state_updated_date else "")
-                and (status != FBO_STOCK.ozon_accepted or not old.warning)
+                and (
+                    status != FBO_STOCK.ozon_accepted
+                    or (
+                        not old.warning
+                        and old.items
+                        and all(item.accepted_quantity is not None for item in old.items)
+                    )
+                )
             ):
                 route = normalize(order, supply, (), None, clusters=clusters)
                 result.append(
@@ -269,29 +333,47 @@ class AsyncOzonInbound(AsyncSellerApi):
                 goods = await self.goods(supply.bundle_id)
             elif status in FBO_STOCK.ozon_active - {FBO_STOCK.ozon_data_filling, "OVERDUE"}:
                 raise InboundSourceError("Ozon не вернул идентификатор состава поставки.")
+            if status in OZON_INBOUND.act_states:
+                pending.append(PendingAct(order=order, supply=supply, goods=goods))
+            else:
+                result.append(normalize(order, supply, goods, None, clusters=clusters))
+
+        queue = deque(act_queue(pending, known))
+        del pending
+        deferred = ""
+        deadline = asyncio.get_running_loop().time() + OZON_INBOUND.act_pass_timeout_seconds
+        while queue:
+            row = queue.popleft()
             acts = None
             warning = ""
-            if status in OZON_INBOUND.act_states:
-                if acts_limited:
-                    warning = "Приёмка будет обновлена после восстановления доступа к актам Ozon."
-                else:
-                    try:
-                        response = await self._acts._response(
-                            OZON_INBOUND.acts_path, SupplyActRequest(supply_id=int(supply.supply_id))
-                        )
-                        acts = SupplyActs.model_validate(response.json())
-                    except OzonApiError as error:
-                        code = f" (HTTP {error.status})" if error.status is not None else ""
-                        warning = f"Фактическая приёмка Ozon пока не подтверждена{code}."
-                        acts_limited = error.status in (
-                            HTTPStatus.UNAUTHORIZED,
-                            HTTPStatus.FORBIDDEN,
-                            HTTPStatus.TOO_MANY_REQUESTS,
-                        )
-                    except ValueError:
-                        warning = "Ozon вернул неполные данные акта приёмки."
-            normalized = normalize(order, supply, goods, acts, clusters=clusters, act_warning=warning)
-            if acts is not None:
+            act_checked = False
+            if deferred:
+                warning = deferred
+            else:
+                try:
+                    async with asyncio.timeout_at(deadline):
+                        acts = await read_act(row.supply.supply_id)
+                    act_checked = True
+                except TimeoutError:
+                    deferred = warning = "Проверка акта Ozon продолжится при следующем обновлении."
+                except OzonApiError as error:
+                    code = f" (HTTP {error.status})" if error.status is not None else ""
+                    warning = f"Фактическая приёмка Ozon пока не подтверждена{code}."
+                    if error.status in (
+                        HTTPStatus.UNAUTHORIZED,
+                        HTTPStatus.FORBIDDEN,
+                        HTTPStatus.TOO_MANY_REQUESTS,
+                    ):
+                        deferred = "Приёмка будет обновлена после восстановления доступа к актам Ozon."
+                    else:
+                        act_checked = True
+                except ValueError:
+                    warning = "Ozon вернул неполные данные акта приёмки."
+                    act_checked = True
+            normalized = normalize(
+                row.order, row.supply, row.goods, acts, clusters=clusters, act_warning=warning
+            )
+            if act_checked:
                 normalized = normalized.model_copy(
                     update={"acceptance_checked_at": datetime.now(UTC).isoformat()}
                 )

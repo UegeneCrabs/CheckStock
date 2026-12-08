@@ -27,9 +27,7 @@ def _seller_feedback(
         spacing = scope.minimum_spacing
         if feedback.remaining is not None and feedback.remaining <= 0:
             delay = (
-                feedback.retry_seconds
-                if feedback.retry_seconds is not None
-                else OZON_API_LIMITS.minimum_retry_seconds
+                feedback.retry_seconds if feedback.retry_seconds is not None else scope.exhausted_wait_seconds
             )
             next_at = max(next_at, now + timedelta(seconds=max(scope.minimum_spacing, delay)))
     return OzonRateState(next_at=next_at, spacing=spacing)
