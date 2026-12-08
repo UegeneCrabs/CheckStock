@@ -40,6 +40,7 @@ const reasons: Record<string, string> = {
   logistics_partial: 'Начисления логистики неполные',
   storage_partial: 'Данные хранения неполные',
   buyout_default: 'Применён выкуп по умолчанию',
+  buyout_partial: 'Выкуп рассчитан по подтверждённым исходам, часть отмен исключена',
 }
 export const marginLabels: Record<string, string> = {
   seller_price: 'Цена с учётом акции', purchase: 'Закупка', fulfillment: 'ФФ',

@@ -88,7 +88,18 @@ class OzonOrderDay(DtoModel):
     cancelled_before: int = 0
     cancelled_after: int = 0
     early_cancelled_amount: Decimal = Decimal(0)
+    unknown_cancelled_amount: Decimal | None = None
     fbs_ordered: int = 0
+
+    @property
+    def unknown_cancelled(self) -> int:
+        return self.cancelled - self.cancelled_before - self.cancelled_after
+
+    @property
+    def confirmed_order_amount(self) -> Decimal | None:
+        if self.gross_amount is None or (self.unknown_cancelled and self.unknown_cancelled_amount is None):
+            return None
+        return self.gross_amount - self.early_cancelled_amount - (self.unknown_cancelled_amount or Decimal(0))
 
 
 class OzonConfirmedDay(DtoModel):

@@ -70,8 +70,8 @@ def calculator_advertising_week(
         turnover.updated_at[store, day] for day in days if (store, day) in turnover.updated_at
     )
     rows = tuple(row for row in turnover.products.get((store, article), ()) if row.day in days)
-    unknown = sum(row.cancelled - row.cancelled_before - row.cancelled_after for row in rows)
-    order_base_known = not missing_orders and not unknown
+    unknown = sum(row.unknown_cancelled for row in rows)
+    amounts = tuple(row.confirmed_order_amount for row in rows)
 
     def group_spend(kinds: tuple[AdvertisingKind, ...]) -> Decimal | None:
         total = Decimal(0)
@@ -92,17 +92,12 @@ def calculator_advertising_week(
         other_spend=summary.amount - click_spend - order_spend
         if summary.amount is not None and click_spend is not None and order_spend is not None
         else None,
-        turnover=sum(
-            (row.gross_amount - row.early_cancelled_amount for row in rows if row.gross_amount is not None),
-            Decimal(0),
-        )
-        if order_base_known and all(row.gross_amount is not None for row in rows)
+        turnover=sum((amount for amount in amounts if amount is not None), Decimal(0))
+        if not missing_orders and None not in amounts
         else None,
         period=period,
         spend=summary.amount if summary.complete and not summary.stale else None,
-        orders_count=sum(row.ordered + row.cancelled - row.cancelled_before for row in rows)
-        if order_base_known
-        else None,
+        orders_count=sum(row.ordered + row.cancelled_after for row in rows) if not missing_orders else None,
         complete=not missing and not partial and not unknown,
         missing_dates=missing,
         partial_dates=partial,
@@ -200,7 +195,11 @@ def metrics(
             dates=tuple(dates),
             days=len(dates),
             expected_days=len(days),
-            complete=not missing and not partial and percentage is not None and not buyout.stale,
+            complete=not missing
+            and not partial
+            and percentage is not None
+            and not buyout.stale
+            and not buyout.unknown_cancelled,
             stale=buyout.stale,
             missing_dates=missing,
             partial_dates=tuple(partial),
@@ -294,6 +293,8 @@ def calculator(
                 complete=amount is not None
                 and len(dates) == len(days)
                 and percent is not None
+                and not week.unknown_cancelled
+                and not buyout.unknown_cancelled
                 and not buyout.stale,
                 missing_dates=tuple(day for day in days if day not in dates),
                 stale=buyout.stale,

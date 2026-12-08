@@ -145,6 +145,7 @@ def target_row(
     target_drr = preview.target_drr_percent if preview else cabinet.target_drr_percent if cabinet else 0
     target_roi = preview.target_roi_percent if preview else cabinet.target_roi_percent if cabinet else 0
     week = source.advertising_week
+    complete = bool(week and week.complete and not (cabinet and cabinet.buyout.unknown_cancelled))
     basis = product.advertising.drr_basis
     result = OzonTargetRow(
         store_slug=product.store_slug,
@@ -171,10 +172,10 @@ def target_row(
             orders_count=week.orders_count if week else None,
             buyout_percent=number(source.buyout_percent),
             advertising_per_unit=number(current.advertising_amount),
-            complete=bool(week and week.complete),
+            complete=complete,
         ),
         source_values=source,
-        issues=(OzonTargetIssue.PARTIAL,) if not week or not week.complete else (),
+        issues=() if complete else (OzonTargetIssue.PARTIAL,),
     )
     try:
         solution = solve(source, target_drr, target_roi)

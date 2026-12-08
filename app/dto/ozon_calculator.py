@@ -52,6 +52,15 @@ class OzonCalculatorAdvertisingWeek(DtoModel):
     advertising_updated_at: datetime | None = None
     orders_updated_at: datetime | None = None
 
+    @property
+    def usable_for_advertising(self) -> bool:
+        return self.complete or (
+            self.unknown_cancelled > 0
+            and self.orders_count is not None
+            and not self.missing_dates
+            and not self.partial_dates
+        )
+
 
 class OzonCalculatorValues(DtoModel):
     advertising_week: OzonCalculatorAdvertisingWeek | None = None

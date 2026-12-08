@@ -405,8 +405,8 @@ window.OzonCalculatorUI = (() => {
         const week = session.values.advertising_week;
         const unknown = session.product.calculator?.buyout?.unknown_cancelled;
         const notes = [session.error, session.settingsError];
-        if (week?.unknown_cancelled) notes.push('За 7 дней стадия отмены неизвестна для ' + week.unknown_cancelled + ' шт. Ожидаемые оборот и количество выкупов недоступны.');
-        if (unknown) notes.push('За 30 дней стадия отмены неизвестна для ' + unknown + ' шт. Для сценария можно задать выкуп вручную.');
+        if (week?.unknown_cancelled) notes.push('Из заказов для расчёта рекламы за 7 дней исключено ' + week.unknown_cancelled + ' шт. с неизвестным моментом отмены.');
+        if (unknown && !session.modified.has('buyout_percent')) notes.push('Из расчёта выкупа за 30 дней исключено ' + unknown + ' шт. с неизвестным моментом отмены.');
         if (!week || week.missing_dates?.length || week.partial_dates?.length) notes.push('За 7 дней есть пропуски в выгрузке заказов или рекламы.');
         if (week?.other_incomplete) notes.push('В рекламе на штуку учтены известные расходы прочих форматов по артикулу.');
         note.textContent = notes.filter(Boolean).join(' ');

@@ -942,6 +942,7 @@ class OzonMarginConfig:
     logistics_partial: str = "logistics_partial"
     storage_partial: str = "storage_partial"
     buyout_default: str = "buyout_default"
+    buyout_partial: str = "buyout_partial"
 
 
 OZON_MARGIN: Final = OzonMarginConfig()

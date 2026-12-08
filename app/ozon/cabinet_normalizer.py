@@ -41,6 +41,15 @@ def returned_quantities(evidence: OzonBuyoutEvidence, now: datetime) -> dict[str
     return returned
 
 
+def _confirmed_buyout(received: int, cancelled: int, returned: int) -> float | None:
+    outcomes = received + cancelled
+    if not outcomes:
+        return None
+    return round(
+        (received - returned) / outcomes * OZON_CABINET.percent_factor, OZON_CABINET.percent_precision
+    )
+
+
 def buyout_snapshot(
     store: str, articles: tuple[str, ...], evidence: OzonBuyoutEvidence, now: datetime
 ) -> OzonBuyoutSnapshot:
@@ -56,7 +65,7 @@ def buyout_snapshot(
         days = tuple(day for day in data.products.get((store, article), ()) if day.day in dates)
         received = sum(day.received for day in days)
         cancelled = sum(day.cancelled_after for day in days)
-        unknown = sum(day.cancelled - day.cancelled_before - day.cancelled_after for day in days)
+        unknown = sum(day.unknown_cancelled for day in days)
         returned = returns.get(article, 0)
         if returned > received:
             raise ValueError("Buyout returns exceed cohort deliveries")
@@ -67,11 +76,8 @@ def buyout_snapshot(
                 cancelled=cancelled,
                 unknown_cancelled=unknown,
                 returned=returned,
-                percent=round(
-                    (received - returned) / (received + cancelled) * OZON_CABINET.percent_factor,
-                    OZON_CABINET.percent_precision,
-                )
-                if received + cancelled and not missing and not unknown
+                percent=_confirmed_buyout(received, cancelled, returned)
+                if not missing and not unknown
                 else None,
             )
         )
@@ -134,8 +140,11 @@ class BuyoutParameters:
         actual = item.percent if item else None
         unknown = item.unknown_cancelled if item else 0
         use_default = not unknown and (actual is None or actual == 0) and self.default_percent is not None
+        percent = self.default_percent if use_default else actual
+        if item and unknown and self.matches and self.state == OzonBuyoutState.AVAILABLE:
+            percent = _confirmed_buyout(item.received, item.cancelled, item.returned)
         return OzonEffectiveBuyout(
-            percent=self.default_percent if use_default else actual,
+            percent=percent,
             actual_percent=actual,
             unknown_cancelled=unknown,
             default_applied=use_default,

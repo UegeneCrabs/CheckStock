@@ -107,6 +107,7 @@ interface CalculatorAdvertisingWeek {
   unknown_cancelled: number
 }
 interface CalculatorMetrics {
+  buyout?: {unknown_cancelled: number}
   orders_count: number | null
   turnover: Amount | null
   buyout_percent: number | null

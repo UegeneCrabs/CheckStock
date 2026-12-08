@@ -172,6 +172,14 @@ class AsyncTurnoverRepository:
                 func.sum(case((line.cancellation_stage == "before", line.cancelled_amount), else_=0)).label(
                     "early_cancelled_amount"
                 ),
+                func.sum(
+                    case(
+                        (
+                            and_(line.cancelled_quantity > 0, line.cancellation_stage.is_(None)),
+                            line.cancelled_amount,
+                        )
+                    )
+                ).label("unknown_cancelled_amount"),
                 func.sum(line.sold_quantity).label("received"),
                 func.sum(line.cancelled_quantity).label("cancelled"),
                 func.sum(case((line.scheme == OrderScheme.FBS, line.quantity), else_=0)).label("fbs_ordered"),

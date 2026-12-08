@@ -77,6 +77,8 @@ def snapshot(
         issues.append(OZON_MARGIN.storage_partial)
     if cabinet.buyout.default_applied:
         issues.append(OZON_MARGIN.buyout_default)
+    if cabinet.buyout.unknown_cancelled and cabinet.buyout.percent is not None:
+        issues.append(OZON_MARGIN.buyout_partial)
     return OzonMarginSnapshot(
         store_slug=source.store_slug,
         article=source.article,

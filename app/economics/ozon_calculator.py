@@ -201,7 +201,7 @@ def recalculate(values: OzonCalculatorValues) -> OzonCalculatorValues:
                 Decimal(week.orders_count) if week.orders_count is not None else None,
                 values.buyout_percent,
             )
-            if week is not None and week.complete
+            if week is not None and week.usable_for_advertising
             else None
         )
     inputs = OzonMarginInputs.model_validate(

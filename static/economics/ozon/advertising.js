@@ -132,6 +132,7 @@ window.OzonAdvertisingUI = (() => {
             'Процент выкупа за 30 дней: ' + percent(basis.buyout_percent),
             'Период выкупа: ' + (buyout.period_from || '—') + ' — ' + (buyout.period_to || '—'),
             buyout.default_applied ? 'Применён выкуп по умолчанию из настроек кабинета.' : '',
+            buyout.unknown_cancelled ? 'Из базы выкупа исключено ' + buyout.unknown_cancelled + ' шт. с неизвестным моментом отмены.' : '',
             buyout.stale ? 'Данные выкупа устарели.' : ''].filter(Boolean).join('\n');
     }
 

@@ -75,10 +75,10 @@ window.OzonCalculatorHelpContent = (() => {
             'Процент выкупа:', buyoutDates(product));
     }
 
-    function finish(data, value, status, manual = false) {
+    function finish(data, value, status, manual = false, missingReason = missing) {
         if (manual) data.source = lines('Задано вручную в текущем сценарии.', 'Исходный источник:', data.source);
         if (status) data.calculation = status;
-        else if (value == null) data.calculation = lines(data.calculation, missing);
+        else if (value == null) data.calculation = lines(data.calculation, missingReason);
         return data;
     }
 
@@ -87,6 +87,7 @@ window.OzonCalculatorHelpContent = (() => {
         const prefix = key.split('_')[0];
         const modified = key === 'total_drr' ? Boolean(v.total_drr_manual) : key === 'advertising_amount' ? Boolean(v.advertising_manual || v.total_drr_manual) : session.modified.has(key) || session.modified.has(prefix + '_percent') || session.modified.has(prefix + '_amount') || ['click', 'order'].includes(prefix) && (session.modified.has(prefix + '_drr') || session.modified.has(prefix + '_spend'));
         const d = { title, formula: '', calculation: '', source: '', dates: '', note: '' };
+        let missingReason = missing;
         const value = ['margin', 'margin_percent', 'roi'].includes(key) ? v.result?.[key] : v[key];
         if (['acquiring', 'team', 'unallocated'].includes(prefix)) {
             const amountBasis = v[prefix + '_basis'] === 'amount';
@@ -126,18 +127,32 @@ window.OzonCalculatorHelpContent = (() => {
             d.calculation = modified ? 'Выкуп задан вручную: ' + pct(value) : b.default_applied ? 'Подстановка из настроек: ' + pct(value) + '; фактический выкуп: ' + pct(b.actual_percent)
                 : '(' + n(b.received) + ' − ' + n(b.returned) + ') / (' + n(b.received) + ' + ' + n(b.cancelled) + ') × 100 = ' + pct(value);
             d.source = buyoutSource(p);
+            if (!modified && b.unknown_cancelled) d.note = 'При расчёте по подтверждённым исходам исключено ' + n(b.unknown_cancelled) + ' шт. с неизвестным моментом отмены.';
             d.dates = buyoutDates(p);
         } else if (key === 'advertising_amount') {
             const week = v.advertising_week;
-            d.formula = 'Рекламные расходы за 7 дней / (заказанные штуки за те же 7 дней × выкуп / 100).';
+            const buyout = p.calculator?.buyout || p.cabinet?.buyout;
+            const coverage = lines(
+                week?.missing_dates?.length > 0 && 'Нет полных данных за ' + week.missing_dates.map(day => date(day)).join(', ') + '.',
+                week?.partial_dates?.length > 0 && 'Неполные или устаревшие данные за ' + week.partial_dates.map(day => date(day)).join(', ') + '.'
+            );
+            if (!v.advertising_manual && !v.total_drr_manual) {
+                missingReason = lines(
+                    v.buyout_percent == null && buyout?.unknown_cancelled > 0 && 'Для процента выкупа недостаточно подтверждённых исходов за 30 дней.',
+                    coverage,
+                    week?.orders_count === 0 && 'За неделю в расчёте осталось 0 заказанных штук.',
+                    v.buyout_percent != null && Number(v.buyout_percent) === 0 && 'При выкупе 0% ожидаемое количество выкупленных штук равно нулю.'
+                ) || missing;
+            }
+            d.formula = 'Рекламные расходы за 7 дней / (заказанные штуки после исключения ранних и неуточнённых отмен × выкуп / 100).';
             d.calculation = v.advertising_manual ? 'Задано на одну штуку: ' + rub(value)
                 : rub(v.click_spend != null && v.order_spend != null && week?.other_spend != null ? Number(v.click_spend) + Number(v.order_spend) + Number(week.other_spend) : week?.spend) + ' / (' + n(week?.orders_count) + ' × ' + n(v.buyout_percent) + ' / 100) = ' + rub(value);
             d.source = lines('Ozon Performance API: клики, заказы и известные расходы прочих видов рекламы, распределённые на этот товар. Заказы FBO + FBS без отмен до передачи в доставку, по исходной дате заказа в Москве.', buyoutSource(p));
             d.dates = advertisingWeekDates(p);
             d.note = lines('Расходы и заказы берутся за последние 7 завершённых дней независимо от периода таблицы. Правки расходов за клики и заказы пересчитывают рекламу на штуку. Процент выкупа — текущее значение калькулятора.',
-                !week?.complete && 'Полная недельная база недоступна; подстановка сегодняшних или частичных расходов не выполняется.',
-                week?.missing_dates?.length && 'Нет полных данных за: ' + week.missing_dates.map(day => date(day)).join(', ') + '.',
-                week?.partial_dates?.length && 'Неполные или устаревшие данные за: ' + week.partial_dates.map(day => date(day)).join(', ') + '.',
+                week?.unknown_cancelled > 0 && 'Из недельной базы исключены отмены с неизвестным моментом передачи — ' + n(week.unknown_cancelled) + ' шт.',
+                buyout?.unknown_cancelled > 0 && !session.modified.has('buyout_percent') && 'Из исходов для выкупа за 30 дней исключены отмены с неизвестным моментом передачи — ' + n(buyout.unknown_cancelled) + ' шт.',
+                (value != null || v.advertising_manual) && coverage,
                 week?.other_incomplete && 'В прочей рекламе учтена известная часть; неизвестные категории не считаются подтверждённым нулём.',
                 week?.complete && 'Подтверждённый нулевой расход за неделю даёт 0 ₽ даже при нулевом количестве ожидаемых выкупов.');
         } else if (key === 'storage_amount') {
@@ -205,7 +220,7 @@ window.OzonCalculatorHelpContent = (() => {
         if (session.changed) d.note = lines(d.note, 'Показан текущий сценарий. Даты относятся к исходным данным; правки не сохраняются в Ozon.');
         if (session.settingsError) d.note = lines(d.note, session.settingsError);
         const status = session.error || (session.invalid.size ? 'Проверьте введённые значения.' : session.pending || session.pricePending || !session.initialized ? 'Пересчитываем…' : '');
-        return finish(d, value, status, modified || key === 'advertising_amount' && v.advertising_manual);
+        return finish(d, value, status, modified || key === 'advertising_amount' && v.advertising_manual, missingReason);
     }
 
     function prices(product, session, key, title) {

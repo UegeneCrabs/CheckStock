@@ -23,6 +23,7 @@ window.OzonEconomicsUI = (() => {
         orders_partial: 'Выгрузка заказов устарела', advertising_partial: 'Реклама загружена не полностью или устарела',
         sources_stale: 'Часть параметров из предыдущей выгрузки', logistics_partial: 'Начисления логистики неполные',
         storage_partial: 'Данные хранения неполные', buyout_default: 'Применён выкуп по умолчанию',
+        buyout_partial: 'Выкуп рассчитан по подтверждённым исходам, часть отмен исключена',
     };
     const calculationMessages = day => [
         ...(day?.missing?.includes('snapshot') ? ['snapshot'] : day?.missing || []).map(key => 'Нет данных: ' + (marginLabels[key] || key)),

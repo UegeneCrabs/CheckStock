@@ -88,7 +88,8 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
   const advertisingHint = [
     advertisingPeriod,
     week?.missing_dates?.length ? 'Нет полных данных за ' + week.missing_dates.map(dayLabel).join(', ') + '.' : '',
-    week?.unknown_cancelled ? 'Стадия отмены неизвестна для ' + week.unknown_cancelled + ' шт.' : '',
+    week?.unknown_cancelled ? 'Из расчёта рекламы за неделю исключено ' + week.unknown_cancelled + ' шт. с неизвестным моментом отмены.' : '',
+    product.calculator?.buyout?.unknown_cancelled ? 'Из базы выкупа за 30 дней исключено ' + product.calculator.buyout.unknown_cancelled + ' шт. с неизвестным моментом отмены.' : '',
     week?.partial_dates?.length ? 'Неполные или устаревшие данные за ' + week.partial_dates.map(dayLabel).join(', ') + '.' : '',
   ].filter(Boolean).join('\n')
 

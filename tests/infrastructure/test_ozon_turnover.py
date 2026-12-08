@@ -137,6 +137,7 @@ class TurnoverTests(unittest.IsolatedAsyncioTestCase):
                     cancelled_before=int(stage == "before"),
                     cancelled_after=int(stage == "after"),
                     early_cancelled_amount=Decimal("10.25") if stage == "before" else Decimal(0),
+                    unknown_cancelled_amount=Decimal("10.25") if stage is None else None,
                     fbs_ordered=2 if scheme == "fbs" else 0,
                 ),
             )
