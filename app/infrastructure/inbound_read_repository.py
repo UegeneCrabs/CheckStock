@@ -1,48 +1,289 @@
+import asyncio
 import json
+from dataclasses import dataclass
+from functools import partial
+from sys import getsizeof
 
-from sqlalchemy import select, tuple_
+from pydantic import BaseModel, TypeAdapter
+from sqlalchemy import ColumnElement, and_, case, or_, select, tuple_
 
+from app.application.json_representation import joined_thread
+from app.application.loading_cache import BuildCapacity, CacheInvalidated, CacheLimits, LoadingCache
+from app.config import Settings
+from app.core.constants import OZON_INBOUND, Marketplace
+from app.core.request_profile import CacheState, cache_state, current_profile, stage
 from app.dto.inbound_supplies import InboundSnapshot, InboundSupply
 from app.dto.stock_pages import StockTarget
 from app.infrastructure.async_database import AsyncDatabase, table_for
 from app.infrastructure.orm import InboundSupplySnapshotRecord
 
+_SUPPLIES = TypeAdapter(tuple[InboundSupply, ...])
+_CONTENT_GROUP = "ozon.inbound.payload.v1"
+
+
+@dataclass(frozen=True, slots=True)
+class InboundContentKey:
+    target: StockTarget
+    publication: str | None
+    last_success: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class InboundObservation:
+    key: InboundContentKey
+    snapshot: InboundSnapshot
+
+
+@dataclass(frozen=True, slots=True)
+class SnapshotMetadata:
+    key: InboundContentKey
+    status: str
+    last_attempt: str | None
+    last_finished: str | None
+    error: str
+    payload: str | None
+
+    def snapshot(self, supplies: tuple[InboundSupply, ...]) -> InboundSnapshot:
+        target = self.key.target
+        return InboundSnapshot.model_validate(
+            {
+                "store_slug": target.store_slug,
+                "marketplace": target.marketplace,
+                "status": self.status,
+                "last_attempt": self.last_attempt,
+                "last_success": self.key.last_success,
+                "last_finished": self.last_finished,
+                "error": self.error,
+                "supplies": supplies,
+            }
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class SnapshotContents:
+    supplies: tuple[InboundSupply, ...]
+    weight: int
+
+
+def decode_inbound_supplies(payload: str) -> tuple[InboundSupply, ...]:
+    with stage("inbound.json"):
+        data = json.loads(payload)
+    with stage("inbound.validate"):
+        return _SUPPLIES.validate_python(data)
+
+
+def snapshot_contents(payload: str) -> SnapshotContents:
+    supplies = decode_inbound_supplies(payload)
+    seen: set[int] = set()
+
+    with stage("inbound.weigh"):
+        pending: list[object] = [supplies]
+        size = 0
+        while pending:
+            value = pending.pop()
+            identity = id(value)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            size += getsizeof(value)
+            if isinstance(value, (tuple, set)):
+                pending.extend(value)
+            elif isinstance(value, dict):
+                pending.extend(value.keys())
+                pending.extend(value.values())
+            elif isinstance(value, BaseModel):
+                pending.append(vars(value))
+                pending.append(value.model_fields_set)
+    return SnapshotContents(supplies, size)
+
+
+def inbound_limits(config: Settings) -> CacheLimits:
+    return CacheLimits(
+        ttl=config.ozon_inbound_cache_seconds,
+        entries=config.ozon_inbound_cache_entries,
+        bytes=config.ozon_inbound_cache_bytes,
+        entry_bytes=config.ozon_inbound_cache_entry_bytes,
+        slots=config.ozon_inbound_cache_slots,
+        queue=config.ozon_inbound_cache_queue,
+        waiters=config.ozon_inbound_cache_waiters,
+    )
+
 
 class InboundReadRepository:
-    def __init__(self, database: AsyncDatabase):
+    def __init__(self, database: AsyncDatabase, config: Settings | None = None):
         self.database = database
+        self.timeout = config.ozon_inbound_cache_timeout if config is not None else None
+        self._batch = asyncio.Lock()
+        self.cache: LoadingCache[InboundContentKey, SnapshotContents] | None = None
+        if config is not None and config.ozon_inbound_cache_enabled and config.ozon_inbound_cache_seconds:
+            limits = inbound_limits(config)
+            self.cache = LoadingCache(
+                limits,
+                lambda value: value.weight,
+                capacity=BuildCapacity(
+                    limits.slots,
+                    limits.queue,
+                    queue_seconds=config.ozon_inbound_cache_timeout,
+                    build_seconds=config.ozon_inbound_cache_timeout,
+                ),
+            )
 
     async def snapshots(self, targets: tuple[StockTarget, ...]) -> tuple[InboundSnapshot, ...]:
-        table = table_for(InboundSupplySnapshotRecord)
-        snapshots = {}
+        return tuple(observation.snapshot for observation in await self.observations(targets))
+
+    async def observations(
+        self, targets: tuple[StockTarget, ...], *, published_only: bool = False
+    ) -> tuple[InboundObservation, ...]:
+        if not targets:
+            return ()
+        if self.cache is not None and len(targets) > 1:
+            async with self._batch:
+                return await self._observations(targets, published_only, batch=True)
+        return await self._observations(targets, published_only, batch=False)
+
+    async def _observations(
+        self, targets: tuple[StockTarget, ...], published_only: bool, *, batch: bool
+    ) -> tuple[InboundObservation, ...]:
+        width = OZON_INBOUND.snapshot_read_batch if batch else 1
+        cache = self.cache
+        for _ in range(2):
+            rows = await self._metadata(targets)
+            try:
+                observations = []
+                for start in range(0, len(targets), width):
+                    window = targets[start : start + width]
+                    pending = tuple(
+                        metadata.key
+                        for target in window
+                        if batch
+                        and cache is not None
+                        and target.marketplace == Marketplace.OZON
+                        and (metadata := rows.get(target)) is not None
+                        and (not published_only or metadata.key.last_success)
+                        and cache.needs_load(metadata.key)
+                    )
+                    payloads = await self._payloads(pending) if len(pending) > 1 else {}
+                    for target in window:
+                        observations.append(
+                            await self._observe(
+                                target, rows.get(target), published_only, payloads.get(target)
+                            )
+                        )
+                return tuple(observations)
+            except CacheInvalidated:
+                continue
+        raise CacheInvalidated
+
+    async def _metadata(self, targets: tuple[StockTarget, ...]) -> dict[StockTarget, SnapshotMetadata]:
+        t = table_for(InboundSupplySnapshotRecord).c
+        payload = (
+            t.payload_json
+            if self.cache is None
+            else case((t.marketplace != Marketplace.OZON, t.payload_json), else_=None)
+        )
         async with self.database.transaction() as connection:
-            result = await connection.execute(
-                select(table).where(
-                    tuple_(table.c.store_slug, table.c.marketplace).in_(
-                        tuple((target.store_slug, target.marketplace) for target in targets)
+            rows = (
+                await connection.execute(
+                    select(
+                        t.store_slug,
+                        t.marketplace,
+                        t.payload_version,
+                        t.last_success,
+                        t.last_attempt,
+                        t.last_finished,
+                        t.status,
+                        t.error,
+                        payload.label("payload"),
+                    ).where(
+                        tuple_(t.store_slug, t.marketplace).in_(
+                            tuple((target.store_slug, target.marketplace) for target in targets)
+                        )
                     )
                 )
+            ).all()
+        result = {}
+        for row in rows:
+            target = StockTarget(store_slug=row.store_slug, marketplace=row.marketplace)
+            key = InboundContentKey(target, row.payload_version, row.last_success)
+            result[target] = SnapshotMetadata(
+                key, row.status, row.last_attempt, row.last_finished, row.error, row.payload
             )
-            for row in result.mappings():
-                snapshots[(row["store_slug"], row["marketplace"])] = InboundSnapshot(
-                    store_slug=row["store_slug"],
-                    marketplace=row["marketplace"],
-                    status=row["status"],
-                    last_attempt=row["last_attempt"],
-                    last_success=row["last_success"],
-                    last_finished=row["last_finished"],
-                    error=row["error"],
-                    supplies=tuple(
-                        InboundSupply.model_validate(item) for item in json.loads(row["payload_json"])
-                    ),
-                )
-        return tuple(
-            snapshots.get((target.store_slug, target.marketplace))
-            or InboundSnapshot.model_validate(
-                {
-                    "store_slug": target.store_slug,
-                    "marketplace": target.marketplace,
-                }
+        return result
+
+    async def _observe(
+        self,
+        target: StockTarget,
+        metadata: SnapshotMetadata | None,
+        published_only: bool,
+        payload: str | None = None,
+    ) -> InboundObservation:
+        if metadata is None:
+            return InboundObservation(
+                InboundContentKey(target, None, None),
+                InboundSnapshot.model_validate(
+                    {"store_slug": target.store_slug, "marketplace": target.marketplace}
+                ),
             )
-            for target in targets
+        if published_only and not metadata.key.last_success:
+            return InboundObservation(metadata.key, metadata.snapshot(()))
+        cache = self.cache
+        if cache is None or target.marketplace != Marketplace.OZON:
+            supplies = decode_inbound_supplies(metadata.payload) if metadata.payload is not None else ()
+            cache_state("inbound_contents", CacheState.BYPASS)
+        else:
+            key = metadata.key
+            load = partial(self._load, key, payload) if payload is not None else partial(self._load, key)
+            result = await cache.get_or_load(key, frozenset((_CONTENT_GROUP,)), load, timeout=self.timeout)
+            supplies = result.value.supplies
+            cache_state("inbound_contents", result.state)
+            if (profile := current_profile.get()) is not None:
+                profile.cache_metrics["inbound_bytes"] = cache.stats.size
+                profile.cache_metrics["inbound_wait_ms"] = round(result.wait_ms, 3)
+                label = "inbound_" + result.state.value.lower()
+                profile.cache_metrics[label] = profile.cache_metrics.get(label, 0) + 1
+        return InboundObservation(metadata.key, metadata.snapshot(supplies))
+
+    @staticmethod
+    def _conditions(key: InboundContentKey) -> tuple[ColumnElement[bool], ...]:
+        t = table_for(InboundSupplySnapshotRecord).c
+        return (
+            t.store_slug == key.target.store_slug,
+            t.marketplace == key.target.marketplace,
+            t.payload_version.is_not_distinct_from(key.publication),
+            t.last_success.is_not_distinct_from(key.last_success),
         )
+
+    async def is_current(self, key: InboundContentKey) -> bool:
+        t = table_for(InboundSupplySnapshotRecord).c
+        async with self.database.transaction() as connection:
+            return (await connection.scalar(select(t.store_slug).where(*self._conditions(key)))) is not None
+
+    async def _payloads(self, keys: tuple[InboundContentKey, ...]) -> dict[StockTarget, str]:
+        t = table_for(InboundSupplySnapshotRecord).c
+        with stage("inbound.batch_read"):
+            async with self.database.transaction() as connection:
+                rows = await connection.execute(
+                    select(t.store_slug, t.marketplace, t.payload_json).where(
+                        or_(*(and_(*self._conditions(key)) for key in keys))
+                    )
+                )
+        return {
+            StockTarget(store_slug=row.store_slug, marketplace=row.marketplace): row.payload_json
+            for row in rows
+        }
+
+    async def _load(self, key: InboundContentKey, payload: str | None = None) -> SnapshotContents:
+        t = table_for(InboundSupplySnapshotRecord).c
+        if payload is None:
+            async with self.database.transaction() as connection:
+                payload = await connection.scalar(select(t.payload_json).where(*self._conditions(key)))
+        if payload is None:
+            raise CacheInvalidated
+        value = await joined_thread(lambda: snapshot_contents(payload))
+        if not await self.is_current(key):
+            raise CacheInvalidated
+        return value
+
+    async def close(self) -> None:
+        if self.cache is not None:
+            await self.cache.close()

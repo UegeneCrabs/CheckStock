@@ -52,6 +52,7 @@ class ChargedItem:
     returned: int = 0
     amounts: dict[int, Decimal] = field(default_factory=dict)
     quantities: dict[int, int] = field(default_factory=dict)
+    confirmed_quantities: dict[int, int] = field(default_factory=dict)
 
 
 def normalize(
@@ -107,8 +108,33 @@ def normalize(
                 amount = accrual.accrued.amount * item.quantity / total_quantity
                 item.amounts[accrual.type_id] = item.amounts.get(accrual.type_id, Decimal(0)) - amount
                 if amount < 0:
+                    identified = accrual.quantity if len(matched) == 1 and accrual.quantity is not None else 1
+                    item.confirmed_quantities[accrual.type_id] = max(
+                        item.confirmed_quantities.get(accrual.type_id, 0), min(identified, item.quantity)
+                    )
                     item.quantities[accrual.type_id] = max(item.quantities.get(accrual.type_id, 0), count)
+    handed_off = {
+        posting
+        for (posting, _), item in items.items()
+        if item.status == OZON_LOGISTICS.cancelled_status
+        and any(
+            parts[types[type_id]]
+            in (OzonLogisticsPart.FORWARD, OzonLogisticsPart.REVERSE, OzonLogisticsPart.LAST_MILE)
+            and amount > 0
+            for type_id, amount in item.amounts.items()
+        )
+    }
+    replaced_returns = {returned.source_id for returned in evidence.returns if returned.source_id}
     for returned in evidence.returns:
+        if returned.id in replaced_returns:
+            continue
+        if (
+            returned.type == OZON_LOGISTICS.cancellation_return_type
+            and returned.logistic.return_date is not None
+            and moscow_day(returned.logistic.return_date) <= evidence.period.end
+            and (returned.posting_number, returned.product.sku) in items
+        ):
+            handed_off.add(returned.posting_number)
         if returned.type != OZON_LOGISTICS.client_return_type:
             continue
         moment = returned.logistic.return_date
@@ -130,11 +156,12 @@ def normalize(
         counts = {part: 0 for part in OzonLogisticsPart}
         charge_amounts: dict[int, Decimal] = {}
         charge_units: dict[int, int] = {}
-        paid = received = returned_units = cancelled = pending = 0
+        paid = received = returned_units = cancelled = pending = confirmed = 0
         issues: set[str] = set()
         for line in lines:
             has_expense = any(value != 0 for value in line.amounts.values())
             line_counts = {part: 0 for part in OzonLogisticsPart}
+            confirmed_counts = {part: 0 for part in (OzonLogisticsPart.FORWARD, OzonLogisticsPart.LAST_MILE)}
             for type_id, amount in line.amounts.items():
                 part = parts[types[type_id]]
                 totals[part] += amount
@@ -142,6 +169,10 @@ def normalize(
                 count = line.quantities.get(type_id, 0) if amount > 0 else 0
                 charge_units[type_id] = charge_units.get(type_id, 0) + count
                 line_counts[part] = max(line_counts[part], count)
+                if part in confirmed_counts and amount > 0:
+                    confirmed_counts[part] = max(
+                        confirmed_counts[part], line.confirmed_quantities.get(type_id, 0)
+                    )
             for part in OzonLogisticsPart:
                 counts[part] += line_counts[part]
             if not has_expense:
@@ -150,6 +181,10 @@ def normalize(
             if line.status == OZON_LOGISTICS.delivered_status:
                 received += line.quantity
                 returned_units += line.returned
+                confirmed += max(
+                    0,
+                    sum(confirmed_counts.values()) - line.quantity - line.returned,
+                )
             elif line.status == OZON_LOGISTICS.cancelled_status:
                 cancelled += line.quantity
             else:
@@ -196,6 +231,7 @@ def normalize(
                 received_units=received,
                 returned_units=returned_units,
                 retained_units=retained,
+                confirmed_units=confirmed,
                 cancelled_units=cancelled,
                 pending_paid_units=pending,
                 unpaid_units=ordered - paid,
@@ -213,5 +249,9 @@ def normalize(
             )
         )
     return LogisticsStoreSnapshot(
-        store_slug=store, period=evidence.period, observed_at=now, products=tuple(products)
+        store_slug=store,
+        period=evidence.period,
+        observed_at=now,
+        products=tuple(products),
+        handed_off_cancellations=tuple(sorted(handed_off)),
     )

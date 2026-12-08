@@ -5,7 +5,7 @@ from typing import Self
 
 from pydantic import Field, model_validator
 
-from app.core.constants import TIME, WEB, InboundAvailability, OzonDataIssueCode
+from app.core.constants import TIME, WEB, InboundAvailability, OzonDataIssueCode, OzonStockView
 from app.dto.common import DtoModel
 from app.dto.ozon_advertising import (
     AdvertisingBreakdown,
@@ -85,6 +85,9 @@ class OzonOrderDay(DtoModel):
     ordered: int = 0
     received: int = 0
     cancelled: int = 0
+    cancelled_before: int = 0
+    cancelled_after: int = 0
+    early_cancelled_amount: Decimal = Decimal(0)
     fbs_ordered: int = 0
 
 
@@ -145,6 +148,8 @@ class OzonDrrMetrics(DtoModel):
 
 class OzonCalculatorMetrics(DtoModel):
     advertising_week: OzonCalculatorAdvertisingWeek | None = None
+    total_drr: Decimal | None = None
+    other_drr: Decimal | None = None
     orders_count: int | None = None
     other_spend: Decimal | None = None
     other_breakdown: tuple[AdvertisingDailyExpense, ...] = ()
@@ -224,6 +229,7 @@ class OzonCatalogProduct(OzonProductIdentity):
     image_url: str | None
     mp_sku: str | None
     mp_product_id: str | None
+    stock_paused: bool = False
 
 
 class OzonCatalog(DtoModel):
@@ -254,6 +260,7 @@ class OzonProduct(OzonCatalogProduct):
     calculator: OzonCalculatorMetrics | None = None
     new_product_costs: OzonNewProductCosts | None = None
     data_issues: tuple[OzonDataIssue, ...]
+    calculation_incomplete: bool = False
 
 
 class OzonProductsQuery(DtoModel):
@@ -261,14 +268,15 @@ class OzonProductsQuery(DtoModel):
     article: str = ""
     period_from: date
     period_to: date
+    stock: OzonStockView = OzonStockView.WORKING
 
 
-class OzonReportRequest(DtoModel):
+class OzonProductListRequest(DtoModel):
     period_days: int = Field(default=WEB.week_days, ge=1, le=WEB.report_max_days)
     date_from: date | None = None
     date_to: date | None = None
     store: str = ""
-    article: str = ""
+    stock: OzonStockView = OzonStockView.WORKING
 
     @model_validator(mode="after")
     def valid_period(self) -> Self:
@@ -282,13 +290,32 @@ class OzonReportRequest(DtoModel):
         return self
 
     def query(self, stores: tuple[str, ...]) -> OzonProductsQuery:
-        end = self.date_to or datetime.now(TIME.moscow_timezone).date() - timedelta(days=1)
+        return self._query(stores, "")
+
+    def query_on(self, stores: tuple[str, ...], today: date) -> OzonProductsQuery:
+        return self._query(stores, "", today=today)
+
+    def _query(
+        self, stores: tuple[str, ...], article: str, *, today: date | None = None
+    ) -> OzonProductsQuery:
+        end = self.date_to or (today or datetime.now(TIME.moscow_timezone).date()) - timedelta(days=1)
         return OzonProductsQuery(
             stores=(self.store,) if self.store else stores,
-            article=self.article,
+            article=article,
             period_from=self.date_from or end - timedelta(days=self.period_days - 1),
             period_to=end,
+            stock=self.stock,
         )
+
+
+class OzonReportRequest(OzonProductListRequest):
+    article: str = ""
+
+    def query(self, stores: tuple[str, ...]) -> OzonProductsQuery:
+        return self._query(stores, self.article)
+
+    def query_on(self, stores: tuple[str, ...], today: date) -> OzonProductsQuery:
+        return self._query(stores, self.article, today=today)
 
 
 class OzonPeriodSelection(DtoModel):
@@ -336,6 +363,7 @@ class OzonTableAdvertising(DtoModel):
 
 
 class OzonTableProduct(OzonProductIdentity):
+    stock_paused: bool = False
     rating: float | None
     reviews_count: int | None
     manager: str | None
@@ -350,6 +378,7 @@ class OzonTableProduct(OzonProductIdentity):
     stock: OzonStockMetrics
     data_issues: tuple[OzonDataIssue, ...]
     period_issues: tuple[str, ...] = ()
+    calculation_incomplete: bool = False
 
     @classmethod
     def from_product(cls, product: OzonProduct) -> Self:

@@ -1,0 +1,522 @@
+# Переменные среды. Выберите локальный тестовый стенд.
+# write_base_url оставлен без адреса до явного выбора изолированного окружения.
+@base_url = http://localhost:8000
+@write_base_url = 
+@test_username = stage19-fixture
+@test_password = 
+@ui_host = localhost:5189
+@ui_origin = http://localhost:5189
+@store = trusthome
+@second_store = tris
+@article = one
+@date_from = 2026-11-26
+@date_to = 2026-12-02
+@week = 2026-11-30
+@today = 2026-12-03
+@operation_id = 
+@note_id = 
+@marketplace = OZON
+@cabinet_revision = 
+@target_revision = 
+@boost_revision = 
+
+### legacy-login-form · HTTP 200
+GET {{base_url}}/login
+Accept: application/json
+
+### public-no-session · HTTP 401
+GET {{base_url}}/api/unit-economics-1c/ozon/products
+Accept: application/json
+
+### html-no-session · HTTP 303
+GET {{base_url}}/api/unit-economics-1c/ozon/products
+Accept: text/html
+
+### ui-wrong-host · HTTP 404
+GET {{base_url}}/api/auth/session
+Accept: application/json
+
+### ui-no-session · HTTP 401
+GET {{base_url}}/api/auth/session
+Accept: application/json
+Host: {{ui_host}}
+Origin: http://localhost:5189
+
+### ui-wrong-origin · HTTP 403
+POST {{base_url}}/api/auth/login
+Accept: application/json
+Host: {{ui_host}}
+Origin: http://example.invalid
+Content-Type: application/json
+
+{
+  "login": "{{test_username}}",
+  "password": "{{test_password}}"
+}
+
+### ui-invalid-body · HTTP 422
+POST {{base_url}}/api/auth/login
+Accept: application/json
+Host: {{ui_host}}
+Origin: {{ui_origin}}
+Content-Type: application/json
+
+{
+  "login": "{{test_username}}",
+  "password": "{{test_password}}"
+}
+
+### ui-login · HTTP 200
+POST {{base_url}}/api/auth/login
+Accept: application/json
+Host: {{ui_host}}
+Origin: {{ui_origin}}
+Content-Type: application/json
+
+{
+  "login": "{{test_username}}",
+  "password": "{{test_password}}"
+}
+
+### ui-session · HTTP 200
+GET {{base_url}}/api/auth/session
+Accept: application/json
+Host: {{ui_host}}
+Origin: http://localhost:5189
+
+### ui-cookie-only-ozon · HTTP 401
+GET {{base_url}}/api/unit-economics-1c/ozon/products
+Accept: application/json
+
+### ui-logout · HTTP 204
+POST {{base_url}}/api/auth/logout
+Accept: application/json
+Host: {{ui_host}}
+Origin: {{ui_origin}}
+
+### ui-session-after-logout · HTTP 401
+GET {{base_url}}/api/auth/session
+Accept: application/json
+Host: {{ui_host}}
+Origin: http://localhost:5189
+
+### legacy-invalid-login · HTTP 401
+POST {{base_url}}/login
+Accept: application/json
+Content-Type: application/x-www-form-urlencoded
+
+login={{test_username}}&password=deliberately-invalid-fixture-password
+
+### legacy-login · HTTP 303
+POST {{base_url}}/login
+Accept: application/json
+Content-Type: application/x-www-form-urlencoded
+
+login={{test_username}}&password={{test_password}}
+
+### ui-context · HTTP 200
+GET {{base_url}}/api/ui/context
+Accept: application/json
+
+### legacy-templates · HTTP 200
+GET {{base_url}}/api/ui/templates?modules=common%2Fui
+Accept: application/json
+
+### legacy-cross-origin-cors · HTTP 405
+OPTIONS {{base_url}}/api/unit-economics-1c/ozon/products
+Accept: application/json
+Origin: http://example.invalid
+Access-Control-Request-Method: GET
+
+### cabinet-list · HTTP 200
+GET {{base_url}}/api/unit-economics-1c/ozon/cabinets
+Accept: application/json
+
+### product-list-default · HTTP 200
+GET {{base_url}}/api/unit-economics-1c/ozon/products
+Accept: application/json
+
+### product-list-filtered · HTTP 200
+GET {{base_url}}/api/unit-economics-1c/ozon/products?store={{store}}&date_from={{date_from}}&date_to={{date_to}}
+Accept: application/json
+
+### list-unpaired-date · HTTP 422
+GET {{base_url}}/api/unit-economics-1c/ozon/products?date_from={{date_from}}
+Accept: application/json
+
+### list-reversed-dates · HTTP 422
+GET {{base_url}}/api/unit-economics-1c/ozon/products?date_from=2026-12-02&date_to=2026-11-26
+Accept: application/json
+
+### list-wide-period · HTTP 422
+GET {{base_url}}/api/unit-economics-1c/ozon/products?date_from=2025-12-01&date_to={{date_to}}
+Accept: application/json
+
+### list-unknown-filter · HTTP 422
+GET {{base_url}}/api/unit-economics-1c/ozon/products?store={{store}}&page=2
+Accept: application/json
+
+### unknown-store · HTTP 403
+GET {{base_url}}/api/unit-economics-1c/ozon/products?store=outside-fixture
+Accept: application/json
+
+### products-full · HTTP 200
+GET {{base_url}}/api/unit-economics-1c/ozon?store={{store}}&date_from={{date_from}}&date_to={{date_to}}
+Accept: application/json
+
+### product-detail · HTTP 200
+GET {{base_url}}/api/unit-economics-1c/ozon?store={{store}}&article={{article}}&date_from={{date_from}}&date_to={{date_to}}
+Accept: application/json
+
+### same-article-other-store · HTTP 200
+GET {{base_url}}/api/unit-economics-1c/ozon?store={{second_store}}&article={{article}}&date_from={{date_from}}&date_to={{date_to}}
+Accept: application/json
+
+### product-detail-without-store · HTTP 403
+GET {{base_url}}/api/unit-economics-1c/ozon?article={{article}}
+Accept: application/json
+
+### product-detail-missing · HTTP 404
+GET {{base_url}}/api/unit-economics-1c/ozon?store={{store}}&article=unknown
+Accept: application/json
+
+### warehouses · HTTP 200
+GET {{base_url}}/api/unit-economics-1c/ozon/warehouses?store={{store}}&article={{article}}
+Accept: application/json
+
+### warehouses-partial · HTTP 200
+GET {{base_url}}/api/unit-economics-1c/ozon/warehouses?store={{store}}&article=partial
+Accept: application/json
+
+### warehouses-inactive · HTTP 200
+GET {{base_url}}/api/unit-economics-1c/ozon/warehouses?store={{store}}&article=inactive
+Accept: application/json
+
+### warehouses-missing · HTTP 404
+GET {{base_url}}/api/unit-economics-1c/ozon/warehouses?store={{store}}&article=missing
+Accept: application/json
+
+### history · HTTP 200
+GET {{base_url}}/api/unit-economics-1c/ozon/history?store={{store}}&article={{article}}
+Accept: application/json
+
+### history-extra-period · HTTP 200
+GET {{base_url}}/api/unit-economics-1c/ozon/history?store={{store}}&article={{article}}&days=7
+Accept: application/json
+
+### history-invalid-days · HTTP 422
+GET {{base_url}}/api/unit-economics-1c/ozon/history?store={{store}}&article={{article}}&days=9
+Accept: application/json
+
+### chart-settings-default · HTTP 200
+GET {{base_url}}/api/unit-economics-1c/ozon/history/settings
+Accept: application/json
+
+### target-price-all · HTTP 200
+GET {{base_url}}/api/unit-economics-1c/ozon/reports/target-price
+Accept: application/json
+
+### target-price-item · HTTP 200
+GET {{base_url}}/api/unit-economics-1c/ozon/reports/target-price?store={{store}}&article={{article}}
+Accept: application/json
+
+### target-preview · HTTP 200
+POST {{base_url}}/api/unit-economics-1c/ozon/reports/target-price/{{store}}/preview
+Accept: application/json
+Content-Type: application/json
+
+{
+  "article": "{{article}}",
+  "target_roi_percent": 25,
+  "target_drr_percent": 5
+}
+
+### target-cabinet · HTTP 200
+GET {{base_url}}/api/unit-economics-1c/ozon/reports/target-price/settings/{{store}}
+Accept: application/json
+
+### target-xlsx · HTTP 200
+POST {{base_url}}/api/unit-economics-1c/ozon/reports/target-price.xlsx
+Accept: application/json
+Content-Type: application/json
+
+{
+  "rows": [
+    {
+      "store_slug": "trusthome",
+      "article": "one"
+    }
+  ]
+}
+
+### profit · HTTP 200
+GET {{base_url}}/api/unit-economics-1c/ozon/reports/unit-profit?store={{store}}&date_from={{date_from}}&date_to={{date_to}}
+Accept: application/json
+
+### profit-filters · HTTP 200
+GET {{base_url}}/api/unit-economics-1c/ozon/reports/unit-profit/filters?store={{store}}
+Accept: application/json
+
+### profit-partial-category · HTTP 200
+GET {{base_url}}/api/unit-economics-1c/ozon/reports/unit-profit?store={{second_store}}&date_from={{date_from}}&date_to={{date_to}}&page_size=4
+Accept: application/json
+
+### profit-with-pagination · HTTP 200
+GET {{base_url}}/api/unit-economics-1c/ozon/reports/unit-profit?store={{store}}&store={{second_store}}&article={{article}}&page=1&page_size=20&daily_details=true&date_from={{date_from}}&date_to={{date_to}}
+Accept: application/json
+
+### profit-xlsx · HTTP 200
+GET {{base_url}}/sales/unit-economics-1c/ozon/reports/unit-profit.xlsx?store={{store}}&date_from={{date_from}}&date_to={{date_to}}
+Accept: application/json
+
+### cabinet · HTTP 200
+GET {{base_url}}/api/unit-economics-1c/ozon/cabinets/{{store}}
+Accept: application/json
+
+### tariffs · HTTP 200
+GET {{base_url}}/api/unit-economics-1c/ozon/tariffs
+Accept: application/json
+
+### logistics-tariffs · HTTP 200
+GET {{base_url}}/api/unit-economics-1c/ozon/logistics/tariffs
+Accept: application/json
+
+### category · HTTP 200
+GET {{base_url}}/api/unit-economics-1c/ozon/category?store={{store}}&article={{article}}
+Accept: application/json
+
+### related · HTTP 200
+GET {{base_url}}/api/unit-economics-1c/ozon/related?store={{store}}&article={{article}}
+Accept: application/json
+
+### promotions-empty · HTTP 200
+GET {{base_url}}/api/unit-economics-1c/ozon/promotions?store={{store}}&article={{article}}
+Accept: application/json
+
+### promotion-settings · HTTP 200
+GET {{base_url}}/api/unit-economics-1c/ozon/promotions/settings
+Accept: application/json
+
+### category-upstream-denied · HTTP 502
+GET {{base_url}}/api/unit-economics-1c/ozon/category?store=rimili&article=probe
+Accept: application/json
+
+### calculator-minimal · HTTP 200
+POST {{base_url}}/api/unit-economics-1c/ozon/calculator/calculate
+Accept: application/json
+Content-Type: application/json
+
+{
+  "values": {}
+}
+
+### calculator-empty · HTTP 422
+POST {{base_url}}/api/unit-economics-1c/ozon/calculator/calculate
+Accept: application/json
+Content-Type: application/json
+
+{}
+
+### commission · HTTP 200
+POST {{base_url}}/api/unit-economics-1c/ozon/commission/calculate
+Accept: application/json
+Content-Type: application/json
+
+{
+  "price": "1000.00",
+  "percent": "15"
+}
+
+### logistics · HTTP 200
+POST {{base_url}}/api/unit-economics-1c/ozon/logistics/calculate
+Accept: application/json
+Content-Type: application/json
+
+{}
+
+### price-calculator · HTTP 200
+POST {{base_url}}/api/unit-economics-1c/ozon/prices/calculate
+Accept: application/json
+Content-Type: application/json
+
+{
+  "values": {
+    "seller_price": "1000",
+    "spp_percent": "10",
+    "wallet_percent": "5"
+  }
+}
+
+### roi-incomplete · HTTP 422
+POST {{base_url}}/api/unit-economics-1c/ozon/calculator/roi
+Accept: application/json
+Content-Type: application/json
+
+{
+  "values": {},
+  "prices": {
+    "values": {}
+  },
+  "roi": 25
+}
+
+### roi · HTTP 200
+POST {{base_url}}/api/unit-economics-1c/ozon/calculator/roi
+Accept: application/json
+Content-Type: application/json
+
+{
+  "values": {
+    "seller_price": "1000",
+    "buyer_price": "900",
+    "wallet_price": "855",
+    "purchase": "200",
+    "fulfillment": "10",
+    "buyout_percent": "85",
+    "commission_amount": "150",
+    "logistics_amount": "80",
+    "storage_amount": "0",
+    "advertising_amount": "0",
+    "acquiring_amount": "0",
+    "team_amount": "0",
+    "unallocated_amount": "0",
+    "vat_amount": "0",
+    "usn_amount": "0",
+    "advertising_manual": true,
+    "acquiring_percent": "0",
+    "team_percent": "0",
+    "unallocated_percent": "0",
+    "vat_percent": "0",
+    "usn_percent": "0"
+  },
+  "prices": {
+    "values": {
+      "base_price": "1000",
+      "seller_price": "1000",
+      "spp_percent": "10",
+      "wallet_percent": "5",
+      "commission_percent": "15",
+      "commission_mode": "manual",
+      "regular_commission_percent": "15"
+    }
+  },
+  "roi": 25
+}
+
+### target-calculator · HTTP 200
+POST {{base_url}}/api/unit-economics-1c/ozon/calculator/target
+Accept: application/json
+Content-Type: application/json
+
+{
+  "values": {
+    "seller_price": "1000",
+    "buyer_price": "900",
+    "wallet_price": "855",
+    "purchase": "200",
+    "fulfillment": "10",
+    "buyout_percent": "85",
+    "commission_amount": "150",
+    "logistics_amount": "80",
+    "storage_amount": "0",
+    "advertising_amount": "0",
+    "acquiring_amount": "0",
+    "team_amount": "0",
+    "unallocated_amount": "0",
+    "vat_amount": "0",
+    "usn_amount": "0",
+    "advertising_manual": true,
+    "acquiring_percent": "0",
+    "team_percent": "0",
+    "unallocated_percent": "0",
+    "vat_percent": "0",
+    "usn_percent": "0"
+  },
+  "prices": {
+    "values": {
+      "base_price": "1000",
+      "seller_price": "1000",
+      "spp_percent": "10",
+      "wallet_percent": "5",
+      "commission_percent": "15",
+      "commission_mode": "manual",
+      "regular_commission_percent": "15"
+    }
+  },
+  "target": "roi",
+  "value": 25
+}
+
+### promotion-calculator · HTTP 200
+POST {{base_url}}/api/unit-economics-1c/ozon/promotions/calculate
+Accept: application/json
+Content-Type: application/json
+
+{
+  "product": {
+    "id": 1230
+  },
+  "currency": "RUB",
+  "values": {},
+  "prices": {
+    "values": {}
+  }
+}
+
+### promotion-table · HTTP 200
+POST {{base_url}}/api/unit-economics-1c/ozon/promotions/table
+Accept: application/json
+Content-Type: application/json
+
+{
+  "items": [],
+  "currency": "RUB",
+  "values": {},
+  "prices": {
+    "values": {}
+  }
+}
+
+### analytics-analyzer · HTTP 200
+GET {{base_url}}/api/analytics/ozon/analyzer?week={{week}}
+Accept: application/json
+
+### analytics-ephemerides · HTTP 200
+GET {{base_url}}/api/analytics/ozon/ephemerides?week={{week}}
+Accept: application/json
+
+### analytics-sales · HTTP 200
+GET {{base_url}}/api/analytics/ozon/sales-api?date_from={{date_from}}&date_to={{date_to}}
+Accept: application/json
+
+### analytics-comments · HTTP 200
+GET {{base_url}}/api/analytics/ozon/ephemerides/comments?week={{week}}
+Accept: application/json
+
+### comment-revisions · HTTP 200
+GET {{base_url}}/api/analytics/ozon/ephemerides/comments/revisions?store={{store}}&article={{article}}&week={{week}}&kind=competitor
+Accept: application/json
+
+### forecast · HTTP 200
+GET {{base_url}}/api/analytics/ozon/settings/{{store}}
+Accept: application/json
+
+### price-history · HTTP 200
+GET {{base_url}}/api/unit-economics-1c/ozon/prices?store={{store}}&article={{article}}
+Accept: application/json
+
+### product-comments-read · HTTP 200
+GET {{base_url}}/api/unit-economics-1c/product-comments/{{marketplace}}
+Accept: application/json
+
+### legacy-json-page · HTTP 200
+GET {{base_url}}/sales/unit-economics-1c/ozon?data=1
+Accept: application/json
+
+### legacy-logout · HTTP 303
+GET {{base_url}}/logout
+Accept: application/json
+
+### legacy-logout-api · HTTP 401
+GET {{base_url}}/api/unit-economics-1c/ozon/products
+Accept: application/json

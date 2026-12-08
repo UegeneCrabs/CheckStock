@@ -1,6 +1,7 @@
 from app.core.constants import ORDER_NORMALIZATION, OrderScheme
 from app.dto.orders import OzonOrderPosting, SalesOrderLine
 from app.orders.normalizers.ozon_legacy import normalize as normalize
+from app.orders.normalizers.ozon_warehouse import posting_warehouse
 
 
 def normalize_postings(
@@ -8,6 +9,7 @@ def normalize_postings(
 ) -> tuple[SalesOrderLine, ...]:
     lines = []
     for posting in postings:
+        warehouse = posting_warehouse(posting.raw_json, scheme)
         for product in posting.products:
             amount = round(product.unit_price * product.quantity, ORDER_NORMALIZATION.amount_decimal_places)
             sold = posting.delivered and not posting.cancelled
@@ -18,6 +20,7 @@ def normalize_postings(
                     line_key=product.key,
                     external_order_id=posting.external_order_id,
                     scheme=scheme,
+                    dispatch_warehouse=warehouse,
                     status=posting.status,
                     substatus=posting.substatus,
                     article=product.article,

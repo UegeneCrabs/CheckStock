@@ -15,6 +15,7 @@ from app.core.constants import (
     HTTPStatus,
 )
 from app.core.logging_config import tagged_logger
+from app.core.request_profile import stage
 from app.dto.ozon_limits import OzonRateFeedback
 
 logger = tagged_logger(__name__, "infrastructure", "async_http")
@@ -66,7 +67,10 @@ class AsyncHttp:
             if self.limits is not None:
                 await self.limits.wait(scopes)
             try:
-                response = await self.client.request(method, url, headers=headers, params=params, json=json)
+                with stage("external.http"):
+                    response = await self.client.request(
+                        method, url, headers=headers, params=params, json=json
+                    )
                 if self.limits is not None and scopes:
                     try:
                         remaining = int(response.headers[OZON_API_LIMITS.remaining_header])

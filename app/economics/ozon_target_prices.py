@@ -32,12 +32,15 @@ class OzonTargetSolution:
 def calculator_values(product: OzonProduct) -> OzonCalculatorValues:
     data, cabinet, details = product.calculator, product.cabinet, product.details
 
+    week = data.advertising_week if data else None
+
     def price(key: str) -> Decimal | None:
         value = getattr(product.price, key)
         return value.amount if value.state != OzonPriceState.CONFLICT else None
 
     return OzonCalculatorValues(
-        advertising_week=data.advertising_week if data else None,
+        advertising_week=week,
+        new_product_costs=product.new_product_costs,
         seller_price=price("seller_price"),
         buyer_price=price("black_price"),
         wallet_price=price("green_price"),
@@ -49,11 +52,11 @@ def calculator_values(product: OzonProduct) -> OzonCalculatorValues:
         buyout_percent=Decimal(str(data.buyout_percent))
         if data and data.buyout_percent is not None
         else None,
-        turnover=data.turnover if data else None,
-        orders_count=Decimal(data.orders_count) if data and data.orders_count is not None else None,
-        click_spend=data.click_spend if data else None,
-        order_spend=data.order_spend if data else None,
-        other_spend=data.other_spend if data else None,
+        turnover=week.turnover if week else None,
+        orders_count=Decimal(week.orders_count) if week and week.orders_count is not None else None,
+        click_spend=week.click_spend if week else None,
+        order_spend=week.order_spend if week else None,
+        other_spend=week.other_spend if week else None,
         purchase=Decimal(str(details.purchase_cost)) if details.purchase_cost is not None else None,
         fulfillment=Decimal(str(details.fulfillment_cost)) if details.fulfillment_cost is not None else None,
         team_percent=Decimal(str(details.team_commission_percent))

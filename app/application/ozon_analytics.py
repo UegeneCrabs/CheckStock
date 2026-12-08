@@ -69,6 +69,20 @@ def next_source_day(
 ) -> OzonAnalyticsDaySelection | None:
     window = source_window(now.astimezone(UTC).date())
     by_day = {item.source_day: item for item in runs}
+    local = now.astimezone(TIME.moscow_timezone)
+    morning = local.replace(hour=OZON_ANALYTICS.funnel_morning_hour, minute=0, second=0, microsecond=0)
+    yesterday = local.date() - timedelta(days=1)
+    run = by_day.get(yesterday)
+    if local >= morning and (
+        run is None
+        or (
+            (run.state != OzonAnalyticsRunState.COMPLETE or run.updated_at < morning)
+            and (run.next_retry_at is None or run.next_retry_at <= now)
+        )
+    ):
+        return OzonAnalyticsDaySelection(
+            day=yesterday, queue=OZON_ANALYTICS.morning_queue, priority=0, attempted_at=now
+        )
     initial = tuple(day for day in window[: OZON_ANALYTICS.traffic_days] if day not in by_day)
     unfinished = tuple(
         item
@@ -311,7 +325,7 @@ class OzonAnalyticsService:
         return len(snapshot.products)
 
     async def sync_funnel_account(
-        self, account: str, stores: tuple[OzonAnalyticsAccountStore, ...]
+        self, account: str, stores: tuple[OzonAnalyticsAccountStore, ...], *, morning_only: bool = False
     ) -> OzonAnalyticsSyncResult:
         token = uuid4().hex
         if not await self.repository.acquire_account(account, token, self.clock()):
@@ -323,14 +337,20 @@ class OzonAnalyticsService:
             async with asyncio.timeout(OZON_ANALYTICS.run_timeout_seconds):
                 while attempts < OZON_ANALYTICS.run_attempt_budget:
                     progress = False
+                    candidates = []
+                    last_queue = await self.repository.last_queue(account)
                     for target in stores:
+                        runs = await self.repository.runs(target.store)
+                        selected = next_source_day(runs, self.clock(), last_queue)
+                        if selected is not None and (
+                            not morning_only or selected.queue == OZON_ANALYTICS.morning_queue
+                        ):
+                            candidates.append((target, selected, runs))
+                    candidates.sort(key=lambda candidate: candidate[1].queue != OZON_ANALYTICS.morning_queue)
+                    for target, selected, runs in candidates:
                         if attempts >= OZON_ANALYTICS.run_attempt_budget:
                             break
                         now = self.clock()
-                        runs = await self.repository.runs(target.store)
-                        selected = next_source_day(runs, now, await self.repository.last_queue(account))
-                        if selected is None:
-                            continue
                         progress = True
                         day, queue = selected.day, selected.queue
                         previous = next((item for item in runs if item.source_day == day), None)
@@ -347,6 +367,7 @@ class OzonAnalyticsService:
                                 update={
                                     "state": OzonAnalyticsRunState.RUNNING,
                                     "updated_at": now,
+                                    "queue": queue,
                                     "lease_token": token,
                                     "lease_until": now
                                     + timedelta(
@@ -489,6 +510,22 @@ class OzonAnalyticsService:
             cleanup.result()
             if cancelled:
                 raise asyncio.CancelledError
+        if morning_only:
+            local = self.clock().astimezone(TIME.moscow_timezone)
+            cutoff = local.replace(hour=OZON_ANALYTICS.funnel_morning_hour, minute=0, second=0, microsecond=0)
+            missing = []
+            for target in stores:
+                yesterday = local.date() - timedelta(days=1)
+                run = next(
+                    (r for r in await self.repository.runs(target.store) if r.source_day == yesterday), None
+                )
+                if run is None or run.state != OzonAnalyticsRunState.COMPLETE or run.updated_at < cutoff:
+                    missing.append(
+                        f"{target.store}: {run.reason if run and run.reason else OzonAnalyticsReason.RUN_DEFERRED}"
+                    )
+            return OzonAnalyticsSyncResult(
+                attempts=attempts, products=completed, deferred=len(missing), error="; ".join(missing) or None
+            )
         return OzonAnalyticsSyncResult(
             attempts=attempts, products=completed, deferred=int(attempts >= OZON_ANALYTICS.run_attempt_budget)
         )

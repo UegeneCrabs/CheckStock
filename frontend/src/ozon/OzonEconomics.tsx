@@ -6,7 +6,7 @@ import { Failure, Shimmer } from './ui'
 import './ozon.css'
 
 const styles = [
-  'shared/dashboard.css?v=20261116-ozon-columns',
+  'shared/dashboard.css?v=20261204-ozon-product-filter',
   'shared/categories.css?v=20261020',
   'shared/logistics.css?v=20261020-volume',
   'ozon/prices.css?v=20261116-ozon-columns',

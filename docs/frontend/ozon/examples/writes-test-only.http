@@ -1,0 +1,380 @@
+# Переменные среды. Выберите локальный тестовый стенд.
+# write_base_url оставлен без адреса до явного выбора изолированного окружения.
+@base_url = http://localhost:8000
+@write_base_url = 
+@test_username = stage19-fixture
+@test_password = 
+@ui_host = localhost:5189
+@ui_origin = http://localhost:5189
+@store = trusthome
+@second_store = tris
+@article = one
+@date_from = 2026-11-26
+@date_to = 2026-12-02
+@week = 2026-11-30
+@today = 2026-12-03
+@operation_id = 
+@note_id = 
+@marketplace = OZON
+@cabinet_revision = 
+@target_revision = 
+@boost_revision = 
+
+### chart-settings-save · HTTP 200
+PUT {{write_base_url}}/api/unit-economics-1c/ozon/history/settings
+Accept: application/json
+Content-Type: application/json
+
+{
+  "order": [
+    "orders_count",
+    "stock_units"
+  ],
+  "visible": [
+    "orders_count"
+  ],
+  "enabled": true
+}
+
+### chart-settings-invalid · HTTP 422
+PUT {{write_base_url}}/api/unit-economics-1c/ozon/history/settings
+Accept: application/json
+Content-Type: application/json
+
+{
+  "order": [
+    "orders_count",
+    "stock_units"
+  ],
+  "visible": [
+    "sales_units"
+  ],
+  "enabled": true
+}
+
+### target-save · HTTP 200
+PUT {{write_base_url}}/api/unit-economics-1c/ozon/reports/target-price/{{store}}/targets
+Accept: application/json
+Content-Type: application/json
+
+{
+  "article": "{{article}}",
+  "target_roi_percent": 34
+}
+
+### target-conflict · HTTP 409
+PUT {{write_base_url}}/api/unit-economics-1c/ozon/reports/target-price/{{store}}/targets
+Accept: application/json
+Content-Type: application/json
+
+{
+  "article": "{{article}}",
+  "target_roi_percent": 40
+}
+
+### target-reset · HTTP 200
+DELETE {{write_base_url}}/api/unit-economics-1c/ozon/reports/target-price/{{store}}/targets?article={{article}}&revision={{target_revision}}
+Accept: application/json
+
+### target-cabinet-save · HTTP 200
+PUT {{write_base_url}}/api/unit-economics-1c/ozon/reports/target-price/settings/{{store}}
+Accept: application/json
+Content-Type: application/json
+
+{
+  "revision": {{cabinet_revision}},
+  "target_drr_percent": 6,
+  "target_roi_percent": 25.0,
+  "target_roi_by_code": {
+    "A": 20.0,
+    "B": 30.0,
+    "C": 50.0,
+    "D": 0.0,
+    "F": 50.0,
+    "NEW": 50.0,
+    "U": 20.0
+  }
+}
+
+### cabinet-save · HTTP 200
+PUT {{write_base_url}}/api/unit-economics-1c/ozon/cabinets/{{store}}
+Accept: application/json
+Content-Type: application/json
+
+{
+  "revision": {{cabinet_revision}},
+  "expenses": {
+    "acquiring_percent": 1.1,
+    "unallocated_percent": 3.0,
+    "vat_percent": 5.0,
+    "usn_percent": 2.0
+  }
+}
+
+### cabinet-conflict · HTTP 409
+PUT {{write_base_url}}/api/unit-economics-1c/ozon/cabinets/{{store}}
+Accept: application/json
+Content-Type: application/json
+
+{
+  "revision": {{cabinet_revision}},
+  "expenses": {
+    "acquiring_percent": 1.1,
+    "unallocated_percent": 3.0,
+    "vat_percent": 5.0,
+    "usn_percent": 2.0
+  }
+}
+
+### cabinet-no-section · HTTP 422
+PUT {{write_base_url}}/api/unit-economics-1c/ozon/cabinets/{{store}}
+Accept: application/json
+Content-Type: application/json
+
+{
+  "revision": 2
+}
+
+### promotion-settings-save · HTTP 200
+PUT {{write_base_url}}/api/unit-economics-1c/ozon/promotions/settings
+Accept: application/json
+Content-Type: application/json
+
+{
+  "revision": {{boost_revision}},
+  "values": {
+    "minimum_percent": null,
+    "maximum_percent": null,
+    "static_percent": null
+  }
+}
+
+### analytics-comment-save · HTTP 200
+PUT {{write_base_url}}/api/analytics/ozon/ephemerides/comments
+Accept: application/json
+Content-Type: application/json
+
+{
+  "store": "{{store}}",
+  "article": "{{article}}",
+  "week": "{{week}}",
+  "kind": "competitor",
+  "text": "Тестовый комментарий",
+  "version": 0
+}
+
+### analytics-comment-conflict · HTTP 409
+PUT {{write_base_url}}/api/analytics/ozon/ephemerides/comments
+Accept: application/json
+Content-Type: application/json
+
+{
+  "store": "{{store}}",
+  "article": "{{article}}",
+  "week": "{{week}}",
+  "kind": "competitor",
+  "text": "Устаревшая версия",
+  "version": 0
+}
+
+### forecast-save · HTTP 200
+PUT {{write_base_url}}/api/analytics/ozon/settings/{{store}}
+Accept: application/json
+Content-Type: application/json
+
+{
+  "hourly_d_coefficients": [
+    {
+      "hour": 0,
+      "value": null
+    },
+    {
+      "hour": 1,
+      "value": null
+    },
+    {
+      "hour": 2,
+      "value": null
+    },
+    {
+      "hour": 3,
+      "value": null
+    },
+    {
+      "hour": 4,
+      "value": null
+    },
+    {
+      "hour": 5,
+      "value": null
+    },
+    {
+      "hour": 6,
+      "value": null
+    },
+    {
+      "hour": 7,
+      "value": null
+    },
+    {
+      "hour": 8,
+      "value": null
+    },
+    {
+      "hour": 9,
+      "value": null
+    },
+    {
+      "hour": 10,
+      "value": null
+    },
+    {
+      "hour": 11,
+      "value": null
+    },
+    {
+      "hour": 12,
+      "value": null
+    },
+    {
+      "hour": 13,
+      "value": null
+    },
+    {
+      "hour": 14,
+      "value": null
+    },
+    {
+      "hour": 15,
+      "value": null
+    },
+    {
+      "hour": 16,
+      "value": null
+    },
+    {
+      "hour": 17,
+      "value": null
+    },
+    {
+      "hour": 18,
+      "value": null
+    },
+    {
+      "hour": 19,
+      "value": null
+    },
+    {
+      "hour": 20,
+      "value": null
+    },
+    {
+      "hour": 21,
+      "value": null
+    },
+    {
+      "hour": 22,
+      "value": null
+    },
+    {
+      "hour": 23,
+      "value": null
+    }
+  ],
+  "revision": {{cabinet_revision}}
+}
+
+### note-create · HTTP 200
+POST {{write_base_url}}/api/analytics/ozon/analyzer/notes
+Accept: application/json
+Content-Type: application/json
+
+{
+  "store": "{{store}}",
+  "article": "{{article}}",
+  "day": "{{today}}",
+  "note": "Тестовая заметка"
+}
+
+### note-edit · HTTP 200
+PUT {{write_base_url}}/api/analytics/ozon/analyzer/notes/{{note_id}}
+Accept: application/json
+Content-Type: application/json
+
+{
+  "note": "Новая тестовая заметка",
+  "previous_note": "Тестовая заметка"
+}
+
+### price-negotiation-406 · HTTP 406
+POST {{write_base_url}}/api/unit-economics-1c/ozon/prices/preview
+Accept: application/json
+Accept-Encoding: *;q=0
+Content-Type: application/json
+
+{
+  "store": "{{store}}",
+  "article": "{{article}}",
+  "target_field": "seller_price",
+  "target_price": "950.00"
+}
+
+### price-preview · HTTP 200
+POST {{write_base_url}}/api/unit-economics-1c/ozon/prices/preview
+Accept: application/json
+Content-Type: application/json
+
+{
+  "store": "{{store}}",
+  "article": "{{article}}",
+  "target_field": "seller_price",
+  "target_price": "950.00"
+}
+
+### price-confirm-mock · HTTP 200
+POST {{write_base_url}}/api/unit-economics-1c/ozon/prices/{{operation_id}}/confirm?store={{store}}
+Accept: application/json
+Content-Type: application/json
+
+{
+  "confirmed": true
+}
+
+### price-confirm-same-id · HTTP 200
+POST {{write_base_url}}/api/unit-economics-1c/ozon/prices/{{operation_id}}/confirm?store={{store}}
+Accept: application/json
+Content-Type: application/json
+
+{
+  "confirmed": true
+}
+
+### price-check-mock · HTTP 200
+POST {{write_base_url}}/api/unit-economics-1c/ozon/prices/{{operation_id}}/check?store={{store}}
+Accept: application/json
+
+### product-comment-save · HTTP 200
+PUT {{write_base_url}}/api/unit-economics-1c/product-comments/{{marketplace}}
+Accept: application/json
+Content-Type: application/json
+
+{
+  "store_slug": "{{store}}",
+  "article": "{{article}}",
+  "text": "Комментарий тестового товара"
+}
+
+### product-comment-import · HTTP 200
+POST {{write_base_url}}/api/unit-economics-1c/product-comments/{{marketplace}}/import
+Accept: application/json
+Content-Type: application/json
+
+{
+  "comments": [
+    {
+      "store_slug": "trusthome",
+      "article": "partial",
+      "text": "Тестовый импорт"
+    }
+  ]
+}

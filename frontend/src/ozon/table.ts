@@ -93,6 +93,7 @@ export function matchingRows(rows: Row[], query: string, store: string, status: 
   return rows.filter((row) => {
     const {product, metrics, comment} = row
     if (store !== 'all' && product.store_slug !== store) return false
+    if (status === 'incomplete' && metrics?.calculation_incomplete !== true) return false
     if (status === 'new' && metrics?.is_new !== true) return false
     if (status === 'negative' && !(Number(metrics?.economics_7d.margin) < 0)) return false
     if (search && ![

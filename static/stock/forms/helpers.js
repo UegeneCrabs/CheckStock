@@ -20,5 +20,11 @@ window.CheckStockOperations = (() => {
         }
         return window.createRowEditor;
     }
-    return { initBlock, requireRowEditor };
+    function errorMessage(code, fallback) {
+        if (code === 'stock_fulfillment_inbound_only') {
+            return 'На этот ФФ можно только добавлять товар и принимать перемещения. Списание и отправка с него запрещены.';
+        }
+        return code || fallback;
+    }
+    return { initBlock, requireRowEditor, errorMessage };
 })();

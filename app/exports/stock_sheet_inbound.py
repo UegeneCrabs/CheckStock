@@ -1,4 +1,5 @@
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
@@ -37,7 +38,7 @@ def _key(value: object) -> str:
 
 def summarize(
     snapshot: InboundSnapshot,
-    catalog: list[dict],
+    catalog: Sequence[Mapping[str, object]],
     now: datetime | None = None,
     *,
     allow_saved_snapshot: bool = False,
@@ -145,7 +146,7 @@ def summarize(
 def load(
     store_slug: str,
     marketplace: str,
-    catalog: list[dict],
+    catalog: Sequence[Mapping[str, object]],
     *,
     now: datetime | None = None,
     allow_saved_snapshot: bool = False,

@@ -77,6 +77,7 @@
         return column.label;
     }
     function title(column) {
+        if (isWb && column.type === 'day') return 'Заказы за вычетом отмен по сохранённой воронке WB.' + (column.wbOnly ? ' Данные за сегодня предварительные.' : '');
         if (config.marketplace !== 'WB' && ['coeff','forecast','difference','deviation'].includes(column.key)) return 'Собственный коэффициент D магазина для текущего часа Москвы. Пустое значение: прогноз и отклонение неизвестны. Заполните «Коэффициенты D».';
         if (config.marketplace !== 'WB' && column.metric === 'carts') return config.marketplace === 'OZON' ? M.cartInterval(payload.traffic_days[column.idx]) + '. ' + config.labels.cartsHelp : config.labels.cartsHelp || (config.marketplace === 'YANDEX MARKET' ? 'Дата отчёта Маркета; границы суток не подтверждены. Данные могут быть предварительными и запаздывать; отсутствие строки не подтверждает ноль.' : 'Добавления в корзину по сохранённому отчёту площадки. Период и полнота источника определяют доступность значения.');
         if (config.marketplace !== 'WB' && column.key === 'currentRoi') return 'Текущий ROI из сохранённых цен, расходов и настроек юнит-экономики ' + market + '.';
@@ -95,6 +96,7 @@
         if (column.key === 'difference') return 'Прогнозируемый ТО на день − ТО цель на день. Минус — ниже цели, плюс — выше цели.';
         if (column.key === 'deviation') return '(Прогнозируемый ТО на день − ТО цель на день) / ТО цель на день × 100%.';
         if (column.key === 'plan') return 'Средняя цена заказов предыдущей выбранной недели × цель по заказам на день.';
+        if (column.key === 'remainingWeekGoal') return 'Цель на день по карточке WB. Из недельной цели снабжения вычитаются заказы за закрытые дни с учётом отмен и возвратов. Остаток делится на дни с сегодня по воскресенье по Москве. Минус означает перевыполнение. Прочерк означает, что выбрана прошедшая неделя или данных для расчёта недостаточно.';
         if (column.type === 'goal' || ['goal', 'dayGoal'].includes(column.key)) return 'Последняя сохранённая цель из справочника юнит-экономики. Если дневная цель отсутствует, используется недельная / 7.';
         return column.label.replace(/<br>/g, ' ');
     }
@@ -110,16 +112,17 @@
         return url ? `<img class="thumb" loading="lazy" src="${esc(url)}" alt="${esc(row.name)}">` : `<span class="thumb no-photo" aria-label="Нет фото">${esc(market)}</span>`;
     }
     function orderBadge(orders, goal) {
-        const progress = M.orderProgress(orders, goal);
+        const progress = M.orderProgress(orders, goal, isWb);
         if (!progress) return `<span class="cell-main">${num(orders)}</span>`;
         const difference = progress.state === 'over' ? ` · Сверх цели: ${num(progress.difference, 2)} шт.`
             : progress.state === 'under' ? ` · Не хватает: ${num(progress.difference, 2)} шт.` : ' · Цель выполнена';
-        const description = `Заказы: ${num(orders)} шт. · Цель на день: ${num(goal, 2)} шт.${difference}`;
+        const ordersLabel = isWb ? 'Заказы за вычетом отмен' : 'Заказы';
+        const description = `${ordersLabel}: ${num(orders)} шт. · Цель на день: ${num(goal, 2)} шт.${difference}`;
         return `<span class="order-badge ${progress.state}" style="--order-split:${progress.split}%" title="${esc(description)}" aria-label="${esc(description)}">${num(orders)}</span>`;
     }
     function cell(row, column) {
         const value = M.value(row, column);
-        const help = M.metricHelp(row, column.key, config, value == null);
+        const help = column.key === 'remainingWeekGoal' ? title(column) : M.metricHelp(row, column.key, config, value == null);
         const status = M.qualityLabel(M.metricQuality(row, column.key));
         const marker = status ? `<span class="cell-sub">${esc(status)}</span>` : '';
         if (column.key === 'product') return `<div class="product">${photo(row)}<div><button class="product-name" data-open="${esc(row.id)}" title="${esc(row.name)}">${esc(row.name)}</button><div class="product-meta"><span>${esc(market)}</span><button data-copy="${esc(row.article)}" title="Копировать артикул">${esc(row.article)} ⧉</button></div><div class="product-barcode">${esc(row.barcode)}</div></div></div>`;
@@ -138,12 +141,13 @@
         }
         if (value == null) {
             const missingCtr = isWb && (column.metric === 'ctr' || column.key === 'totalCtr');
-            const hint = missingCtr ? title(column) : help;
+            const missingWbOrders = isWb && column.type === 'day';
+            const hint = missingWbOrders ? 'Нет данных для расчёта заказов за вычетом отмен.' : missingCtr ? title(column) : help;
             return `<span class="empty-value" title="${esc(hint)}">—</span>${marker}`;
         }
         if (column.type === 'stock') return `<strong title="${esc(help)}">${num(value)}</strong>${marker}<span class="cell-sub" title="${esc('Сток / среднесуточные заказы за ' + shortDate(payload.stockPreviousFrom) + '–' + shortDate(payload.stockPreviousTo) + '. ' + M.metricHelp(row, 'stockDays', config, row.stockDays == null))}">${row.stockDays != null ? '≈ ' + num(row.stockDays, 1) + ' дней запаса' + (row.stockPartial === true ? ' · известная часть' : '') : row.stockOrdersComplete && row.stockDailyOrders === 0 ? 'Нет заказов за прошлую неделю' : 'Запас дней: нет данных'}</span>`;
         if (column.type === 'rating') return `<span class="rating">★</span> <strong>${num(value, 1)}</strong>`;
-        if (column.type === 'day') return `<span title="${esc(help)}">${orderBadge(value, row.dayGoal)}</span>${marker}`;
+        if (column.type === 'day') return `<span title="${esc(isWb ? title(column) : help)}">${orderBadge(value, row.dayGoal)}</span>${marker}`;
         if (['difference', 'deviation'].includes(column.type)) return `<span title="${esc(help)}" class="turnover-change ${value < 0 ? 'below' : value > 0 ? 'above' : ''}">${format(value, column)}</span>${marker}`;
         return `<span title="${esc(help)}" class="cell-main ${column.type === 'roi' ? value < 0 ? 'negative' : value > 0 ? 'positive' : '' : ''}">${format(value, column)}</span>${marker}`;
     }
@@ -168,7 +172,7 @@
         const groupHeaders = groups.map(group => {
             const pinned = group.frozenLeft != null;
             const key = group.columns[0].key;
-            const name = pinned && key === 'code' ? 'Код' : isWb && group.key === 'week' ? 'Заказы · 7 завершённых дней и сегодня' : M.groups[group.key];
+            const name = pinned && key === 'code' ? 'Код' : isWb && group.key === 'week' ? 'Заказы за вычетом отмен · 7 завершённых дней и сегодня' : M.groups[group.key];
             return `<th colspan="${group.columns.length}" data-section="${group.key}" class="tone-${group.key} ${pinned ? 'frozen' : ''}" ${pinned ? `style="left:${group.frozenLeft}px"` : ''}>${esc(name)}</th>`;
         }).join('');
         $('thead').innerHTML = `<tr class="group">${groupHeaders}</tr><tr class="heads">${columns.map(column => `<th ${columnAttributes(column)} ${column.type === 'spacer' ? '' : `data-filter-column="${column.index}" ${M.numeric(column) ? 'data-filter-type="number"' : ''}`} title="${esc(title(column))}">${label(column)}</th>`).join('')}</tr><tr class="totals"></tr>`;

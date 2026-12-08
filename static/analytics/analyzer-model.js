@@ -25,6 +25,7 @@
     col('AB', 'СТР<br>накопительный итог', 'totalCtr', 'performance', 85, 'percent');
     col('AC', 'Рейтинг', 'rating', 'performance', 65, 'rating');
     col('AD', 'Цели на новую неделю', 'goals', 'goals', 110, 'goal');
+    col('', 'Цель на остаток<br>недели, шт/день', 'remainingWeekGoal', 'goals', 118, 'decimal', {wbOnly: true});
     ['AE', 'AF', 'AG', 'AH', 'AI', 'AJ', 'AK'].forEach((letter, idx) => col(letter, '', 'day' + idx, 'week', 65, 'day', {idx}));
     col('', 'Сегодня', 'day7', 'week', 70, 'day', {idx: 7, wbOnly: true});
     col('AL', 'СПП', 'spp', 'plan', 55, 'percent');
@@ -247,7 +248,7 @@
             const pairs = rows.filter(row => row.weights[numerator] != null && row.weights[denominator] != null);
             return ratio(sum(pairs.map(row => row.weights[numerator])), sum(pairs.map(row => row.weights[denominator])));
         };
-        if (['carts', 'impressions'].includes(column.metric) || column.type === 'day' || column.key === 'spend') {
+        if (['carts', 'impressions'].includes(column.metric) || column.type === 'day' || ['spend', 'remainingWeekGoal'].includes(column.key)) {
             return sum(cardGroups(rows).map(products => {
                 const counts = new Set(products.map(row => value(row, column))
                     .filter(count => typeof count === 'number' && Number.isFinite(count)));
@@ -262,11 +263,11 @@
         if (!numeric(column) || ['price', 'wallet', 'spp', 'rating', 'coeff'].includes(column.key)) return null;
         return sum(rows.map(row => value(row, column)));
     }
-    function orderProgress(orders, goal) {
-        if (!Number.isFinite(orders) || orders < 0 || !Number.isFinite(goal) || goal <= 0) return null;
+    function orderProgress(orders, goal, allowNegativeOrders = false) {
+        if (!Number.isFinite(orders) || (orders < 0 && !allowNegativeOrders) || !Number.isFinite(goal) || goal <= 0) return null;
         return {
             state: orders > goal ? 'over' : orders < goal ? 'under' : 'met',
-            split: Math.min(orders, goal) / Math.max(orders, goal) * 100,
+            split: Math.max(0, Math.min(orders, goal)) / Math.max(orders, goal) * 100,
             difference: Math.abs(orders - goal),
         };
     }

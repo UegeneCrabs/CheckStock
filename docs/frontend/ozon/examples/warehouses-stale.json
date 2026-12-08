@@ -1,0 +1,140 @@
+{
+  "period_to": "2026-12-02",
+  "stock_checked_at": "2026-12-03T20:03:33.857856+00:00",
+  "inbound_updated_at": "2026-11-26T20:03:33.989794+00:00",
+  "inbound_complete": false,
+  "groups": [
+    {
+      "group": "fbo",
+      "rows": [
+        {
+          "available": 12,
+          "orders": {
+            "7": 12,
+            "14": 15,
+            "30": 20
+          },
+          "inbound": 3,
+          "coverage_days": 18.0,
+          "warehouse": "Alpha",
+          "cluster": false
+        },
+        {
+          "available": null,
+          "orders": {
+            "7": null,
+            "14": null,
+            "30": null
+          },
+          "inbound": 3,
+          "coverage_days": null,
+          "warehouse": "Cluster",
+          "cluster": true
+        }
+      ],
+      "total": {
+        "available": 12,
+        "orders": {
+          "7": 12,
+          "14": 15,
+          "30": 20
+        },
+        "inbound": 6,
+        "coverage_days": 18.0
+      },
+      "covered_days": {
+        "7": 7,
+        "14": 14,
+        "30": 30
+      }
+    },
+    {
+      "group": "fbs",
+      "rows": [
+        {
+          "available": 6,
+          "orders": {
+            "7": 0,
+            "14": null,
+            "30": null
+          },
+          "inbound": null,
+          "coverage_days": null,
+          "warehouse": "Shop",
+          "cluster": false
+        },
+        {
+          "available": 2,
+          "orders": {
+            "7": 0,
+            "14": null,
+            "30": null
+          },
+          "inbound": null,
+          "coverage_days": null,
+          "warehouse": null,
+          "cluster": false
+        }
+      ],
+      "total": {
+        "available": 8,
+        "orders": {
+          "7": 0,
+          "14": null,
+          "30": null
+        },
+        "inbound": null,
+        "coverage_days": null
+      },
+      "covered_days": {
+        "7": 7,
+        "14": 7,
+        "30": 7
+      }
+    },
+    {
+      "group": "ff",
+      "rows": [
+        {
+          "available": 8,
+          "orders": {
+            "7": null,
+            "14": null,
+            "30": null
+          },
+          "inbound": null,
+          "coverage_days": null,
+          "warehouse": "Pos",
+          "cluster": false
+        },
+        {
+          "available": -5,
+          "orders": {
+            "7": null,
+            "14": null,
+            "30": null
+          },
+          "inbound": null,
+          "coverage_days": null,
+          "warehouse": "Neg",
+          "cluster": false
+        }
+      ],
+      "total": {
+        "available": 3,
+        "orders": {
+          "7": null,
+          "14": null,
+          "30": null
+        },
+        "inbound": null,
+        "coverage_days": null
+      },
+      "covered_days": {
+        "7": 0,
+        "14": 0,
+        "30": 0
+      }
+    }
+  ]
+}

@@ -109,7 +109,7 @@ window.OzonCategoriesUI = (() => {
             row = document.createElement('div');
             row.className = 'ym-categories ozon-category-row ue1c-calculator-row--expanded';
             row.dataset.ozonCategories = '';
-            originalRow.after(row);
+            root.querySelector('.ozon-profit-costs').append(row);
         }
         let note = root.querySelector('[data-ozon-category-note]');
         if (!note) {

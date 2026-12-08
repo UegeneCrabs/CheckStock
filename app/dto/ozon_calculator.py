@@ -38,6 +38,11 @@ class OzonCalculatorOtherExpense(AdvertisingDailyExpense):
 
 class OzonCalculatorAdvertisingWeek(DtoModel):
     period: AdvertisingPeriod
+    turnover: ScenarioNumber | None = None
+    click_spend: ScenarioSignedNumber | None = None
+    order_spend: ScenarioSignedNumber | None = None
+    other_spend: ScenarioSignedNumber | None = None
+    unknown_cancelled: int = 0
     spend: ScenarioSignedNumber | None = None
     orders_count: int | None = Field(default=None, ge=0)
     complete: bool = False

@@ -8,6 +8,7 @@ from app.dto.ozon_calendar import (
     OzonCalendarDay,
     OzonCalendarEvidence,
     OzonCalendarJournal,
+    OzonCalendarJournals,
     OzonCalendarOverride,
     OzonCalendarResult,
     OzonCalendarSources,
@@ -45,7 +46,21 @@ def days(sources: OzonCalendarSources, store: str, day: date) -> tuple[OzonCalen
     )
 
 
+def apply_journals(
+    snapshots: tuple[OzonMarginSnapshot, ...], journals: OzonCalendarJournals
+) -> tuple[OzonMarginSnapshot, ...]:
+    return tuple(
+        effective(journal.model_copy(update={"source": snapshot}))
+        if (journal := journals.get((snapshot.store_slug, snapshot.article, snapshot.day)))
+        and journal.overrides
+        else snapshot
+        for snapshot in snapshots
+    )
+
+
 def effective(journal: OzonCalendarJournal) -> OzonMarginSnapshot:
+    if not journal.overrides:
+        return journal.source
     inputs = journal.source.inputs.model_dump()
     buyout = journal.source.buyout_percent
     for change in journal.overrides:

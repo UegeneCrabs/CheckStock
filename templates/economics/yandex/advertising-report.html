@@ -1,0 +1,43 @@
+<link rel="stylesheet" href="/static/economics/wb/target-price.css?v=20260912" />
+<link rel="stylesheet" href="/static/economics/yandex/advertising-report.css?v=1" />
+<section class="uetp ym-ad-report" id="ym-ad-report" aria-labelledby="ym-ad-title">
+    <div class="uetp-heading"><h1 id="ym-ad-title">Рекламный отчёт <small>Яндекс Маркет</small></h1></div>
+    <form class="uetp-controls" id="ym-ad-filters">
+        <label>С <input name="date_from" type="date" required /></label>
+        <label>По <input name="date_to" type="date" required /></label>
+        <label>Кабинет <select name="store"><option value="">Все кабинеты</option></select></label>
+        <label>Формат <select name="format"><option value="">Все форматы</option></select></label>
+        <label>Категория <select name="category"><option value="">Все категории</option></select></label>
+        <label>Артикул <input name="article" type="search" autocomplete="off" /></label>
+        <button type="submit">Показать</button>
+    </form>
+    <details class="ym-ad-details">
+        <summary>Как считаются показатели</summary>
+        <p>Буст продаж считается по сумме доставленных товаров с бустом. Для буста показов берём расчётные расходы по SKU и оборот заказов после отмен × процент выкупа.</p>
+        <p>По полкам Маркет выгружает фактические расходы и выручку по кампаниям. ДРР в строке полки считается по её выручке. Объединённый ДРР буста показов и полок использует оборот кабинета с учётом выкупа. Полки доступны без фильтров категории и артикула.</p>
+        <p>Общий ДРР — среднее ДРР рекламных групп с расходами. Прочерк означает, что показатель не удалось рассчитать по загруженным данным.</p>
+    </details>
+    <div class="uetp-status" id="ym-ad-status" role="status" aria-live="polite"></div>
+    <div class="ym-ad-totals" id="ym-ad-totals" aria-label="Итого по форматам"></div>
+    <div class="uetp-table-wrap" tabindex="0" role="region" aria-label="Показатели рекламы">
+        <table class="data-table uetp-table ym-ad-table">
+            <thead>
+                <tr>
+                    <th scope="col">Кабинет</th><th scope="col">Формат</th><th scope="col">Товар / кампания</th>
+                    <th scope="col">Категория</th><th scope="col">Показы</th><th scope="col">Клики</th>
+                    <th scope="col">CTR, %</th><th scope="col">Заказано, шт.</th><th scope="col">Доставлено с бустом, шт.</th>
+                    <th scope="col">Расходы, ₽</th><th scope="col">ДРР, %</th><th scope="col">CPO, ₽</th>
+                    <th scope="col">CPM, ₽</th><th scope="col">Доля выручки с бустом, %</th>
+                </tr>
+            </thead>
+            <tbody id="ym-ad-rows"></tbody>
+        </table>
+    </div>
+    <nav id="ym-ad-pages" class="ym-ad-pages" aria-label="Страницы рекламного отчёта" hidden>
+        <button type="button" data-step="-1">Назад</button>
+        <span aria-live="polite"></span>
+        <button type="button" data-step="1">Далее</button>
+    </nav>
+    <script type="application/json" id="ym-ad-config">$report_config</script>
+</section>
+<script defer src="/static/economics/yandex/advertising-report.js?v=1"></script>

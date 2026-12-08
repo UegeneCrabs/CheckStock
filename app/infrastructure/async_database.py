@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from sqlalchemy import Table, event
+from sqlalchemy import Table, event, func
 from sqlalchemy.dialects.postgresql import Insert as PostgresInsert
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import Insert as SqliteInsert
@@ -55,8 +55,16 @@ class AsyncDatabase:
         if target:
             options = postgres_connection_options(target)
             address = URL.create(DATABASE.postgres_async_driver)
+            arguments = dict(options.connect_arguments())
+            if settings.async_postgres_command_timeout:
+                arguments["command_timeout"] = settings.async_postgres_command_timeout
             self.engine = create_async_engine(
-                address, pool_pre_ping=True, connect_args=options.connect_arguments()
+                address,
+                pool_pre_ping=True,
+                pool_size=settings.async_postgres_pool_size,
+                max_overflow=settings.async_postgres_max_overflow,
+                pool_timeout=settings.async_postgres_pool_timeout,
+                connect_args=arguments,
             )
             self.lock_engine = create_async_engine(
                 address, poolclass=NullPool, connect_args=options.connect_arguments()
@@ -114,6 +122,7 @@ def upsert(
     keys: tuple[str, ...],
     *,
     updates: Mapping[str, object] | None = None,
+    keep_on_null: tuple[str, ...] = (),
 ) -> PostgresInsert | SqliteInsert:
     statement = (
         postgres_insert(table)
@@ -123,6 +132,8 @@ def upsert(
     assignments = (
         {name: getattr(statement.excluded, name) for name in values if name not in keys}
         if updates is None
-        else updates
+        else dict(updates)
     )
+    for name in keep_on_null:
+        assignments[name] = func.coalesce(statement.excluded[name], table.c[name])
     return statement.on_conflict_do_update(index_elements=list(keys), set_=assignments)

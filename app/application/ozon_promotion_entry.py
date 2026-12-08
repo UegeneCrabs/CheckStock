@@ -40,7 +40,7 @@ from app.dto.ozon_promotions import (
     OzonPromotionItem,
     OzonPromotionMoney,
 )
-from app.economics.ozon_promotion_calculator import calculate
+from app.economics.ozon_promotion_calculator import calculate, promotion_price_limit
 from app.ozon.api import OzonApiError
 
 
@@ -123,17 +123,12 @@ def issue(request: OzonEntryRequest, evidence: OzonEntryEvidence, now: datetime)
         return OzonEntryIssue.PRICE_UNAVAILABLE
     if request.currency != OZON_PROMOTIONS.currency or current.currency != request.currency:
         return OzonEntryIssue.CURRENCY
-    limits = tuple(value for value in (product.max_action_price, product.price_min_elastic) if value)
-    if not limits:
+    limit = promotion_price_limit(product)
+    if limit is None:
         return OzonEntryIssue.INCOMPLETE
-    minimum, maximum = product.price_min_elastic, product.price_max_elastic
-    if (minimum is None) != (maximum is None):
-        return OzonEntryIssue.INCOMPLETE
-    if minimum and maximum and (maximum.currency != minimum.currency or maximum.amount > minimum.amount):
-        return OzonEntryIssue.INCOMPLETE
-    if any(value.currency != request.currency for value in limits):
+    if limit.currency != request.currency:
         return OzonEntryIssue.CURRENCY
-    if any(request.price > value.amount for value in limits):
+    if request.price > limit.amount:
         return OzonEntryIssue.PRICE_LIMIT
     if action.is_voucher_action:
         if request.stock is None:
@@ -172,7 +167,7 @@ class OzonPromotionEntryService:
         async with asyncio.timeout(settings.ozon_promotions_timeout_seconds):
             identity = await self.client.identity(article)
             prices = await self.client.price(article, identity.id)
-            promotions = await self.promotions.promotions(article, fresh=True)
+            promotions = await self.promotions.for_product(article, identity.id)
             if promotions.product_id != identity.id:
                 raise ValueError("Promotion identity changed")
             return OzonEntryEvidence(identity=identity, prices=prices, promotions=promotions)

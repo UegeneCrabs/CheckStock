@@ -1,13 +1,23 @@
 import asyncio
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime
+from functools import partial
 from time import monotonic
 from typing import Protocol
 
+from app.application.json_representation import joined_thread
+from app.application.loading_cache import BuildCapacity, CacheBusy, CacheStats
 from app.config import settings
-from app.core.constants import OZON_PROMOTIONS, HTTPStatus, OzonPromotionIssue, OzonPromotionStatus
+from app.core.constants import (
+    OZON_PROMOTIONS,
+    OZON_REFERENCE_CACHE,
+    HTTPStatus,
+    OzonPromotionIssue,
+    OzonPromotionStatus,
+)
+from app.core.request_profile import CacheState, cache_state, current_profile
 from app.dto.ozon_promotions import (
     OzonAction,
     OzonActionProduct,
@@ -17,6 +27,7 @@ from app.dto.ozon_promotions import (
 )
 from app.dto.ozon_related import OzonRelatedProducts
 from app.ozon.api import OzonApiError
+from app.ozon.reference_cache import reference_weight
 
 
 class PromotionsClient(Protocol):
@@ -29,16 +40,72 @@ class PromotionsClient(Protocol):
     ) -> OzonActionProduct | None: ...
 
 
+type PromotionKey = tuple[str, str]
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class CachedPromotions:
     response: OzonPromotions
     expires: float
+    size: int
 
 
 class OzonPromotionsCache:
-    def __init__(self) -> None:
-        self.items: OrderedDict[tuple[str, str], CachedPromotions] = OrderedDict()
-        self.locks: dict[str, asyncio.Lock] = {}
+    def __init__(self, capacity: BuildCapacity) -> None:
+        self.capacity = capacity
+        self.items: OrderedDict[PromotionKey, CachedPromotions] = OrderedDict()
+        self.locks = tuple(asyncio.Lock() for _ in range(OZON_REFERENCE_CACHE.lock_stripes))
+        self.loading: dict[PromotionKey, bool] = {}
+        self.stats = CacheStats()
+        self.closed = False
+
+    def _remove(self, key: PromotionKey) -> None:
+        if (entry := self.items.pop(key, None)) is not None:
+            self.stats.size -= entry.size
+
+    def invalidate(self, key: PromotionKey) -> None:
+        self._remove(key)
+        if key in self.loading:
+            self.loading[key] = False
+        self.stats.invalidated += 1
+
+    def ready(self, key: PromotionKey) -> OzonPromotions | None:
+        entry = self.items.get(key)
+        if entry is None:
+            return None
+        if entry.expires <= monotonic():
+            self._remove(key)
+            self.stats.expired += 1
+            return None
+        self.items.move_to_end(key)
+        self.stats.hits += 1
+        return entry.response
+
+    async def publish(self, key: PromotionKey, value: OzonPromotions) -> None:
+        if not value.complete or not settings.ozon_promotions_cache_seconds:
+            return
+        size = await joined_thread(partial(reference_weight, value))
+        limits = OZON_REFERENCE_CACHE
+        if self.closed or not self.loading.get(key):
+            return
+        self._remove(key)
+        if size > min(limits.promotion_bytes, limits.promotion_entry_bytes):
+            self.stats.oversized += 1
+            return
+        while self.items and (
+            len(self.items) >= OZON_PROMOTIONS.cache_size or self.stats.size + size > limits.promotion_bytes
+        ):
+            self._remove(next(iter(self.items)))
+            self.stats.evicted += 1
+        self.items[key] = CachedPromotions(
+            response=value, expires=monotonic() + settings.ozon_promotions_cache_seconds, size=size
+        )
+        self.stats.size += size
+
+    def close(self) -> None:
+        self.closed = True
+        self.items.clear()
+        self.stats.size = 0
 
 
 class OzonPromotionsService:
@@ -57,13 +124,13 @@ class OzonPromotionsService:
         self.clock = clock
 
     def invalidate(self, article: str) -> None:
-        self.cache.items.pop((self.scope, article), None)
+        self.cache.invalidate((self.scope, article))
 
-    async def promotions(self, article: str, *, fresh: bool = False) -> OzonPromotions:
+    async def promotions(self, article: str) -> OzonPromotions:
         catalog = await self.catalog_reader()
         if article not in {item.article for item in catalog.items}:
             raise LookupError("Product not found")
-        return await self._promotions(article, fresh=fresh)
+        return await self._promotions(article, fresh=False)
 
     async def for_product(self, article: str, product_id: int) -> OzonPromotions:
         return await self._promotions(article, fresh=True, product_id=product_id)
@@ -72,46 +139,67 @@ class OzonPromotionsService:
         self, article: str, *, fresh: bool, product_id: int | None = None
     ) -> OzonPromotions:
         key = (self.scope, article)
-        async with self.cache.locks.setdefault(self.scope, asyncio.Lock()):
-            cached = self.cache.items.get(key)
-            if not fresh and cached is not None and cached.expires > monotonic():
-                self.cache.items.move_to_end(key)
-                return cached.response
-            deadline = asyncio.get_running_loop().time() + settings.ozon_promotions_timeout_seconds
+        cache = self.cache
+        try:
+            if not fresh and (cached := cache.ready(key)) is not None:
+                cache_state("promotions", CacheState.HIT)
+                return cached
+            gate = cache.locks[hash(self.scope) % len(cache.locks)]
+            async with cache.capacity.slot(gate, enforce_build_timeout=False):
+                if not fresh and (cached := cache.ready(key)) is not None:
+                    cache_state("promotions", CacheState.WAIT)
+                    cache.stats.waits += 1
+                    return cached
+                cache_state("promotions", CacheState.BYPASS if fresh else CacheState.MISS)
+                cache.stats.misses += not fresh
+                cache.stats.builds += 1
+                cache.loading[key] = True
+                try:
+                    result = await self._load(article, product_id)
+                    await cache.publish(key, result)
+                    return result
+                except Exception:
+                    cache.stats.errors += 1
+                    raise
+                finally:
+                    del cache.loading[key]
+        except CacheBusy:
+            cache.stats.rejected += 1
+            raise TimeoutError from None
+        finally:
+            if (profile := current_profile.get()) is not None:
+                profile.cache_metrics.update(
+                    asdict(cache.stats), entries=len(cache.items), flights=len(cache.loading)
+                )
+
+    async def _load(self, article: str, product_id: int | None) -> OzonPromotions:
+        deadline = asyncio.get_running_loop().time() + settings.ozon_promotions_timeout_seconds
+        async with asyncio.timeout_at(deadline):
+            if product_id is None:
+                product_id = await self.client.product_id(article)
+            actions = await self.client.actions()
+        items: list[OzonPromotionItem] = []
+        completed = 0
+        try:
             async with asyncio.timeout_at(deadline):
-                if product_id is None:
-                    product_id = await self.client.product_id(article)
-                actions = await self.client.actions()
-            items: list[OzonPromotionItem] = []
-            completed = 0
-            try:
-                async with asyncio.timeout_at(deadline):
-                    for action in actions:
-                        item = await self._action(action, product_id)
-                        if item is not None:
-                            items.append(item)
-                        completed += 1
-            except TimeoutError:
-                items.extend(
-                    OzonPromotionItem(
-                        action=action, status=OzonPromotionStatus.UNKNOWN, issue=OzonPromotionIssue.TIMEOUT
-                    )
-                    for action in actions[completed:]
+                for action in actions:
+                    item = await self._action(action, product_id)
+                    if item is not None:
+                        items.append(item)
+                    completed += 1
+        except TimeoutError:
+            items.extend(
+                OzonPromotionItem(
+                    action=action, status=OzonPromotionStatus.UNKNOWN, issue=OzonPromotionIssue.TIMEOUT
                 )
-            result = OzonPromotions(
-                product_id=product_id,
-                items=tuple(items),
-                complete=all(item.issue is None for item in items),
-                checked_at=self.clock(),
+                for action in actions[completed:]
             )
-            if result.complete:
-                self.cache.items[key] = CachedPromotions(
-                    response=result, expires=monotonic() + settings.ozon_promotions_cache_seconds
-                )
-                self.cache.items.move_to_end(key)
-                while len(self.cache.items) > OZON_PROMOTIONS.cache_size:
-                    self.cache.items.popitem(last=False)
-            return result
+        return OzonPromotions(
+            product_id=product_id,
+            items=tuple(items),
+            complete=all(item.issue is None for item in items),
+            checked_at=self.clock(),
+        )
 
     async def _action(self, action: OzonAction, product_id: int) -> OzonPromotionItem | None:
         try:

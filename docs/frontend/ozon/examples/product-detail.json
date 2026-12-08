@@ -1,0 +1,1857 @@
+{
+  "ok": true,
+  "product": {
+    "id": "ozon:trusthome:one",
+    "marketplace": "OZON",
+    "store_slug": "trusthome",
+    "store_name": "TRUSTHOME",
+    "article": "one",
+    "barcode": "123",
+    "name": "Товар",
+    "image_url": null,
+    "mp_sku": null,
+    "mp_product_id": "123",
+    "rating": null,
+    "reviews_count": null,
+    "manager": null,
+    "tag": null,
+    "tag_data": {
+      "goal_week": null,
+      "goal_day": null,
+      "status": null,
+      "ends": null,
+      "code": null,
+      "fact": null,
+      "plan": null
+    },
+    "is_new": true,
+    "sales_days": 1,
+    "newness": {
+      "first_order_day": "2026-12-02",
+      "first_stock_day": null,
+      "observed_since": "2026-12-02",
+      "observed_days": 1,
+      "is_new": true,
+      "threshold_days": 21
+    },
+    "price": {
+      "black_price": {
+        "amount": "900",
+        "currency": null,
+        "received_at": "2026-12-03T20:03:30.100568Z",
+        "attempted_at": null,
+        "source": null,
+        "scheme": null,
+        "action_ids": [],
+        "state": "available",
+        "stale": false
+      },
+      "green_price": {
+        "amount": "800",
+        "currency": null,
+        "received_at": "2026-12-03T20:03:30.100568Z",
+        "attempted_at": null,
+        "source": null,
+        "scheme": null,
+        "action_ids": [],
+        "state": "available",
+        "stale": false
+      },
+      "base_price": {
+        "amount": null,
+        "currency": null,
+        "received_at": null,
+        "attempted_at": null,
+        "source": null,
+        "scheme": null,
+        "action_ids": [],
+        "state": "missing",
+        "stale": false
+      },
+      "seller_price": {
+        "amount": "1000",
+        "currency": null,
+        "received_at": "2026-12-03T20:03:30.100568Z",
+        "attempted_at": null,
+        "source": null,
+        "scheme": null,
+        "action_ids": [],
+        "state": "available",
+        "stale": false
+      },
+      "current": null,
+      "with_spp": null,
+      "with_wallet": null
+    },
+    "commission": {
+      "percent": "15",
+      "received_at": "2026-12-03T20:03:30.100568Z",
+      "attempted_at": null,
+      "source": "/v5/product/info/prices",
+      "state": "available",
+      "price": "1000",
+      "amount": "150.00",
+      "stale": false
+    },
+    "logistics": {
+      "snapshot": {
+        "store_slug": "trusthome",
+        "article": "one",
+        "period": {
+          "day": "2026-12-03",
+          "start": "2026-11-03",
+          "end": "2026-12-02"
+        },
+        "observed_at": "2026-12-03T20:03:30.100568Z",
+        "version": 1,
+        "state": "available",
+        "inputs": {
+          "forward": null,
+          "reverse": null,
+          "handling": null,
+          "last_mile": null,
+          "extra": null,
+          "markup": "0",
+          "buyout_percent": null
+        },
+        "actual_per_unit": "50",
+        "modeled_per_unit": "51",
+        "total_expenses": "500",
+        "volume_l": null,
+        "ordered_units": 10,
+        "paid_units": 10,
+        "forward_units": 10,
+        "reverse_units": 0,
+        "handling_units": 0,
+        "received_units": 10,
+        "returned_units": 0,
+        "retained_units": 10,
+        "confirmed_units": 10,
+        "cancelled_units": 0,
+        "pending_paid_units": 0,
+        "unpaid_units": 0,
+        "charges": [],
+        "issues": []
+      },
+      "stale": false,
+      "error": null,
+      "attempted_at": "2026-12-03T20:03:30.100568Z"
+    },
+    "storage": {
+      "snapshot": {
+        "store_slug": "trusthome",
+        "article": "one",
+        "period": {
+          "day": "2026-12-03",
+          "start": "2026-11-03",
+          "end": "2026-12-02"
+        },
+        "observed_at": "2026-12-03T20:03:30.100568Z",
+        "version": 1,
+        "state": "available",
+        "expenses": "30",
+        "sold_units": 10,
+        "returned_units": 0,
+        "retained_units": 10,
+        "per_unit": "3",
+        "days": [],
+        "report_sha256": "fixture",
+        "report_days": [],
+        "issues": []
+      },
+      "stale": false,
+      "error": null,
+      "attempted_at": "2026-12-03T20:03:30.100568Z"
+    },
+    "cabinet": {
+      "target_drr_percent": 5.0,
+      "target_roi_percent": 25.0,
+      "expenses": {
+        "acquiring_percent": 1.0,
+        "unallocated_percent": 3.0,
+        "vat_percent": 5.0,
+        "usn_percent": 2.0
+      },
+      "buyout": {
+        "percent": 80.0,
+        "actual_percent": null,
+        "default_applied": true,
+        "state": "missing",
+        "stale": false,
+        "error": null,
+        "period_from": "2026-11-03",
+        "period_to": "2026-12-02",
+        "observed_at": null,
+        "received": null,
+        "cancelled": null,
+        "unknown_cancelled": 0,
+        "returned": null,
+        "retained": null
+      }
+    },
+    "current_economics": {
+      "turnover": null,
+      "turnover_coverage": {
+        "dates": [],
+        "days": 0,
+        "expected_days": 1,
+        "complete": false,
+        "missing_dates": [
+          "2026-12-03"
+        ],
+        "partial_dates": [],
+        "stale": false
+      },
+      "margin": null,
+      "roi": null,
+      "orders": null,
+      "buyout_percent": 80.0,
+      "advertising_spend": null,
+      "period_to": "2026-12-03",
+      "day_profit": null,
+      "expected_buyouts": null,
+      "day_purchase_value": null,
+      "purchase_value": "200.00",
+      "complete": false,
+      "daily_complete": false,
+      "calculation": {
+        "day": "2026-12-03",
+        "inputs": {
+          "seller_price": "1000.00",
+          "purchase": "200.00",
+          "fulfillment": "10.00",
+          "commission_amount": "150.00",
+          "logistics_amount": "50.00",
+          "storage_amount": "3.00",
+          "advertising_amount": null,
+          "acquiring_amount": "8.00",
+          "team_amount": "20.00",
+          "unallocated_amount": "30.00",
+          "vat_amount": "42.86",
+          "usn_amount": "17.14"
+        },
+        "margin": null,
+        "profit": null,
+        "margin_percent": null,
+        "expected_buyouts": null,
+        "purchase_value": null,
+        "orders": null,
+        "advertising_spend": null,
+        "buyout_percent": "80.0",
+        "roi": null,
+        "missing": [
+          "advertising_amount",
+          "orders_count",
+          "advertising_spend"
+        ],
+        "issues": [
+          "buyout_default",
+          "advertising_partial"
+        ]
+      }
+    },
+    "economics_7d": {
+      "turnover": 10000.0,
+      "turnover_coverage": {
+        "dates": [
+          "2026-11-26",
+          "2026-11-27",
+          "2026-11-28",
+          "2026-11-29",
+          "2026-11-30",
+          "2026-12-01",
+          "2026-12-02"
+        ],
+        "days": 7,
+        "expected_days": 7,
+        "complete": true,
+        "missing_dates": [],
+        "partial_dates": [],
+        "stale": false
+      },
+      "margin": 0.0,
+      "roi": null,
+      "period_from": "2026-11-26",
+      "period_to": "2026-12-02",
+      "margin_coverage": {
+        "dates": [
+          "2026-11-26",
+          "2026-11-27",
+          "2026-11-28",
+          "2026-11-29",
+          "2026-11-30",
+          "2026-12-01"
+        ],
+        "days": 6,
+        "expected_days": 7,
+        "complete": false,
+        "missing_dates": [
+          "2026-12-02"
+        ],
+        "partial_dates": [],
+        "stale": false
+      },
+      "roi_coverage": {
+        "dates": [
+          "2026-11-26",
+          "2026-11-27",
+          "2026-11-28",
+          "2026-11-29",
+          "2026-11-30",
+          "2026-12-01"
+        ],
+        "days": 6,
+        "expected_days": 7,
+        "complete": false,
+        "missing_dates": [
+          "2026-12-02"
+        ],
+        "partial_dates": [],
+        "stale": false
+      },
+      "complete": false,
+      "purchase_value": "0",
+      "roi_purchase_value": "0",
+      "daily": [
+        {
+          "day": "2026-11-26",
+          "inputs": {
+            "seller_price": null,
+            "purchase": null,
+            "fulfillment": null,
+            "commission_amount": null,
+            "logistics_amount": null,
+            "storage_amount": null,
+            "advertising_amount": "0",
+            "acquiring_amount": null,
+            "team_amount": null,
+            "unallocated_amount": null,
+            "vat_amount": null,
+            "usn_amount": null
+          },
+          "margin": null,
+          "profit": "0.00",
+          "margin_percent": null,
+          "expected_buyouts": "0",
+          "purchase_value": "0",
+          "orders": 0,
+          "advertising_spend": "0",
+          "buyout_percent": null,
+          "roi": null,
+          "missing": [],
+          "issues": []
+        },
+        {
+          "day": "2026-11-27",
+          "inputs": {
+            "seller_price": null,
+            "purchase": null,
+            "fulfillment": null,
+            "commission_amount": null,
+            "logistics_amount": null,
+            "storage_amount": null,
+            "advertising_amount": "0",
+            "acquiring_amount": null,
+            "team_amount": null,
+            "unallocated_amount": null,
+            "vat_amount": null,
+            "usn_amount": null
+          },
+          "margin": null,
+          "profit": "0.00",
+          "margin_percent": null,
+          "expected_buyouts": "0",
+          "purchase_value": "0",
+          "orders": 0,
+          "advertising_spend": "0",
+          "buyout_percent": null,
+          "roi": null,
+          "missing": [],
+          "issues": []
+        },
+        {
+          "day": "2026-11-28",
+          "inputs": {
+            "seller_price": null,
+            "purchase": null,
+            "fulfillment": null,
+            "commission_amount": null,
+            "logistics_amount": null,
+            "storage_amount": null,
+            "advertising_amount": "0",
+            "acquiring_amount": null,
+            "team_amount": null,
+            "unallocated_amount": null,
+            "vat_amount": null,
+            "usn_amount": null
+          },
+          "margin": null,
+          "profit": "0.00",
+          "margin_percent": null,
+          "expected_buyouts": "0",
+          "purchase_value": "0",
+          "orders": 0,
+          "advertising_spend": "0",
+          "buyout_percent": null,
+          "roi": null,
+          "missing": [],
+          "issues": []
+        },
+        {
+          "day": "2026-11-29",
+          "inputs": {
+            "seller_price": null,
+            "purchase": null,
+            "fulfillment": null,
+            "commission_amount": null,
+            "logistics_amount": null,
+            "storage_amount": null,
+            "advertising_amount": "0",
+            "acquiring_amount": null,
+            "team_amount": null,
+            "unallocated_amount": null,
+            "vat_amount": null,
+            "usn_amount": null
+          },
+          "margin": null,
+          "profit": "0.00",
+          "margin_percent": null,
+          "expected_buyouts": "0",
+          "purchase_value": "0",
+          "orders": 0,
+          "advertising_spend": "0",
+          "buyout_percent": null,
+          "roi": null,
+          "missing": [],
+          "issues": []
+        },
+        {
+          "day": "2026-11-30",
+          "inputs": {
+            "seller_price": null,
+            "purchase": null,
+            "fulfillment": null,
+            "commission_amount": null,
+            "logistics_amount": null,
+            "storage_amount": null,
+            "advertising_amount": "0",
+            "acquiring_amount": null,
+            "team_amount": null,
+            "unallocated_amount": null,
+            "vat_amount": null,
+            "usn_amount": null
+          },
+          "margin": null,
+          "profit": "0.00",
+          "margin_percent": null,
+          "expected_buyouts": "0",
+          "purchase_value": "0",
+          "orders": 0,
+          "advertising_spend": "0",
+          "buyout_percent": null,
+          "roi": null,
+          "missing": [],
+          "issues": []
+        },
+        {
+          "day": "2026-12-01",
+          "inputs": {
+            "seller_price": null,
+            "purchase": null,
+            "fulfillment": null,
+            "commission_amount": null,
+            "logistics_amount": null,
+            "storage_amount": null,
+            "advertising_amount": "0",
+            "acquiring_amount": null,
+            "team_amount": null,
+            "unallocated_amount": null,
+            "vat_amount": null,
+            "usn_amount": null
+          },
+          "margin": null,
+          "profit": "0.00",
+          "margin_percent": null,
+          "expected_buyouts": "0",
+          "purchase_value": "0",
+          "orders": 0,
+          "advertising_spend": "0",
+          "buyout_percent": null,
+          "roi": null,
+          "missing": [],
+          "issues": []
+        },
+        {
+          "day": "2026-12-02",
+          "inputs": {
+            "seller_price": null,
+            "purchase": null,
+            "fulfillment": null,
+            "commission_amount": null,
+            "logistics_amount": null,
+            "storage_amount": null,
+            "advertising_amount": null,
+            "acquiring_amount": null,
+            "team_amount": null,
+            "unallocated_amount": null,
+            "vat_amount": null,
+            "usn_amount": null
+          },
+          "margin": null,
+          "profit": null,
+          "margin_percent": null,
+          "expected_buyouts": null,
+          "purchase_value": null,
+          "orders": 10,
+          "advertising_spend": "144",
+          "buyout_percent": null,
+          "roi": null,
+          "missing": [
+            "seller_price",
+            "purchase",
+            "fulfillment",
+            "commission_amount",
+            "logistics_amount",
+            "storage_amount",
+            "advertising_amount",
+            "acquiring_amount",
+            "team_amount",
+            "unallocated_amount",
+            "vat_amount",
+            "usn_amount",
+            "snapshot",
+            "buyout_percent"
+          ],
+          "issues": []
+        }
+      ]
+    },
+    "advertising": {
+      "breakdown": [
+        {
+          "kind": "cpc",
+          "state": "ready",
+          "amount": "80",
+          "days": [
+            {
+              "day": "2026-11-26",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-27",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-28",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-29",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-30",
+              "amount": "0"
+            },
+            {
+              "day": "2026-12-01",
+              "amount": "0"
+            },
+            {
+              "day": "2026-12-02",
+              "amount": "80"
+            }
+          ],
+          "allocations": [
+            "direct"
+          ],
+          "raw_types": [
+            "cpc"
+          ],
+          "synced_at": "2026-12-03T20:03:30.100568Z",
+          "stale": false
+        },
+        {
+          "kind": "cpo_selected",
+          "state": "ready",
+          "amount": "40",
+          "days": [
+            {
+              "day": "2026-11-26",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-27",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-28",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-29",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-30",
+              "amount": "0"
+            },
+            {
+              "day": "2026-12-01",
+              "amount": "0"
+            },
+            {
+              "day": "2026-12-02",
+              "amount": "40"
+            }
+          ],
+          "allocations": [
+            "direct"
+          ],
+          "raw_types": [
+            "cpo_selected"
+          ],
+          "synced_at": "2026-12-03T20:03:30.100568Z",
+          "stale": false
+        },
+        {
+          "kind": "cpo_all",
+          "state": "ready",
+          "amount": "20",
+          "days": [
+            {
+              "day": "2026-11-26",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-27",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-28",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-29",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-30",
+              "amount": "0"
+            },
+            {
+              "day": "2026-12-01",
+              "amount": "0"
+            },
+            {
+              "day": "2026-12-02",
+              "amount": "20"
+            }
+          ],
+          "allocations": [
+            "direct"
+          ],
+          "raw_types": [
+            "cpo_all"
+          ],
+          "synced_at": "2026-12-03T20:03:30.100568Z",
+          "stale": false
+        },
+        {
+          "kind": "cpo_combo",
+          "state": "ready",
+          "amount": "0",
+          "days": [
+            {
+              "day": "2026-11-26",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-27",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-28",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-29",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-30",
+              "amount": "0"
+            },
+            {
+              "day": "2026-12-01",
+              "amount": "0"
+            },
+            {
+              "day": "2026-12-02",
+              "amount": "0"
+            }
+          ],
+          "allocations": [],
+          "raw_types": [],
+          "synced_at": "2026-12-03T20:03:30.100568Z",
+          "stale": false
+        },
+        {
+          "kind": "banner",
+          "state": "ready",
+          "amount": "0",
+          "days": [
+            {
+              "day": "2026-11-26",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-27",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-28",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-29",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-30",
+              "amount": "0"
+            },
+            {
+              "day": "2026-12-01",
+              "amount": "0"
+            },
+            {
+              "day": "2026-12-02",
+              "amount": "0"
+            }
+          ],
+          "allocations": [],
+          "raw_types": [],
+          "synced_at": "2026-12-03T20:03:30.100568Z",
+          "stale": false
+        },
+        {
+          "kind": "video",
+          "state": "ready",
+          "amount": "0",
+          "days": [
+            {
+              "day": "2026-11-26",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-27",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-28",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-29",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-30",
+              "amount": "0"
+            },
+            {
+              "day": "2026-12-01",
+              "amount": "0"
+            },
+            {
+              "day": "2026-12-02",
+              "amount": "0"
+            }
+          ],
+          "allocations": [],
+          "raw_types": [],
+          "synced_at": "2026-12-03T20:03:30.100568Z",
+          "stale": false
+        },
+        {
+          "kind": "brand_shelf",
+          "state": "ready",
+          "amount": "0",
+          "days": [
+            {
+              "day": "2026-11-26",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-27",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-28",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-29",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-30",
+              "amount": "0"
+            },
+            {
+              "day": "2026-12-01",
+              "amount": "0"
+            },
+            {
+              "day": "2026-12-02",
+              "amount": "0"
+            }
+          ],
+          "allocations": [],
+          "raw_types": [],
+          "synced_at": "2026-12-03T20:03:30.100568Z",
+          "stale": false
+        },
+        {
+          "kind": "blogger",
+          "state": "ready",
+          "amount": "0",
+          "days": [
+            {
+              "day": "2026-11-26",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-27",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-28",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-29",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-30",
+              "amount": "0"
+            },
+            {
+              "day": "2026-12-01",
+              "amount": "0"
+            },
+            {
+              "day": "2026-12-02",
+              "amount": "0"
+            }
+          ],
+          "allocations": [],
+          "raw_types": [],
+          "synced_at": "2026-12-03T20:03:30.100568Z",
+          "stale": false
+        },
+        {
+          "kind": "vk",
+          "state": "ready",
+          "amount": "0",
+          "days": [
+            {
+              "day": "2026-11-26",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-27",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-28",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-29",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-30",
+              "amount": "0"
+            },
+            {
+              "day": "2026-12-01",
+              "amount": "0"
+            },
+            {
+              "day": "2026-12-02",
+              "amount": "0"
+            }
+          ],
+          "allocations": [],
+          "raw_types": [],
+          "synced_at": "2026-12-03T20:03:30.100568Z",
+          "stale": false
+        },
+        {
+          "kind": "other",
+          "state": "ready",
+          "amount": "4",
+          "days": [
+            {
+              "day": "2026-11-26",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-27",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-28",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-29",
+              "amount": "0"
+            },
+            {
+              "day": "2026-11-30",
+              "amount": "0"
+            },
+            {
+              "day": "2026-12-01",
+              "amount": "0"
+            },
+            {
+              "day": "2026-12-02",
+              "amount": "4"
+            }
+          ],
+          "allocations": [
+            "direct"
+          ],
+          "raw_types": [
+            "other"
+          ],
+          "synced_at": "2026-12-03T20:03:30.100568Z",
+          "stale": false
+        }
+      ],
+      "spend_summary": {
+        "period": {
+          "start": "2026-11-26",
+          "end": "2026-12-02"
+        },
+        "amount": "144",
+        "days": [
+          {
+            "day": "2026-11-26",
+            "amount": "0",
+            "breakdown": [
+              {
+                "kind": "cpc",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "cpo_selected",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "cpo_all",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "cpo_combo",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "banner",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "video",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "brand_shelf",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "blogger",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "vk",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "other",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              }
+            ],
+            "complete": true,
+            "stale": false
+          },
+          {
+            "day": "2026-11-27",
+            "amount": "0",
+            "breakdown": [
+              {
+                "kind": "cpc",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "cpo_selected",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "cpo_all",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "cpo_combo",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "banner",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "video",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "brand_shelf",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "blogger",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "vk",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "other",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              }
+            ],
+            "complete": true,
+            "stale": false
+          },
+          {
+            "day": "2026-11-28",
+            "amount": "0",
+            "breakdown": [
+              {
+                "kind": "cpc",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "cpo_selected",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "cpo_all",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "cpo_combo",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "banner",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "video",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "brand_shelf",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "blogger",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "vk",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "other",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              }
+            ],
+            "complete": true,
+            "stale": false
+          },
+          {
+            "day": "2026-11-29",
+            "amount": "0",
+            "breakdown": [
+              {
+                "kind": "cpc",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "cpo_selected",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "cpo_all",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "cpo_combo",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "banner",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "video",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "brand_shelf",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "blogger",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "vk",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "other",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              }
+            ],
+            "complete": true,
+            "stale": false
+          },
+          {
+            "day": "2026-11-30",
+            "amount": "0",
+            "breakdown": [
+              {
+                "kind": "cpc",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "cpo_selected",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "cpo_all",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "cpo_combo",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "banner",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "video",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "brand_shelf",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "blogger",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "vk",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "other",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              }
+            ],
+            "complete": true,
+            "stale": false
+          },
+          {
+            "day": "2026-12-01",
+            "amount": "0",
+            "breakdown": [
+              {
+                "kind": "cpc",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "cpo_selected",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "cpo_all",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "cpo_combo",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "banner",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "video",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "brand_shelf",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "blogger",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "vk",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "other",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              }
+            ],
+            "complete": true,
+            "stale": false
+          },
+          {
+            "day": "2026-12-02",
+            "amount": "144",
+            "breakdown": [
+              {
+                "kind": "cpc",
+                "amount": "80",
+                "state": "ready",
+                "stale": false,
+                "raw_types": [
+                  "cpc"
+                ]
+              },
+              {
+                "kind": "cpo_selected",
+                "amount": "40",
+                "state": "ready",
+                "stale": false,
+                "raw_types": [
+                  "cpo_selected"
+                ]
+              },
+              {
+                "kind": "cpo_all",
+                "amount": "20",
+                "state": "ready",
+                "stale": false,
+                "raw_types": [
+                  "cpo_all"
+                ]
+              },
+              {
+                "kind": "cpo_combo",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "banner",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "video",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "brand_shelf",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "blogger",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "vk",
+                "amount": "0",
+                "state": "ready",
+                "stale": false,
+                "raw_types": []
+              },
+              {
+                "kind": "other",
+                "amount": "4",
+                "state": "ready",
+                "stale": false,
+                "raw_types": [
+                  "other"
+                ]
+              }
+            ],
+            "complete": true,
+            "stale": false
+          }
+        ],
+        "complete": true,
+        "stale": false,
+        "missing_dates": [],
+        "partial_dates": []
+      },
+      "click_spend": "0",
+      "traffic_coverage": {
+        "dates": [
+          "2026-11-26",
+          "2026-11-27",
+          "2026-11-28",
+          "2026-11-29",
+          "2026-11-30",
+          "2026-12-01"
+        ],
+        "days": 6,
+        "expected_days": 7,
+        "complete": false,
+        "missing_dates": [
+          "2026-12-02"
+        ],
+        "partial_dates": [],
+        "stale": false
+      },
+      "drr": 1.8,
+      "spend": 144.0,
+      "ctr": null,
+      "cpc": null,
+      "impressions": 0,
+      "clicks": 0,
+      "orders_amount": 0.0,
+      "period_from": "2026-11-26",
+      "period_to": "2026-12-02",
+      "coverage": {
+        "dates": [
+          "2026-11-26",
+          "2026-11-27",
+          "2026-11-28",
+          "2026-11-29",
+          "2026-11-30",
+          "2026-12-01",
+          "2026-12-02"
+        ],
+        "days": 7,
+        "expected_days": 7,
+        "complete": true,
+        "missing_dates": [],
+        "partial_dates": [],
+        "stale": false
+      },
+      "drr_coverage": {
+        "dates": [
+          "2026-11-26",
+          "2026-11-27",
+          "2026-11-28",
+          "2026-11-29",
+          "2026-11-30",
+          "2026-12-01",
+          "2026-12-02"
+        ],
+        "days": 7,
+        "expected_days": 7,
+        "complete": true,
+        "missing_dates": [],
+        "partial_dates": [],
+        "stale": false
+      },
+      "drr_basis": {
+        "buyout": {
+          "percent": 80.0,
+          "actual_percent": null,
+          "default_applied": true,
+          "state": "missing",
+          "stale": false,
+          "error": null,
+          "period_from": "2026-11-03",
+          "period_to": "2026-12-02",
+          "observed_at": null,
+          "received": null,
+          "cancelled": null,
+          "unknown_cancelled": 0,
+          "returned": null,
+          "retained": null
+        },
+        "turnover": "10000.0",
+        "spend": "144",
+        "received": null,
+        "cancelled": null,
+        "buyout_percent": 80.0,
+        "drr": 1.8,
+        "coverage": {
+          "dates": [
+            "2026-11-26",
+            "2026-11-27",
+            "2026-11-28",
+            "2026-11-29",
+            "2026-11-30",
+            "2026-12-01",
+            "2026-12-02"
+          ],
+          "days": 7,
+          "expected_days": 7,
+          "complete": true,
+          "missing_dates": [],
+          "partial_dates": [],
+          "stale": false
+        },
+        "updated_at": "2026-12-03T20:03:30.100568Z"
+      }
+    },
+    "stock": {
+      "total": null,
+      "fbs": null,
+      "fbo": null,
+      "fulfillment": null,
+      "fulfillment_locations": [],
+      "inbound": null,
+      "inbound_partial": true,
+      "inbound_state": "unavailable",
+      "days": null,
+      "state": null,
+      "period_days": 21,
+      "orders_21d": null,
+      "average_daily_orders": null,
+      "coverage": {
+        "dates": [
+          "2026-11-26",
+          "2026-11-27",
+          "2026-11-28",
+          "2026-11-29",
+          "2026-11-30",
+          "2026-12-01",
+          "2026-12-02"
+        ],
+        "days": 7,
+        "expected_days": 21,
+        "complete": false,
+        "missing_dates": [
+          "2026-11-13",
+          "2026-11-14",
+          "2026-11-15",
+          "2026-11-16",
+          "2026-11-17",
+          "2026-11-18",
+          "2026-11-19",
+          "2026-11-20",
+          "2026-11-21",
+          "2026-11-22",
+          "2026-11-23",
+          "2026-11-24",
+          "2026-11-25",
+          "2026-12-03"
+        ],
+        "partial_dates": [],
+        "stale": false
+      }
+    },
+    "details": {
+      "purchase_cost": 200.0,
+      "fulfillment_cost": 10.0,
+      "team_commission_percent": 2.0,
+      "source_sheet_title": "fixture",
+      "source_row": 1,
+      "source_synced_at": "2026-12-03T20:03:30.100568+00:00"
+    },
+    "history": null,
+    "calculator": {
+      "advertising_week": {
+        "period": {
+          "start": "2026-11-26",
+          "end": "2026-12-02"
+        },
+        "turnover": "10000.0",
+        "click_spend": "80",
+        "order_spend": "60",
+        "other_spend": "4",
+        "unknown_cancelled": 0,
+        "spend": "144",
+        "orders_count": 10,
+        "complete": true,
+        "missing_dates": [],
+        "partial_dates": [],
+        "other_incomplete": false,
+        "advertising_updated_at": "2026-12-03T20:03:30.100568Z",
+        "orders_updated_at": "2026-12-03T20:03:30.100568Z"
+      },
+      "orders_count": null,
+      "other_spend": "0",
+      "other_breakdown": [
+        {
+          "kind": "banner",
+          "amount": null,
+          "state": "missing",
+          "stale": false,
+          "raw_types": []
+        },
+        {
+          "kind": "video",
+          "amount": null,
+          "state": "missing",
+          "stale": false,
+          "raw_types": []
+        },
+        {
+          "kind": "brand_shelf",
+          "amount": null,
+          "state": "missing",
+          "stale": false,
+          "raw_types": []
+        },
+        {
+          "kind": "blogger",
+          "amount": null,
+          "state": "missing",
+          "stale": false,
+          "raw_types": []
+        },
+        {
+          "kind": "vk",
+          "amount": null,
+          "state": "missing",
+          "stale": false,
+          "raw_types": []
+        },
+        {
+          "kind": "other",
+          "amount": null,
+          "state": "missing",
+          "stale": false,
+          "raw_types": []
+        }
+      ],
+      "day": "2026-12-03",
+      "turnover": null,
+      "buyout_percent": 80.0,
+      "buyout": {
+        "percent": 80.0,
+        "actual_percent": null,
+        "default_applied": true,
+        "state": "missing",
+        "stale": false,
+        "error": null,
+        "period_from": "2026-11-03",
+        "period_to": "2026-12-02",
+        "observed_at": null,
+        "received": null,
+        "cancelled": null,
+        "unknown_cancelled": 0,
+        "returned": null,
+        "retained": null
+      },
+      "updated_at": null,
+      "clicks": {
+        "buyout": {
+          "percent": 80.0,
+          "actual_percent": null,
+          "default_applied": true,
+          "state": "missing",
+          "stale": false,
+          "error": null,
+          "period_from": "2026-11-03",
+          "period_to": "2026-12-02",
+          "observed_at": null,
+          "received": null,
+          "cancelled": null,
+          "unknown_cancelled": 0,
+          "returned": null,
+          "retained": null
+        },
+        "turnover": null,
+        "spend": null,
+        "received": null,
+        "cancelled": null,
+        "buyout_percent": 80.0,
+        "drr": null,
+        "coverage": {
+          "dates": [],
+          "days": 0,
+          "expected_days": 1,
+          "complete": false,
+          "missing_dates": [
+            "2026-12-03"
+          ],
+          "partial_dates": [],
+          "stale": false
+        },
+        "updated_at": null
+      },
+      "orders": {
+        "buyout": {
+          "percent": 80.0,
+          "actual_percent": null,
+          "default_applied": true,
+          "state": "missing",
+          "stale": false,
+          "error": null,
+          "period_from": "2026-11-03",
+          "period_to": "2026-12-02",
+          "observed_at": null,
+          "received": null,
+          "cancelled": null,
+          "unknown_cancelled": 0,
+          "returned": null,
+          "retained": null
+        },
+        "turnover": null,
+        "spend": null,
+        "received": null,
+        "cancelled": null,
+        "buyout_percent": 80.0,
+        "drr": null,
+        "coverage": {
+          "dates": [],
+          "days": 0,
+          "expected_days": 1,
+          "complete": false,
+          "missing_dates": [
+            "2026-12-03"
+          ],
+          "partial_dates": [],
+          "stale": false
+        },
+        "updated_at": null
+      },
+      "click_spend": null,
+      "order_spend": null,
+      "click_updated_at": null,
+      "order_updated_at": null
+    },
+    "new_product_costs": null,
+    "data_issues": [
+      {
+        "code": "source_error",
+        "source": null,
+        "field": null,
+        "detail": "Не загружены остатки товара Ozon"
+      },
+      {
+        "code": "source_error",
+        "source": null,
+        "field": null,
+        "detail": "В данных 1С Ozon не заполнены тег"
+      },
+      {
+        "code": "source_error",
+        "source": null,
+        "field": null,
+        "detail": "Нет полного свежего снимка поставок Ozon"
+      },
+      {
+        "code": "orders_unavailable",
+        "source": null,
+        "field": null,
+        "detail": null
+      }
+    ]
+  }
+}

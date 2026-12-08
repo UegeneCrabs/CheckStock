@@ -6,7 +6,11 @@
     if (!root || !configNode) return;
 
     var config = JSON.parse(configNode.textContent || '{}');
-    if (config.ozonPreview && window.OzonPromotionsUI) window.OzonPromotionsUI.init(root);
+    if (config.ozonPreview === true) {
+        root.querySelector('.ue1c-drawer-tabs').remove();
+        root.querySelector('#ue1c-panel-params').remove();
+        root.querySelector('#ue1c-panel-economics').removeAttribute('role');
+    }
     var placeholderMode = config.placeholderMode === true;
     var marketplaceLabel = String(config.marketplaceLabel || 'WB');
     root.classList.toggle('is-placeholder', placeholderMode);
@@ -86,7 +90,7 @@
     var state = {
         query: '',
         store: 'all',
-        status: 'all',
+        status: config.ozonPreview ? 'in_stock' : 'all',
         page: 1,
         pageSize: 20,
         periodMode: config.periodMode === 'custom' ? 'custom' : 'preset',
@@ -107,6 +111,8 @@
         empty: id('ue1c-empty'),
         search: id('ue1c-search'),
         store: id('ue1c-store-filter'),
+        ozonProductFilter: id('ue1c-ozon-product-filter'),
+        ozonStockPause: id('ue1c-ozon-stock-pause'),
         periodDays: id('ue1c-period-days'),
         periodFrom: id('ue1c-period-from'),
         periodTo: id('ue1c-period-to'),
@@ -218,7 +224,9 @@
                 { index: 17, label: 'План прош. недели', number: true, width: 105 },
             ],
         },
-        {
+    ];
+    if (!config.ozonPreview) {
+        columnGroups.push({
             key: 'stock',
             label: 'Остатки',
             columns: [
@@ -227,9 +235,13 @@
                 { index: 20, label: 'FBO', number: true, width: 65 },
                 { index: 21, label: 'ФФ', number: true, width: 65 },
                 { index: 22, label: 'Хватит, дней', number: true, width: 90 },
+                {
+                    index: 25, label: 'В пути на склады FBO', number: true, width: 125,
+                    help: 'Утверждённые заявки и ещё не принятые товары в отправленных поставках. Черновики, отменённые и завершённые заявки исключены. Знак ≥ означает, что часть количеств пока неизвестна.',
+                },
             ],
-        },
-    ];
+        });
+    }
     var defaultColumnOrder = columnGroups.map(function (group) {
         return group.key;
     });
@@ -244,10 +256,17 @@
         });
         columnGroups.find(function (group) { return group.key === 'advertising'; }).columns[0].label = 'ДРР с выкупом, %';
     }
-    columnGroups.find(function (group) { return group.key === 'stock'; }).columns.push({
-        index: 25, label: 'В пути на склады FBO', number: true, width: 125,
-        help: 'Утверждённые заявки и ещё не принятые товары в отправленных поставках. Черновики, отменённые и завершённые заявки исключены. Знак ≥ означает, что часть количеств пока неизвестна.',
-    });
+    if (config.yandexMetrics === true) {
+        columnGroups.find(function (group) { return group.key === 'advertising'; }).columns[0].label = 'Общий ДРР, %';
+        columnGroups.find(function (group) { return group.key === 'stock'; }).columns.push({
+            index: 27, label: 'Доступно к продаже', number: true, width: 112,
+            help: 'Доступный остаток FBS и FBY по данным Яндекс Маркета. Без резерва, ФФ и поставок в пути.',
+        });
+        columnGroups.find(function (group) { return group.key === 'actual'; }).columns.push({
+            index: 28, label: 'Доставлено, шт.', number: true, width: 104,
+            help: 'Количество доставленных товаров по датам доставки из отчёта Яндекс Маркета.',
+        });
+    }
     var savedColumns = readJson(columnsKey, {});
     var columnPreferences = {
         order: Array.isArray(savedColumns.order)
@@ -276,12 +295,18 @@
     });
     var savedChart = readJson(chartKey, {});
     var chartSeries = ['orders', 'stock', 'margin', 'ads', 'drr', 'price'];
+    var yandexLines = {
+        deliveries: { key: 'delivered_count', label: 'Доставлено', formatter: integer, suffix: ' шт.' },
+        salesBoost: { key: 'sales_boost_rub', label: 'Буст продаж', formatter: preciseMoney, suffix: '' },
+        impressionsBoost: { key: 'impressions_boost_rub', label: 'Буст показов', formatter: preciseMoney, suffix: '' },
+    };
+    if (config.yandexEconomics) chartSeries = chartSeries.concat(Object.keys(yandexLines));
     var chartPreferences = {
         series: Array.isArray(savedChart.series)
             ? savedChart.series.filter(function (key) {
                   return chartSeries.indexOf(key) !== -1;
               })
-            : chartSeries.slice(),
+            : chartSeries.filter(function (key) { return key !== 'salesBoost' && key !== 'impressionsBoost'; }),
         compare: savedChart.compare === true,
         priceSeriesVersion: 1,
     };
@@ -550,7 +575,7 @@
     function renderTotals(items) {
         var row = id('ue1c-totals');
         if (!row || !window.CheckStockYandexTotals) return;
-        var totals = window.CheckStockYandexTotals(items, false);
+        var totals = window.CheckStockYandexTotals(items, false, config.yandexMetrics === true);
         if (config.ozonPreview && window.OzonAdvertisingUI) totals[8] = window.OzonAdvertisingUI.spendTotal(items);
         row.innerHTML = visibleColumnGroups().map(function (group) {
             return group.columns.map(function (column) {
@@ -560,7 +585,7 @@
                 if (total.lowerBound && total.value != null) value = '≥ ' + value;
                 return window.CheckStockUI.render('economics/shared/dashboard/total-cell', {
                     index: column.index, value: value, key: group.key, state: '',
-                    title: 'Все товары по текущим фильтрам, включая другие страницы.',
+                    title: config.yandexMetrics && total.title ? total.title : 'Все товары по текущим фильтрам, включая другие страницы.',
                 });
             }).join('');
         }).join('');
@@ -641,6 +666,8 @@
             product.stock.fbo,
             product.stock.fulfillment,
             product.stock.days,
+            product.stock.sellable,
+            product.advertising.delivered,
         ]
             .join(' ')
             .toLocaleLowerCase('ru-RU');
@@ -681,6 +708,8 @@
             calculateSppPercent(product),
             product.stock.inbound,
             product.current_economics && product.current_economics.turnover,
+            product.stock.sellable,
+            product.advertising.delivered,
         ];
         var value = values[Number(columnIndex)];
         return String(value === null || value === undefined ? '—' : value);
@@ -767,7 +796,12 @@
                     nullText(product.advertising.period_to) +
                     ' · сумма заказов после отмен ' +
                     nullable(product.advertising.orders_amount, preciseMoney) +
-                    ' · буст продаж и показов (расходы по отчётам ЯМ)' +
+                    '\nДРР по доставкам с бустом продаж ' +
+                    nullable(product.advertising.sales_drr, decimal, '%') +
+                    ' · ДРР буста показов ' +
+                    nullable(product.advertising.impressions_drr, decimal, '%') +
+                    '\nДоставлено с бустом продаж ' +
+                    nullable(product.advertising.boosted_deliveries, integer, ' шт.') +
                     ' · выкуп ' +
                     nullable(product.advertising.buyout_percent, decimal, '%') +
                     (product.advertising.buyout_default_applied ? ' (по умолчанию)' : '') +
@@ -791,10 +825,6 @@
                           ' — ' + nullText(product.advertising.period_to) +
                           ' · расход ' + nullable(product.advertising.spend, preciseMoney) +
                           ' · ТО после отмен ' + nullable(economics.turnover, preciseMoney);
-                stockTitle =
-                    stock.orders_21d === null
-                        ? 'Данных о заказах Ozon пока нет'
-                        : stockTitle.replace('Заказы воронки', 'Заказы Ozon');
             } else {
                 advertisingTitle = stockTitle = currentTitle;
             }
@@ -891,25 +921,37 @@
             fact: nullText(tag.fact),
             plan: nullText(tag.plan),
         });
-        cells.stock = window.CheckStockUI.render('economics/shared/dashboard/render-product-10', {
-            content: nullable(product.stock.total, integer),
-            content_2: nullable(product.stock.fbs, integer),
-            content_3: nullable(product.stock.fbo, integer),
-            content_4: nullable(product.stock.fulfillment, integer),
-            stockTitle: stockTitle,
-            fulfillmentTitle: config.ozonPreview ? (stock.fulfillment_locations || []).map(function (balance) {
-                return balance.name + ' — ' + integer.format(balance.quantity) + ' шт.';
-            }).join('\n') || (stock.fulfillment === 0 ? 'На фулфилментах остатков нет' : 'Нет разбивки остатков по фулфилментам') : '',
-            stockCoverage: '',
-            content_5: coverageValue('Запас в днях · ' + stockTitle, stock.days, integer, stock.coverage),
-        });
-        cells.stock += window.CheckStockUI.render(
-            'economics/shared/dashboard/inbound-cell', {
-                value: (stock.inbound_partial && stock.inbound != null ? '≥ ' : '') + nullable(stock.inbound, integer),
-                state: stock.inbound_partial || stock.inbound == null ? ' ue1c-partial-cell' : '',
-                title: stock.inbound_message || (stock.inbound == null
-                    ? 'Количество в поставках не подтверждено.' : 'Отправлено, ещё не принято на склад FBO.'),
+        if (!config.ozonPreview) {
+            cells.stock = window.CheckStockUI.render('economics/shared/dashboard/render-product-10', {
+                content: nullable(product.stock.total, integer),
+                content_2: nullable(product.stock.fbs, integer),
+                content_3: nullable(product.stock.fbo, integer),
+                content_4: nullable(product.stock.fulfillment, integer),
+                stockTitle: stockTitle,
+                fulfillmentTitle: '',
+                stockCoverage: '',
+                content_5: coverageValue('Запас в днях · ' + stockTitle, stock.days, integer, stock.coverage),
             });
+            cells.stock += window.CheckStockUI.render(
+                'economics/shared/dashboard/inbound-cell', {
+                    value: (stock.inbound_partial && stock.inbound != null ? '≥ ' : '') + nullable(stock.inbound, integer),
+                    state: stock.inbound_partial || stock.inbound == null ? ' ue1c-partial-cell' : '',
+                    title: stock.inbound_message || (stock.inbound == null
+                        ? 'Количество в поставках не подтверждено.' : 'Отправлено, ещё не принято на склад FBO.'),
+                });
+        }
+        if (config.yandexMetrics === true) {
+            cells.stock += window.CheckStockUI.render('economics/shared/dashboard/inbound-cell', {
+                value: nullable(stock.sellable, integer),
+                state: stock.sellable == null ? ' ue1c-partial-cell' : '',
+                title: stock.sellable == null ? 'Нет полной разбивки доступного остатка по складам.' : 'Доступный остаток по складам FBS и FBY.',
+            });
+            cells.actual += window.CheckStockUI.render('economics/shared/dashboard/inbound-cell', {
+                value: coverageValue('Доставки', product.advertising.delivered, integer, product.advertising.drr_coverage, ' шт.'),
+                state: '',
+                title: 'Отчёт Яндекс Маркета за выбранный период. С бустом: ' + nullable(product.advertising.boosted_deliveries, integer, ' шт.'),
+            });
+        }
         return window.CheckStockUI.render('economics/shared/dashboard/render-product-11', {
             id: product.id,
             content: rowClasses.length ? ' class="' + rowClasses.join(' ') + '"' : '',
@@ -920,19 +962,26 @@
                 .join(''),
         });
     }
+    function matchesStatus(product) {
+        if (config.ozonPreview) {
+            if (state.status === 'incomplete') return product.calculation_incomplete === true;
+            if (state.status === 'new') return product.is_new === true;
+            if (state.status === 'negative') return productState(product) === 'negative';
+            return true;
+        }
+        return state.status === 'all' ||
+            (state.status === 'risk' || state.status === 'low'
+                ? product.stock && product.stock.state && product.stock.state['is_' + state.status]
+                : state.status === 'new'
+                  ? product.is_new === true
+                  : productState(product) === state.status);
+    }
     function externallyFilteredProducts() {
         var query = state.query.trim().toLocaleLowerCase('ru-RU');
         return products.filter(function (product) {
             return (
                 (state.store === 'all' || product.store_slug === state.store) &&
-                (state.status === 'all' ||
-                    (state.status === 'risk'
-                        ? product.stock && product.stock.state && product.stock.state.is_risk
-                        : state.status === 'low'
-                          ? product.stock && product.stock.state && product.stock.state.is_low
-                          : state.status === 'new'
-                            ? product.is_new === true
-                            : productState(product) === state.status)) &&
+                matchesStatus(product) &&
                 (!query || productSearchValue(product).indexOf(query) !== -1)
             );
         });
@@ -1069,7 +1118,7 @@
         products = (Array.isArray(items) ? items : []).map(function (product) {
             if (config.ozonPreview && window.OzonEconomicsUI) product = window.OzonEconomicsUI.product(product);
             var previous = preserveDetails ? previousProducts[product.id] : null;
-            if (!previous || !previous._detailLoaded) return product;
+            if (!previous || !previous._detailLoaded || previous.stock_paused !== product.stock_paused) return product;
             var mergedPrice = Object.assign({}, previous.price || {}, product.price || {});
             if (config.ozonPreview && product.is_new === true && previous.new_product_costs) {
                 product.new_product_costs = previous.new_product_costs;
@@ -1100,14 +1149,29 @@
         nodes.periodTo.disabled = loading || (placeholderMode && !config.periodSelection);
         nodes.periodApply.disabled = loading || (placeholderMode && !config.periodSelection);
         nodes.pageSize.disabled = loading;
+        if (config.ozonPreview) nodes.ozonProductFilter.disabled = loading;
         Array.prototype.forEach.call(root.querySelectorAll('[data-state-filter]'), function (button) {
             button.disabled = loading || !supportsStateFilter(button.dataset.stateFilter);
         });
     }
+    function ozonStockView(status) {
+        return ['in_stock', 'all', 'out_of_stock'].includes(status) ? status : 'working';
+    }
+    function setOzonStatus(status) {
+        state.status = status;
+        nodes.ozonProductFilter.value = status;
+        nodes.ozonProductFilter.title = nodes.ozonProductFilter.selectedOptions[0].textContent;
+    }
     function productsRequestUrl(parameters) {
-        if (!lastProductsLoadedAt && !parameters && config.initialProductsUrl) return config.initialProductsUrl;
+        if (!lastProductsLoadedAt && !parameters && config.initialProductsUrl) {
+            if (!config.ozonPreview) return config.initialProductsUrl;
+            var initial = new URL(config.initialProductsUrl, window.location.origin);
+            initial.searchParams.set('stock', ozonStockView(state.status));
+            return initial.pathname + initial.search;
+        }
         var separator = productsEndpoint.indexOf('?') === -1 ? '?' : '&';
         var query = new URLSearchParams(parameters || {});
+        if (config.ozonPreview) query.set('stock', query.has('article') ? 'all' : ozonStockView(state.status));
         if (state.periodMode === 'custom') {
             query.set('date_from', state.periodFrom);
             query.set('date_to', state.periodTo);
@@ -1159,11 +1223,11 @@
             syncPeriodControls();
             renderTableHeader();
             if (window.CheckStockTableFilter && typeof window.CheckStockTableFilter.refresh === 'function') {
-                window.CheckStockTableFilter.refresh(nodes.table, { applyFilters: !silent });
+                window.CheckStockTableFilter.refresh(nodes.table, { applyFilters: !silent && !options.preserveFilters });
             }
             if (!silent) {
                 state.page = 1;
-                state.tableFilters = {};
+                if (!options.preserveFilters) state.tableFilters = {};
             }
             lastProductsLoadedAt = Date.now();
             config.initialProductsUrl = null;
@@ -1191,7 +1255,7 @@
                 state.productsRefreshing = false;
                 if (!silent) {
                     setProductsLoading(false);
-                    renderPage(loaded);
+                    renderPage(loaded && options.selectFirst !== false);
                 }
                 if (loaded) {
                     openTargetCalculator();
@@ -2153,19 +2217,20 @@
         var orderScale = 10;
         var visibleHistory = history;
         var comparedOrderHistory = compare ? history.concat(previousHistory) : history;
+        var moneyKeys = { margin: 'margin_rub', ads: 'advertising_rub', price: 'price_with_spp_rub',
+            salesBoost: 'sales_boost_rub', impressionsBoost: 'impressions_boost_rub' };
+        var enabledMoney = Object.keys(moneyKeys).filter(enabled);
         var moneyValues = [];
         visibleHistory.forEach(function (item) {
-            var marginValue = enabled('margin') ? finite(item.margin_rub, null) : null;
-            var advertisingValue = enabled('ads') ? finite(item.advertising_rub, null) : null;
-            var priceValue = enabled('price') ? finite(item.price_with_spp_rub, null) : null;
-            if (marginValue !== null) moneyValues.push(marginValue);
-            if (advertisingValue !== null) moneyValues.push(advertisingValue);
-            if (priceValue !== null) moneyValues.push(priceValue);
+            enabledMoney.forEach(function (key) {
+                var value = finite(item[moneyKeys[key]], null);
+                if (value !== null) moneyValues.push(value);
+            });
         });
         var minimum = Math.min.apply(null, [0].concat(moneyValues));
         var maximum = Math.max.apply(null, [1].concat(moneyValues));
-        var usesMoneyAxis = enabled('margin') || enabled('ads') || enabled('price');
-        if (usesMoneyAxis && enabled('orders') && minimum < 0) {
+        var usesMoneyAxis = enabledMoney.length > 0;
+        if (usesMoneyAxis && (enabled('orders') || enabled('deliveries')) && minimum < 0) {
             var moneyBoundary = Math.max(Math.abs(minimum), Math.abs(maximum), 1);
             minimum = -moneyBoundary;
             maximum = moneyBoundary;
@@ -2177,6 +2242,11 @@
                   return finite(item.orders_count, 0) * orderScale;
               })
             : [];
+        if (enabled('deliveries')) {
+            scaledOrderValues = scaledOrderValues.concat(history.map(function (item) {
+                return finite(item.delivered_count, 0) * orderScale;
+            }));
+        }
         visibleHistory.forEach(function (item) {
             if (!enabled('stock')) return;
             var stockValue = finite(item.stock_units, null);
@@ -2214,6 +2284,9 @@
         var orderBaselineY = usesMoneyAxis ? moneyY(0) : bottom;
         function orderY(value) {
             return orderBaselineY - (value / orderMaximum) * Math.max(orderBaselineY - top, 1);
+        }
+        function deliveryY(value) {
+            return orderY(value * orderScale);
         }
         function drrY(value) {
             // Align 0% with the money zero so positive DRR never appears as a loss.
@@ -2293,7 +2366,9 @@
             items.forEach(function (item, index) {
                 var itemValue = finite(item[key], null);
                 if (itemValue === null) {
-                    if (seriesKey === 'price' || config.ozonPreview) availablePoints = null;
+                    if (seriesKey === 'price' || config.ozonPreview || config.yandexEconomics && (yandexLines[seriesKey] || seriesKey === 'drr')) {
+                        availablePoints = null;
+                    }
                     return;
                 }
                 if (!availablePoints) {
@@ -2350,6 +2425,13 @@
                 ? line(history, 'price_with_spp_rub', moneyY, 'is-price', 'price')
                 : { visual: '', hit: '' },
         };
+        var yandexVisuals = '';
+        var yandexHits = '';
+        Object.keys(yandexLines).filter(enabled).forEach(function (key) {
+            var rendered = line(history, yandexLines[key].key, key === 'deliveries' ? deliveryY : moneyY, 'is-' + key, key);
+            yandexVisuals += rendered.visual;
+            yandexHits += rendered.hit;
+        });
         var labelStep = config.ozonPreview && history.length > 14 ? 3 : 1;
         var labels = history
             .map(function (item, index) {
@@ -2393,7 +2475,7 @@
                 renderedLines.margin.visual +
                 renderedLines.ads.visual +
                 renderedLines.drr.visual +
-                renderedLines.price.visual,
+                renderedLines.price.visual + yandexVisuals,
             left: left,
             top: top,
             left_2: left,
@@ -2403,7 +2485,7 @@
             hit: renderedLines.stock.hit,
             hit_2: renderedLines.margin.hit,
             hit_3: renderedLines.ads.hit,
-            hit_4: renderedLines.drr.hit + renderedLines.price.hit,
+            hit_4: renderedLines.drr.hit + renderedLines.price.hit + yandexHits,
         });
         Array.prototype.forEach.call(nodes.chart.querySelectorAll('[data-chart-index]'), function (hit) {
             function show() {
@@ -2417,9 +2499,12 @@
             stock: { key: 'stock_units', label: 'Остатки', formatter: integer, suffix: ' шт.', y: stockY },
             margin: { key: 'margin_rub', label: 'Прибыль', formatter: preciseMoney, suffix: '', y: moneyY },
             ads: { key: 'advertising_rub', label: 'Реклама', formatter: preciseMoney, suffix: '', y: moneyY },
-            drr: { key: 'drr_percent', label: 'ДРР с выкупом', formatter: decimal, suffix: '%', y: drrY },
+            drr: { key: 'drr_percent', label: config.yandexEconomics ? 'Общий ДРР' : 'ДРР с выкупом', formatter: decimal, suffix: '%', y: drrY },
             price: { key: 'price_with_spp_rub', label: 'Цена с СПП', formatter: preciseMoney, suffix: '', y: moneyY },
         };
+        Object.keys(yandexLines).forEach(function (key) {
+            seriesDefinitions[key] = Object.assign({ y: key === 'deliveries' ? deliveryY : moneyY }, yandexLines[key]);
+        });
         Array.prototype.forEach.call(
             nodes.chart.querySelectorAll('[data-chart-line-series]'),
             function (lineHit) {
@@ -2541,6 +2626,7 @@
     }
 
     function setDetailTab(tabName) {
+        if (config.ozonPreview) return;
         Array.prototype.forEach.call(root.querySelectorAll('[data-detail-tab]'), function (button) {
             var active = button.dataset.detailTab === tabName;
             button.classList.toggle('is-active', active);
@@ -2548,7 +2634,6 @@
         });
         id('ue1c-panel-economics').hidden = tabName !== 'economics';
         id('ue1c-panel-params').hidden = tabName !== 'params';
-        if (config.ozonPreview && window.OzonPromotionsUI) window.OzonPromotionsUI.select(root, tabName);
     }
     function updateSaveState() {
         nodes.savePrice.setAttribute('aria-busy', sendingPrice ? 'true' : 'false');
@@ -2586,10 +2671,15 @@
             drr: 'drr_percent',
             price: 'price_with_spp_rub',
         };
+        if (config.yandexEconomics) {
+            Object.keys(yandexLines).forEach(function (key) { seriesKeys[key] = yandexLines[key].key; });
+            nodes.chartWrap.querySelector('.is-drr').lastChild.textContent = 'Общий ДРР';
+            nodes.chartWrap.querySelectorAll('[data-yandex-series]').forEach(function (label) { label.hidden = false; });
+        }
         Object.keys(seriesKeys).forEach(function (series) {
             var control = nodes.chartWrap.querySelector('[data-chart-series="' + series + '"]');
             var available = visible.some(function (row) {
-                return row[seriesKeys[series]] !== null;
+                return row[seriesKeys[series]] != null;
             });
             control.disabled = !available;
             control.checked = available && chartPreferences.series.indexOf(series) !== -1;
@@ -2614,7 +2704,7 @@
         }
         var hasData = visible.some(function (row) {
             return Object.keys(seriesKeys).some(function (series) {
-                return row[seriesKeys[series]] !== null;
+                return row[seriesKeys[series]] != null;
             });
         });
         empty.hidden = hasData;
@@ -2635,9 +2725,19 @@
         }
         if (config.ozonPreview === true) {
             section.hidden = true;
+            var paused = product.stock_paused === true;
+            nodes.ozonStockPause.hidden = !paused;
+            id('ue1c-panel-economics').querySelector('.ue1c-calculator:not(.ue1c-placeholder-calculator)').hidden = paused;
             root.querySelectorAll('[data-detail-tab]').forEach(function (button) {
-                button.hidden = false;
+                button.hidden = paused && button.dataset.detailTab !== 'economics';
             });
+            if (paused) {
+                if (window.OzonHistoryUI) window.OzonHistoryUI.render(root, product, userKey);
+                if (window.OzonWarehousesUI) window.OzonWarehousesUI.clear(root);
+                clearOzonProductActions();
+                renderGluedProducts(product, []);
+                return;
+            }
             nodes.calculatorInputs.forEach(function (input) {
                 input.value = '';
                 input.disabled = true;
@@ -2664,32 +2764,12 @@
             nodes.breakEven.disabled = true;
             nodes.savePrice.disabled = true;
             var formula = root.querySelector('.ue1c-formula-popover > div');
-            if (formula) formula.textContent = 'Маржа на штуку = цена с учётом акции − закупка − ФФ − комиссия Ozon − логистика на штуку − хранение на штуку − реклама на штуку − эквайринг − комиссия компании − НДС − УСН. Реклама на штуку = расходы за сегодня / (заказано до отмен × выкуп / 100). НДС = цена с СПП × ставка / (100 + ставка). УСН = (цена с СПП − НДС) × ставка / 100.';
+            if (formula) formula.textContent = 'Маржа на штуку = цена с учётом акции − закупка − ФФ − комиссия Ozon − логистика на штуку − хранение на штуку − реклама на штуку − эквайринг − комиссия компании − прочие расходы − НДС − УСН. Реклама на штуку = расходы за 7 завершённых дней / (заказанные штуки без отмен до доставки × выкуп / 100). НДС = цена с СПП × ставка / (100 + ставка). УСН = (цена с СПП − НДС) × ставка / 100.';
             nodes.priceMetrics.textContent = 'Пересчитываем…';
             nodes.calculatorSource.hidden = true;
             nodes.calculatorSource.textContent = '';
-            nodes.parameters.innerHTML =
-                identifierParameter('Артикул', product.article) +
-                identifierParameter('Баркод', product.barcode) +
-                identifierParameter('SKU Ozon', product.mp_sku) +
-                identifierParameter('Артикул Ozon', product.mp_product_id) +
-                parameter('Себестоимость', nullable(ozonDetails.purchase_cost, preciseMoney)) +
-                parameter('Затраты на ФФ', nullable(ozonDetails.fulfillment_cost, preciseMoney)) +
-                parameter('Комиссия компании · ДРР %',
-                    nullable(ozonDetails.team_commission_percent, decimal, '%')) +
-                parameter('Эквайринг · настройки Ozon', nullable(ozonExpenses.acquiring_percent, decimal, '%')) +
-                parameter('НДС · настройки Ozon', nullable(ozonExpenses.vat_percent, decimal, '%')) +
-                parameter('УСН · настройки Ozon', nullable(ozonExpenses.usn_percent, decimal, '%')) +
-                parameter('Цель по ДРР · Ozon', nullable(ozonCabinet.target_drr_percent, decimal, '%')) +
-                parameter('Целевой ROI · Ozon', nullable(ozonCabinet.target_roi_percent, decimal, '%')) +
-                parameter('Выкуп · настройки Ozon' + ((ozonCabinet.buyout || {}).default_applied ? ' · по умолчанию' : '') + ((ozonCabinet.buyout || {}).stale ? ' · устарел' : ''),
-                    nullable((ozonCabinet.buyout || {}).percent, decimal, '%')) +
-                parameter('Период выкупа кабинета', escapeHtml((ozonCabinet.buyout || {}).period_from || '—') + ' — ' + escapeHtml((ozonCabinet.buyout || {}).period_to || '—')) +
-                parameter('Тег', nullText(product.tag));
-            id('ue1c-panel-params').querySelector('.ue1c-section-head span').textContent = 'Ozon';
-            if (window.OzonHistoryUI) window.OzonHistoryUI.render(root, product, function (rows, message, days) {
-                renderMarketplaceHistory(product, rows, message, days);
-            });
+            if (window.OzonHistoryUI) window.OzonHistoryUI.render(root, product, userKey);
+            if (window.OzonWarehousesUI) window.OzonWarehousesUI.render(root, product);
             if (window.OzonPricesUI) window.OzonPricesUI.render(root, product);
             if (window.OzonPromotionsUI) window.OzonPromotionsUI.render(root, product);
             if (window.OzonAdvertisingUI) window.OzonAdvertisingUI.renderCalculator(root, product);
@@ -2842,7 +2922,7 @@
     }
     function renderDetailProduct(product, preserveTab) {
         var activeTab = preserveTab && root.querySelector('[data-detail-tab][aria-selected="true"]');
-        var tabName = activeTab ? activeTab.dataset.detailTab : 'economics';
+        var tabName = activeTab && !product.stock_paused ? activeTab.dataset.detailTab : 'economics';
         clearTargetCalculator();
         root.classList.remove('is-detail-loading');
         nodes.detailLoading.hidden = true;
@@ -2888,7 +2968,7 @@
         });
     }
     async function fetchProductDetail(product) {
-        if (placeholderMode && !config.ozonPreview) return product;
+        if (placeholderMode && (!config.ozonPreview || product.stock_paused)) return product;
         var query = new URLSearchParams({ store: product.store_slug, article: product.article });
         var response = await window.fetch(productsRequestUrl(query), {
             headers: { Accept: 'application/json', 'X-Requested-With': 'fetch' },
@@ -2913,7 +2993,7 @@
         if (targetCalculatorContext) return;
         var requestId = detailRequestId;
         var active = document.activeElement;
-        if (active && nodes.detail.contains(active) && /^(INPUT|SELECT|TEXTAREA)$/.test(active.tagName))
+        if (!product.stock_paused && active && nodes.detail.contains(active) && /^(INPUT|SELECT|TEXTAREA)$/.test(active.tagName))
             return;
         try {
             await fetchProductDetail(product);
@@ -2940,6 +3020,7 @@
         root.classList.add('is-detail-loading');
         nodes.detailLoading.hidden = false;
         if (config.ozonPreview) {
+            nodes.ozonStockPause.hidden = true;
             nodes.detailLoading.querySelector('i').hidden = false;
             nodes.detailLoading.querySelector('span').textContent = 'Загружаем расчёты и график…';
             setDetailTab('economics');
@@ -2972,7 +3053,7 @@
         nodes.search.value = '';
         state.store = 'all';
         nodes.store.value = 'all';
-        state.status = 'all';
+        if (!config.ozonPreview) state.status = 'all';
         state.tableFilters = {};
         nodes.table._tfFilters = {};
         Array.prototype.forEach.call(root.querySelectorAll('[data-state-filter]'), function (button) {
@@ -3014,6 +3095,14 @@
             targetRow.classList.remove('is-located');
         }, 5000);
     }
+    function clearOzonProductActions() {
+        if (window.OzonPriceSaveUI) window.OzonPriceSaveUI.clear(root);
+        if (window.OzonPromotionsUI) window.OzonPromotionsUI.clear(root);
+        if (window.OzonPricesUI) window.OzonPricesUI.clear(root);
+        if (window.OzonLogisticsUI) window.OzonLogisticsUI.clear(root);
+        if (window.OzonCalculatorUI) window.OzonCalculatorUI.clear(root);
+        if (window.OzonRelatedUI) window.OzonRelatedUI.clear(root);
+    }
     function closeDetail() {
         if (config.ozonPreview && window.OzonPriceSaveUI) window.OzonPriceSaveUI.clear(root);
         if (config.ozonPreview && window.OzonPromotionsUI) window.OzonPromotionsUI.clear(root);
@@ -3022,6 +3111,7 @@
         if (config.ozonPreview && window.OzonCalculatorUI) window.OzonCalculatorUI.clear(root);
         if (config.ozonPreview && window.OzonRelatedUI) window.OzonRelatedUI.clear(root);
         if (config.ozonPreview && window.OzonHistoryUI) window.OzonHistoryUI.clear(root);
+        if (config.ozonPreview && window.OzonWarehousesUI) window.OzonWarehousesUI.clear(root);
         detailRequestId += 1;
         window.clearTimeout(calculatorVerifyTimer);
         calculatorVerifySequence += 1;
@@ -3436,6 +3526,7 @@
         resetPageAndRender(true);
     });
     if (config.ozonPreview) {
+        nodes.tableWrap.setAttribute('data-filter-boundary', '');
         var narrowOzonLayout = window.matchMedia('(max-width: 1050px)');
         root.insertBefore(nodes.detail, nodes.tableWrap.closest('.ue1c-table-card'));
         nodes.detailClose.hidden = true;
@@ -3554,6 +3645,21 @@
             resetPageAndRender(true);
         });
     });
+    if (config.ozonPreview) {
+        setOzonStatus(state.status);
+        nodes.ozonProductFilter.hidden = false;
+        nodes.ozonProductFilter.addEventListener('change', function () {
+            var previousView = ozonStockView(state.status);
+            var next = nodes.ozonProductFilter.value;
+            setOzonStatus(next);
+            if (previousView === ozonStockView(next)) {
+                resetPageAndRender(true);
+            } else {
+                closeDetail();
+                loadProducts({ preserveFilters: true });
+            }
+        });
+    }
     nodes.pageSize.addEventListener('change', function () {
         var value = Number(nodes.pageSize.value);
         state.pageSize = [20, 50, 100].indexOf(value) === -1 ? 20 : value;
@@ -3659,7 +3765,7 @@
             if (config.ozonPreview && narrowOzonLayout.matches) nodes.detail.scrollIntoView({ block: 'nearest' });
         }
     });
-    nodes.gluedProducts.addEventListener('click', function (event) {
+    nodes.gluedProducts.addEventListener('click', async function (event) {
         var copy = event.target.closest('[data-copy-value]');
         if (copy) {
             copyText(copy);
@@ -3667,7 +3773,13 @@
         }
         var opener = event.target.closest('[data-glued-product-open]');
         if (!opener) return;
-        var product = productsById[opener.dataset.gluedProductOpen];
+        var productId = opener.dataset.gluedProductOpen;
+        var product = productsById[productId];
+        if (config.ozonPreview && state.status !== 'all' && (!product || !matchesStatus(product))) {
+            setOzonStatus('all');
+            if (!await loadProducts({ selectFirst: false })) return;
+            product = productsById[productId];
+        }
         if (!product) {
             showToast('Не удалось найти связанный товар в таблице', 'error');
             return;
@@ -3785,6 +3897,7 @@
         nodes.calculatorFields.classList.toggle('is-expanded', nodes.calculatorMode.checked);
     });
     nodes.breakEven.addEventListener('click', function () {
+        if (config.ozonPreview) return window.OzonCalculatorUI.breakEven(root);
         var product = productsById[state.selected];
         if (!product) return;
         var result = breakEvenPrice(product, calculatorValues());
@@ -3822,7 +3935,7 @@
         showToast('Параметры возвращены к значениям из базы');
     });
     nodes.savePrice.addEventListener('click', saveSelectedPrice);
-    nodes.parameters.addEventListener('click', function (event) {
+    nodes.parameters?.addEventListener('click', function (event) {
         if (event.target.closest('[data-save-product-settings]')) saveSelectedProductSettings();
     });
     nodes.chartWrap.addEventListener('change', function (event) {
@@ -3877,9 +3990,10 @@
                 control.disabled = true;
             },
         );
-        root.querySelector('[data-detail-tab="params"]').textContent = 'Параметры';
-        id('ue1c-panel-params').querySelector('.ue1c-section-head span').textContent =
-            config.ozonPreview ? 'данные из базы' : 'данные пока не подключены';
+        if (!config.ozonPreview) {
+            root.querySelector('[data-detail-tab="params"]').textContent = 'Параметры';
+            id('ue1c-panel-params').querySelector('.ue1c-section-head span').textContent = 'данные пока не подключены';
+        }
         [nodes.periodDays, nodes.periodFrom, nodes.periodTo, nodes.periodApply].forEach(function (control) {
             if (!config.periodSelection) control.title = 'Выбор периода будет доступен после подключения расчётов';
         });

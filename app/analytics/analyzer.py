@@ -126,6 +126,8 @@ def load(
     stock_week = today - timedelta(days=today.weekday() + 7)
     stock_days = [(stock_week + timedelta(days=i)).isoformat() for i in range(7)]
     period = [day for day in days if day <= today.isoformat()]
+    remaining_days = len(days) - today.weekday() if today.isoformat() in days else 0
+    closed_order_indexes = [i for i, day in enumerate(order_days) if days[0] <= day < today.isoformat()]
     end = anchor.isoformat()
     sources = sources or Sources(stores, week, today)
     references, prices, reputations = sources.references, sources.prices, sources.reputations
@@ -148,6 +150,7 @@ def load(
         work[(row["store_slug"], row["article"])][row["action_date"]].append(row)
 
     rows = []
+    rows_by_card: dict[tuple[str, str], list[dict]] = defaultdict(list)
     for store in stores:
         coefficient = cabinets[store].coefficient_at_hour(now.hour)
         for product in sources.products[store]:
@@ -339,9 +342,10 @@ def load(
                 "totalCtr": ratio(clicks, impressions),
                 "rating": reputations.get(metric_key, {}).get("rating"),
                 "week": [order_value(day, "orders_count") for day in days],
-                "dailyOrders": [order_value(day, "orders_count") for day in order_days],
+                "dailyOrders": [order_value(day, "net_orders_count") for day in order_days],
                 "goal": goal,
                 "dayGoal": day_goal,
+                "remainingWeekGoal": None,
                 "spp": ratio(retail - customer, retail) if retail and customer is not None else None,
                 "wallet": price.get("customer_price_with_wallet"),
                 "price": retail,
@@ -389,6 +393,16 @@ def load(
                 },
             }
             rows.append(row)
+            if remaining_days:
+                rows_by_card[metric_key].append(row)
+    for card_rows in rows_by_card.values():
+        goals = [row["goal"] for row in card_rows]
+        closed_orders = [card_rows[0]["dailyOrders"][i] for i in closed_order_indexes]
+        if None in goals or None in closed_orders:
+            continue
+        remaining_goal = (sum(goals) - sum(closed_orders)) / remaining_days
+        for row in card_rows:
+            row["remainingWeekGoal"] = remaining_goal
     rows.sort(key=lambda row: turnover_sort_key(row, row["fact"]))
     return {
         "ok": True,

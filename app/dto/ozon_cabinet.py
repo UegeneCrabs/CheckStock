@@ -118,6 +118,7 @@ class OzonBuyoutProduct(DtoModel):
     article: str
     received: int
     cancelled: int
+    unknown_cancelled: int = 0
     returned: int = 0
     percent: float | None
 
@@ -147,6 +148,7 @@ class OzonEffectiveBuyout(DtoModel):
     observed_at: datetime | None = None
     received: int | None = None
     cancelled: int | None = None
+    unknown_cancelled: int = 0
     returned: int | None = None
     retained: int | None = None
 

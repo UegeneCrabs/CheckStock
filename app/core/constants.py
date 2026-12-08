@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta, timezone
 from decimal import Decimal
 from enum import IntEnum, StrEnum
@@ -7,9 +7,32 @@ from http import HTTPStatus as HTTPStatus
 from typing import Final, Literal, NamedTuple
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ProfilingLimits:
+    max_sql_shapes: int = 256
+    max_sql_signatures: int = 4096
+    slow_seconds: float = 0.1
+    monitor_slots: tuple[int, ...] = (3, 4)
+
+
+PROFILING: Final = ProfilingLimits()
+
+
 class StockTransitKind(StrEnum):
     FF_TRANSFER = "ff_transfer"
     FBO_SHIPMENT = "fbo_shipment"
+
+
+class StockErrorCode(StrEnum):
+    INBOUND_ONLY_FULFILLMENT = "stock_fulfillment_inbound_only"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class FulfillmentPolicyConfig:
+    inbound_only: tuple[str, ...] = ("ДЕТСКИЙ МИР", "АВИТО")
+
+
+FULFILLMENT_POLICY: Final = FulfillmentPolicyConfig()
 
 
 class FboStockState(StrEnum):
@@ -36,6 +59,7 @@ class FboStockAction(StrEnum):
 
 
 class FboStockErrorCode(StrEnum):
+    INBOUND_ONLY_FULFILLMENT = StockErrorCode.INBOUND_ONLY_FULFILLMENT
     INVALID_FULFILLMENT = "fbo_invalid_fulfillment"
     FULFILLMENT_REQUIRED = "fbo_fulfillment_required"
     FULFILLMENT_LOCKED = "fbo_fulfillment_locked"
@@ -117,6 +141,7 @@ class OzonInboundConfig:
     cluster_type: str = "CLUSTER_TYPE_OZON"
     page_size: int = 100
     details_batch_size: int = 50
+    snapshot_read_batch: int = 2
     acceptance_act: str = "ACCEPTANCE"
     act_minimum_spacing_seconds: float = 2
     act_states: frozenset[str] = frozenset(
@@ -217,6 +242,28 @@ class Marketplace(StrEnum):
 class OrderScheme(StrEnum):
     FBO = "fbo"
     FBS = "fbs"
+
+
+class OzonStockScheme(StrEnum):
+    FBO = "fbo"
+    FBS = "fbs"
+    RFBS = "rfbs"
+
+
+class OzonProductWorkState(StrEnum):
+    ACTIVE = "active"
+    NO_STOCK = "no_stock"
+    NOT_FOUND = "not_found"
+
+
+class OzonStockView(StrEnum):
+    WORKING = "working"
+    IN_STOCK = "in_stock"
+    ALL = "all"
+    OUT_OF_STOCK = "out_of_stock"
+
+
+OZON_STOCK_SOURCE: Final = "stocks"
 
 
 class OrderSyncStage(StrEnum):
@@ -491,6 +538,10 @@ class OzonVolumeState(StrEnum):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OzonLogisticsConfig:
+    minimum_confirmed_units: int = 10
+    cancellation_return_type: str = "Cancellation"
+    pre_handoff_reasons: tuple[str, ...] = ("509",)
+    handoff_refusal_reasons: tuple[str, ...] = ("79", "587")
     window_days: int = 30
     formula_version: int = 1
     run_hour_msk: int = 5
@@ -928,7 +979,7 @@ OZON_CALENDAR: Final = OzonCalendarConfig()
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OzonCabinetConfig:
     legacy_buyout_formula_version: int = 1
-    buyout_formula_version: int = 2
+    buyout_formula_version: int = 3
     percent_factor: int = 100
     percent_precision: int = 2
     default_period_days: int = 30
@@ -949,6 +1000,70 @@ class OzonCabinetConfig:
 
 
 OZON_CABINET: Final = OzonCabinetConfig()
+
+
+class OzonBuyoutStage(StrEnum):
+    PRODUCT_PRIMARY = "product_primary"
+    PRODUCT_BACKUP = "product_backup"
+    CATEGORY_PRIMARY = "category_primary"
+    CATEGORY_BACKUP = "category_backup"
+    CABINET_DEFAULT = "cabinet_default"
+    MISSING = "missing"
+
+
+class OzonCancellationStage(StrEnum):
+    BEFORE_DELIVERY = "before_delivery"
+    AFTER_HANDOFF = "after_handoff"
+    UNKNOWN = "unknown"
+
+
+class OzonCancellationEvidence(StrEnum):
+    VERIFIED_EVENT = "verified_event"
+    FBS_MARKER_AND_ACCEPTANCE = "fbs_marker_and_acceptance"
+    FBS_MARKER_AND_RETURN = "fbs_marker_and_return"
+    FBS_MARKER_UNCONFIRMED = "fbs_marker_unconfirmed"
+    ABSENT = "absent"
+
+
+class OzonUnifiedBuyoutIssue(StrEnum):
+    ORDER_DAYS_MISSING = "order_days_missing"
+    ORDER_CONFLICT = "order_conflict"
+    CANCELLATION_STAGE_UNKNOWN = "cancellation_stage_unknown"
+    RETURNS_INCOMPLETE = "returns_incomplete"
+    RETURN_UNMATCHED = "return_unmatched"
+    RETURN_CONFLICT = "return_conflict"
+    RETURNS_EXCEED_DELIVERED = "returns_exceed_delivered"
+    CATEGORIES_INCOMPLETE = "categories_incomplete"
+    CATEGORY_UNKNOWN = "category_unknown"
+    MINIMUM_DELIVERIES = "minimum_deliveries"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OzonUnifiedBuyoutConfig:
+    formula_version: int = 3
+    backup_period_days: int = 60
+    minimum_delivered_units: int = 10
+    file_format_version: int = 1
+    capture_interval: float = 0.8
+    cancellation_return_type: str = "Cancellation"
+    in_transit_statuses: frozenset[str] = frozenset(
+        {
+            "acceptance_in_progress",
+            "arbitration",
+            "awaiting_approve",
+            "awaiting_deliver",
+            "awaiting_packaging",
+            "awaiting_passport_data",
+            "awaiting_registration",
+            "client_arbitration",
+            "delivering",
+            "driver_pickup",
+            "sent_by_seller",
+        }
+    )
+
+
+OZON_UNIFIED_BUYOUT: Final = OzonUnifiedBuyoutConfig()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -1013,6 +1128,8 @@ OZON_PRICES: Final = OzonPricesConfig()
 class OzonPriceChangesConfig:
     api: str = "/api/unit-economics-1c/ozon/prices"
     update_path: str = "/v1/product/import/prices"
+    lock_prefix: str = "ozon-price-change:"
+    read_page_size: int = 100
     history_limit: int = 10
     updates_per_hour: int = 10
     rate_window_seconds: int = 3600
@@ -1215,10 +1332,22 @@ class OzonTargetIssue(StrEnum):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OzonReportsConfig:
+    identity_stream_slots: int = 2
+    identity_stream_chunk: int = 256 << 10
+    identity_stream_timeout: int = 120
+    scoped_revision_slots: int = 4
+    history_cache_entries: int = 256
+    history_cache_bytes: int = 2 << 20
+    history_cache_entry_bytes: int = 128 << 10
+    profit_cache_entries: int = 32
+    profit_cache_bytes: int = 4 << 20
+    profit_cache_entry_bytes: int = 1 << 20
     api: str = "/api/unit-economics-1c/ozon/reports"
     pages: str = "/sales/unit-economics-1c/ozon/reports"
     default_page_size: int = 50
     max_page_size: int = 100
+    addressed_period_days: int = 14
+    scope_limit: int = 10
     price_scale: int = 100
     max_price: int = 1_000_000_000
     columns_path: str = "static/economics/ozon/report-columns.json"
@@ -1247,10 +1376,35 @@ OZON_TARIFFS: Final = OzonTariffsConfig()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class OzonReferenceCacheConfig:
+    slots: int = 8
+    queue: int = 24
+    waiters: int = 96
+    scope_limit: int = 12
+    lock_stripes: int = 32
+    category_entries: int = 4096
+    category_bytes: int = 2 << 20
+    category_entry_bytes: int = 8 << 10
+    tree_entries: int = 16
+    tree_bytes: int = 24 << 20
+    tree_entry_bytes: int = 6 << 20
+    related_entries: int = 16
+    related_bytes: int = 2 << 20
+    related_entry_bytes: int = 512 << 10
+    promotion_bytes: int = 2 << 20
+    promotion_entry_bytes: int = 256 << 10
+    entry_overhead_bytes: int = 256
+
+
+OZON_REFERENCE_CACHE: Final = OzonReferenceCacheConfig()
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class DatabaseConfig:
     postgres_driver: str = "postgresql"
     postgres_async_driver: str = "postgresql+asyncpg"
     sqlite_async_driver: str = "sqlite+aiosqlite"
+    product_key_batch_size: int = 400
 
 
 DATABASE: Final = DatabaseConfig()
@@ -1291,7 +1445,14 @@ class AdvertisingAllocation(StrEnum):
     UNALLOCATED = "unallocated"
 
 
+class AdvertisingDailyLoadState(StrEnum):
+    READY = "ready"
+    REVIEW = "needs_review"
+    ERROR = "error"
+
+
 class AdvertisingError(StrEnum):
+    PREVIOUS_ARTICLE_MISSING = "previous_article_missing"
     INVALID_AMOUNT = "invalid_advertising_amount"
     INVALID_COUNTER = "invalid_advertising_counter"
     INVALID_DATE = "invalid_advertising_date"
@@ -1314,6 +1475,7 @@ class AdvertisingError(StrEnum):
     REPORT_INCOMPLETE = "campaign_report_incomplete"
     CAMPAIGN_LIMIT = "campaign_limit_exceeded"
     REPORT_MISSING_EXPENSES = "campaign_report_missing_expenses"
+    HISTORICAL_CAMPAIGN_ABSENT = "historical_campaign_absent"
     UNKNOWN_CPO_SOURCE = "unknown_cpo_order_source"
     DATE_OUTSIDE_PERIOD = "advertising_date_outside_period"
     ALLOCATION_PRECISION = "advertising_allocation_precision"
@@ -1324,6 +1486,8 @@ class AdvertisingError(StrEnum):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OzonAdvertisingConfig:
+    cache_signal_poll_seconds: float = 1.0
+    max_bound_report_versions: int = 64
     missing_campaign_message: str = "кампания не найдена"
     optional_campaign_sources: frozenset[tuple[str, AdvertisingSource]] = frozenset(
         (("toyka", AdvertisingSource.ALL_PRODUCTS),)
@@ -1604,7 +1768,15 @@ class OzonAnalyticsConfig:
     method_minimum_spacing_seconds: int = 60
     funnel_path: str = "/v1/analytics/data"
     funnel_dimensions: tuple[str, ...] = ("sku",)
-    funnel_metrics: tuple[str, ...] = ("hits_tocart",)
+    funnel_metrics: tuple[str, ...] = (
+        "hits_tocart",
+        "hits_view_pdp",
+        "hits_view",
+        "position_category",
+        "conv_tocart_pdp",
+    )
+    funnel_morning_hour: int = 8
+    funnel_morning_retries: tuple[int, ...] = (300, 900, 1800, 3600, 7200)
     product_stocks_path: str = "/v4/product/info/stocks"
     all_visibility: str = "ALL"
     source_timezone: str = "UTC"
@@ -1634,6 +1806,7 @@ class OzonAnalyticsConfig:
     indexed_metric_fields: tuple[str, ...] = ("impressions", "clicks", "ctr", "carts", "week")
     funnel_source: str = "funnel"
     transit_source: str = "transit"
+    morning_queue: str = "morning"
     recent_queue: str = "recent"
     backfill_queue: str = "backfill"
     stock_weekday: int = 0
@@ -1917,8 +2090,16 @@ class JobCatalog:
     ozon_analytics_sources: SyncJobMetadata = SyncJobMetadata(
         name="ozon_analytics_sources_sync",
         title="Источники аналитики Ozon",
-        description="Сохраняет текущие цели, FBO в пути к клиенту и от клиента, дневные корзины Ozon с покрытием и контрольными точками.",
+        description="Сохраняет цели, FBO в пути и дневную воронку по SKU с контрольными точками.",
         schedule=None,
+        scope=JobScope.STORE_MARKETPLACES,
+        marketplaces=(Marketplace.OZON,),
+    )
+    ozon_chart_funnel: SyncJobMetadata = SyncJobMetadata(
+        name="ozon_chart_funnel_daily",
+        title="Динамика товаров Ozon",
+        description="Загружает за вчера показы, корзины, конверсию и позицию в поиске и категории по SKU.",
+        schedule="Ежедневно в 08:00 МСК",
         scope=JobScope.STORE_MARKETPLACES,
         marketplaces=(Marketplace.OZON,),
     )
@@ -1949,8 +2130,8 @@ class JobCatalog:
     )
     ozon_advertising_breakdown: SyncJobMetadata = SyncJobMetadata(
         name="ozon_advertising_breakdown_sync",
-        title="Реклама Ozon по дням",
-        description="Каждые 30 минут обновляет сегодняшние CPC/CPO и догружает ошибки последних семи дней. Завершённые дни сохраняет однократно.",
+        title="Реклама Ozon по дням и артикулам",
+        description="Обновляет рекламу за сегодня. По артикулам сохраняет оплату за клики и оплату за заказ по всем товарам. При первом запуске загружает семь завершённых дней.",
         schedule="Каждые 30 мин.; вчерашний день закрывается после 04:30 МСК",
         scope=JobScope.STORE_MARKETPLACES,
         marketplaces=(Marketplace.OZON,),
@@ -2149,6 +2330,15 @@ class JobCatalog:
         marketplaces=(),
         manual_run=True,
     )
+
+    def ozon_advertising_metadata(self, *, articles_today_only: bool) -> SyncJobMetadata:
+        if articles_today_only:
+            return replace(
+                self.ozon_advertising_breakdown,
+                description="Сохраняет расходы по артикулам за текущий московский день: оплата за клики и оплата за заказ по всем товарам.",
+                schedule="Каждые 30 минут за сегодня (МСК)",
+            )
+        return self.ozon_advertising_breakdown
 
 
 JOBS: Final = JobCatalog()
@@ -2361,6 +2551,7 @@ class WebErrorCode(StrEnum):
     INVALID_PRICE_CALCULATION = "invalid_price_calculation"
     INVALID_CALCULATOR_SCENARIO = "invalid_calculator_scenario"
     OZON_CATEGORY_UNAVAILABLE = "ozon_category_unavailable"
+    OZON_PRODUCT_NO_STOCK = "ozon_product_no_stock"
     OZON_RELATED_UNAVAILABLE = "ozon_related_unavailable"
     OZON_PROMOTIONS_UNAVAILABLE = "ozon_promotions_unavailable"
     OZON_PROMOTIONS_ACCESS_DENIED = "ozon_promotions_access_denied"
@@ -2511,6 +2702,8 @@ GOOGLE_MARKETPLACE_DEFAULTS: Final[tuple[GoogleMarketplaceDefaults, ...]] = (
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class WebConstants:
+    ozon_products_gzip_level: int = 6
+    json_gzip_workers: int = 2
     api_key_max_length: int = 16_384
     client_id_max_length: int = 1_024
     client_id_suffix_length: int = 4
@@ -2599,12 +2792,31 @@ YANDEX_ANALYTICS: Final = YandexAnalyticsConstants()
 
 
 class OzonHistoryField(StrEnum):
+    FUNNEL = "funnel"
+    AD_CTR = "ad_ctr"
     ORDERS = "orders"
     STOCK = "stock"
     MARGIN = "margin"
     ADS = "ads"
     DRR = "drr"
     PRICE = "price"
+
+
+class WarehouseGroup(StrEnum):
+    FBO = "fbo"
+    FBS = "fbs"
+    FULFILLMENT = "ff"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OzonWarehouseConstants:
+    migration_batch_size: int = 500
+    seller_schemes: tuple[str, ...] = ("fbs", "rfbs")
+    stocks_scope: str = "stocks"
+    catalog_scope: str = "catalog"
+
+
+OZON_WAREHOUSES: Final = OzonWarehouseConstants()
 
 
 class OzonHistoryPeriod(IntEnum):
@@ -2689,6 +2901,9 @@ JOB_SCHEDULE_RULES: Final = (
     JobScheduleRule(name=JOBS.ozon_buyout.name, seconds=OZON_CABINET.interval_seconds),
     JobScheduleRule(name=JOBS.ozon_margin.name, seconds=OZON_MARGIN.interval_seconds),
     JobScheduleRule(name=JOBS.ozon_analytics_sources.name, seconds=OZON_ANALYTICS.interval_seconds),
+    JobScheduleRule(
+        name=JOBS.ozon_chart_funnel.name, kind=ScheduleKind.DAILY, hours=(OZON_ANALYTICS.funnel_morning_hour,)
+    ),
     JobScheduleRule(
         name=JOBS.ozon_ephemerides_stock.name,
         kind=ScheduleKind.WEEKLY,

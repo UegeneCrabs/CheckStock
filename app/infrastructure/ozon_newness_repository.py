@@ -6,6 +6,7 @@ from app.core.constants import OZON_NEWNESS, Marketplace
 from app.dto.ozon_newness import OzonActivityStart, OzonNewness
 from app.infrastructure.async_database import AsyncDatabase, table_for
 from app.infrastructure.orm import MarketplaceStockDailyHistoryRecord, SalesOrderLineRecord
+from app.infrastructure.ozon_product_scope import OzonProductKeys, product_key_filters
 from app.ozon.newness import classify
 
 
@@ -13,8 +14,10 @@ class OzonNewnessRepository:
     def __init__(self, database: AsyncDatabase):
         self.database = database
 
-    async def load(self, stores: tuple[str, ...], today: date) -> dict[tuple[str, str], OzonNewness]:
-        if not stores:
+    async def load(
+        self, stores: tuple[str, ...], today: date, *, articles: OzonProductKeys | None = None
+    ) -> dict[tuple[str, str], OzonNewness]:
+        if not stores or (articles is not None and not articles):
             return {}
         orders = table_for(SalesOrderLineRecord)
         stocks = table_for(MarketplaceStockDailyHistoryRecord)
@@ -44,14 +47,14 @@ class OzonNewnessRepository:
             .group_by(stocks.c.store_slug, stocks.c.article)
         )
         async with self.database.transaction() as connection:
-            order_rows = tuple(
-                OzonActivityStart.model_validate(row)
-                for row in (await connection.execute(order_starts)).mappings()
-            )
-            stock_rows = tuple(
-                OzonActivityStart.model_validate(row)
-                for row in (await connection.execute(stock_starts)).mappings()
-            )
+            order_rows: list[OzonActivityStart] = []
+            stock_rows: list[OzonActivityStart] = []
+            for predicates in product_key_filters(orders.c.store_slug, orders.c.article, articles):
+                rows = await connection.execute(order_starts.where(*predicates))
+                order_rows.extend(OzonActivityStart.model_validate(row) for row in rows.mappings())
+            for predicates in product_key_filters(stocks.c.store_slug, stocks.c.article, articles):
+                rows = await connection.execute(stock_starts.where(*predicates))
+                stock_rows.extend(OzonActivityStart.model_validate(row) for row in rows.mappings())
         first_orders = {(row.store_slug, row.article): row.day for row in order_rows}
         first_stocks = {(row.store_slug, row.article): row.day for row in stock_rows}
         return {

@@ -2,12 +2,14 @@ import json
 from datetime import datetime
 
 from sqlalchemy import select, update
+from sqlalchemy.engine import Row
 
 from app.core.constants import TIME, Marketplace, OzonPriceField, OzonPriceState
 from app.dto.ozon_prices import PriceIdentity, PriceObservation, PriceValue, PriceValues, StoredPrices
 from app.infrastructure.async_database import AsyncDatabase, table_for, upsert
 from app.infrastructure.orm import StockItemRecord
 from app.infrastructure.ozon_prices_orm import OzonPriceCurrentRecord, OzonPriceDailyRecord
+from app.infrastructure.ozon_product_scope import OzonProductKeys, product_key_filters
 
 
 def stored_price_values(payload: str) -> PriceValues:
@@ -50,19 +52,26 @@ class AsyncPricesRepository:
                 if str(row.mp_product_id).isdigit() and int(row.mp_product_id) > 0
             )
 
-    async def load(self, stores: tuple[str, ...]) -> tuple[StoredPrices, ...]:
+    async def load(
+        self, stores: tuple[str, ...], *, products: OzonProductKeys | None = None
+    ) -> tuple[StoredPrices, ...]:
+        if not stores or (products is not None and not products):
+            return ()
         table = table_for(OzonPriceCurrentRecord)
+        statement = select(table).where(table.c.store_slug.in_(stores))
+        rows: list[Row[*tuple[object, ...]]] = []
         async with self.database.transaction() as connection:
-            rows = await connection.execute(select(table).where(table.c.store_slug.in_(stores)))
-            return tuple(
-                StoredPrices(
-                    store_slug=row.store_slug,
-                    product_id=int(row.product_id),
-                    offer_id=row.offer_id,
-                    prices=stored_price_values(row.payload),
-                )
-                for row in rows
+            for predicates in product_key_filters(table.c.store_slug, table.c.product_id, products):
+                rows.extend(await connection.execute(statement.where(*predicates)))
+        return tuple(
+            StoredPrices(
+                store_slug=row.store_slug,
+                product_id=int(row.product_id),
+                offer_id=row.offer_id,
+                prices=stored_price_values(row.payload),
             )
+            for row in rows
+        )
 
     async def save(self, store: str, observations: tuple[PriceObservation, ...]) -> None:
         current = table_for(OzonPriceCurrentRecord)

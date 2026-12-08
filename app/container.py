@@ -27,6 +27,7 @@ from app.application.ozon_related import OzonRelatedService
 from app.application.ozon_reports import OzonReportsService
 from app.application.ozon_storage import OzonStorageService
 from app.application.ozon_tariffs import OzonTariffService
+from app.application.ozon_warehouses import OzonWarehouseService
 from app.application.spp_history import SppHistoryService
 from app.application.stock import StockMovementService
 from app.application.supply_arrival_stock import SupplyArrivalStockService
@@ -36,6 +37,7 @@ from app.application.yandex_analytics import YandexAnalyticsService
 from app.application.yandex_price_history import YandexPriceHistoryService
 from app.config import settings
 from app.core.constants import (
+    OZON_PRICE_CHANGES,
     OZON_PRICES,
     OZON_PROMOTIONS,
     TIME,
@@ -53,7 +55,7 @@ from app.dto.google_stock_report import (
 from app.dto.orders import OrderPeriod
 from app.dto.ozon_buyout import OzonBuyoutEvidence
 from app.dto.ozon_economics import OzonProductsQuery
-from app.dto.ozon_logistics import ReturnsFilter
+from app.dto.ozon_logistics import LogisticsEvidence, LogisticsPeriod, ReturnsFilter
 from app.dto.ozon_price_changes import OzonPriceChangeBusyError, OzonPriceChangeEvidence
 from app.dto.ozon_prices import PriceIdentity, PriceValues, WebsiteEvidence
 from app.dto.ozon_promotion_entry import OzonEntryBusyError, OzonEntryEvidence, OzonEntryRefreshedPrices
@@ -74,6 +76,7 @@ from app.infrastructure.google_stock_test_repository import GoogleStockTestRepos
 from app.infrastructure.google_test_order_catalog import order_catalog
 from app.infrastructure.health import DatabaseHealthService
 from app.infrastructure.identity_repository import SqlAlchemyIdentityUnitOfWork
+from app.infrastructure.inbound_read_repository import InboundReadRepository
 from app.infrastructure.ozon_analytics_repository import OzonAnalyticsRepository
 from app.infrastructure.ozon_cabinet_repository import OzonCabinetRepository
 from app.infrastructure.ozon_history_repository import OzonHistoryRepository
@@ -82,7 +85,8 @@ from app.infrastructure.ozon_margin_repository import OzonMarginRepository
 from app.infrastructure.ozon_price_changes_repository import OzonPriceChangeRepository
 from app.infrastructure.ozon_promotion_entry_repository import OzonPromotionEntryRepository
 from app.infrastructure.ozon_reports_repository import OzonReportsRepository
-from app.infrastructure.ozon_tariff_catalog import CATALOG
+from app.infrastructure.ozon_stock_repository import OzonStockRepository
+from app.infrastructure.ozon_tariff_catalog import INDEX as OZON_TARIFF_INDEX
 from app.infrastructure.spp_history_repository import SqlAlchemySppHistoryRepository
 from app.infrastructure.stock_repository import SqlAlchemyStockUnitOfWork
 from app.infrastructure.supply_arrival_stock_repository import SupplyArrivalStockRepository
@@ -128,21 +132,25 @@ def ozon_limits_service(database: "AsyncDatabase") -> OzonLimitsService:
     return OzonLimitsService(OzonLimitsRepository(database))
 
 
-def ozon_analytics_service(database: "AsyncDatabase") -> OzonAnalyticsService:
-    return OzonAnalyticsService(OzonAnalyticsRepository(database))
+def ozon_analytics_service(
+    database: "AsyncDatabase", inbound: InboundReadRepository | None = None
+) -> OzonAnalyticsService:
+    return OzonAnalyticsService(OzonAnalyticsRepository(database, inbound=inbound))
 
 
 def ozon_reports_service(resources: "AsyncResources") -> OzonReportsService:
     async def categories(store: str, articles: tuple[str, ...]) -> tuple[OzonProductCategorySelection, ...]:
-        return await resources.ozon_categories.products(get_order_credentials(store), articles)
+        return await resources.ozon_categories.products(store, get_order_credentials(store), articles)
 
     return OzonReportsService(
-        OzonReportsRepository(resources.database), lambda: datetime.now(UTC), categories
+        OzonReportsRepository(resources.database, getattr(resources, "inbound", None)),
+        lambda: datetime.now(UTC),
+        categories,
     )
 
 
 def ozon_margin_service(resources: "AsyncResources") -> OzonMarginService:
-    return OzonMarginService(OzonMarginRepository(resources.database))
+    return OzonMarginService(OzonMarginRepository(resources.database, settings.ozon_advertising_daily_path))
 
 
 def fbo_stock_service(resources: "AsyncResources") -> FboStockService:
@@ -241,10 +249,18 @@ def ozon_logistics_client(resources: "AsyncResources", store: str) -> AsyncLogis
 
 
 def ozon_logistics_service(resources: "AsyncResources", store: str) -> OzonLogisticsService:
+    client = ozon_logistics_client(resources, store)
+
+    async def evidence(period: LogisticsPeriod, articles: tuple[str, ...]) -> LogisticsEvidence:
+        paused = await OzonStockRepository(resources.database).paused_products((store,))
+        return await client.evidence(
+            period, articles, excluded_articles=frozenset(item.article for item in paused)
+        )
+
     return OzonLogisticsService(
         store,
         AsyncLogisticsRepository(resources.database),
-        ozon_logistics_client(resources, store).evidence,
+        evidence,
         lambda: datetime.now(UTC),
     )
 
@@ -258,27 +274,19 @@ def ozon_storage_service(resources: "AsyncResources", store: str) -> OzonStorage
     )
 
 
+def ozon_warehouse_service(resources: "AsyncResources") -> OzonWarehouseService:
+    return OzonWarehouseService(resources.ozon_warehouses, resources.orders)
+
+
 def ozon_history_service(resources: "AsyncResources") -> OzonHistoryService:
-    return OzonHistoryService(OzonHistoryRepository(resources.database))
+    return OzonHistoryService(OzonHistoryRepository(resources.database, settings.ozon_advertising_daily_path))
 
 
 def ozon_related_service(resources: "AsyncResources", store: str) -> OzonRelatedService:
     async def models(articles: tuple[str, ...]) -> OzonModelProducts:
-        return await resources.ozon_related.load(get_order_credentials(store), articles)
+        return await resources.ozon_related.load(store, get_order_credentials(store), articles)
 
-    return OzonRelatedService(lambda: resources.catalog.ozon_products(store), models)
-
-
-def ozon_promotions_service(resources: "AsyncResources", store: str) -> OzonPromotionsService:
-    credentials = get_order_credentials(store)
-    scope = sha256(f"{store}:{credentials.client_id}:{credentials.api_key}".encode()).hexdigest()
-    return OzonPromotionsService(
-        AsyncPromotionsClient(resources.http, credentials),
-        lambda: resources.catalog.ozon_products(store),
-        resources.ozon_promotions_cache,
-        scope,
-        lambda: datetime.now(UTC),
-    )
+    return OzonRelatedService(lambda: resources.catalog.ozon_products(store, working_only=True), models)
 
 
 def ozon_promotion_entry_service(resources: "AsyncResources", store: str) -> OzonPromotionEntryService:
@@ -334,13 +342,25 @@ def ozon_promotion_entry_service(resources: "AsyncResources", store: str) -> Ozo
     )
 
 
+def ozon_promotions_service(resources: "AsyncResources", store: str) -> OzonPromotionsService:
+    credentials = get_order_credentials(store)
+    scope = sha256(f"{store}:{credentials.client_id}:{credentials.api_key}".encode()).hexdigest()
+    return OzonPromotionsService(
+        AsyncPromotionsClient(resources.http, credentials),
+        lambda: resources.catalog.ozon_products(store, working_only=True),
+        resources.ozon_promotions_cache,
+        scope,
+        lambda: datetime.now(UTC),
+    )
+
+
 def ozon_price_change_service(resources: "AsyncResources", store: str) -> OzonPriceChangeService:
     from app.economics.ozon_price_changes import observations, price_values
 
     @asynccontextmanager
     async def lock(article: str) -> AsyncIterator[None]:
         try:
-            async with hold(OZON_PROMOTIONS.entry_lock_prefix + store + ":" + article, resources.database):
+            async with hold(OZON_PRICE_CHANGES.lock_prefix + store + ":" + article, resources.database):
                 yield
         except SyncJobBusyError:
             raise OzonPriceChangeBusyError() from None
@@ -366,13 +386,13 @@ def ozon_price_change_service(resources: "AsyncResources", store: str) -> OzonPr
 
 def ozon_tariff_service(resources: "AsyncResources", store: str = "") -> OzonTariffService:
     async def category(article: str) -> OzonCategorySelection:
-        return await resources.ozon_categories.product(get_order_credentials(store), article)
+        return await resources.ozon_categories.product(store, get_order_credentials(store), article)
 
-    return OzonTariffService(CATALOG, category, lambda: datetime.now(TIME.moscow_timezone).date())
+    return OzonTariffService(OZON_TARIFF_INDEX, category, lambda: datetime.now(TIME.moscow_timezone).date())
 
 
 def ozon_google_export_service(resources: "AsyncResources") -> OzonGoogleExport:
-    return OzonGoogleExport(resources, OzonAnalyticsRepository(resources.database))
+    return OzonGoogleExport(resources, OzonAnalyticsRepository(resources.database, inbound=resources.inbound))
 
 
 def google_stock_test_service(resources: "AsyncResources") -> GoogleStockTestExport:
@@ -452,13 +472,15 @@ def agent_ozon_service(resources: "AsyncResources") -> "AgentOzonService":
         return ()
 
     return AgentOzonService(
-        AgentOzonRepository(resources.database),
-        OzonEconomicsRepository(resources.database),
+        AgentOzonRepository(resources.database, resources.inbound),
+        OzonEconomicsRepository(resources.database, inbound=resources.inbound),
         OzonReportsService(
-            OzonReportsRepository(resources.database), lambda: datetime.now(UTC), stored_categories
+            OzonReportsRepository(resources.database, resources.inbound),
+            lambda: datetime.now(UTC),
+            stored_categories,
         ),
         ozon_history_service(resources),
-        ozon_analytics_service(resources.database),
+        ozon_analytics_service(resources.database, resources.inbound),
     )
 
 

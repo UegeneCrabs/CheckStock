@@ -7,6 +7,7 @@ from pydantic import AwareDatetime, Field, StrictBool
 
 from app.core.constants import (
     OZON_PRICE_CHANGES,
+    OZON_PRICES,
     OZON_SCENARIO,
     OzonPriceChangeIssue,
     OzonPriceChangeState,
@@ -17,7 +18,6 @@ from app.dto.common import DtoModel
 from app.dto.ozon_orders import OzonPayload
 from app.dto.ozon_price_calculator import OzonPriceCalculation
 from app.dto.ozon_prices import PriceAmount, PriceValues, SellerPriceItem
-from app.dto.ozon_promotion_entry import OzonEntryIdentity
 from app.dto.ozon_promotions import OzonPromotions
 
 PriceChangeAmount = Annotated[
@@ -40,8 +40,36 @@ class OzonPriceChangeConfirm(DtoModel):
     confirmed: Literal[True]
 
 
+class OzonPriceChangeStocks(OzonPayload):
+    has_stock: StrictBool | None = None
+
+
+class OzonPriceChangeIdentity(OzonPayload):
+    id: int = Field(gt=0)
+    offer_id: str = Field(min_length=1)
+    name: str = ""
+    stocks: OzonPriceChangeStocks | None = None
+    is_archived: StrictBool | None = None
+    is_autoarchived: StrictBool | None = None
+
+
+class OzonPriceChangeIdentities(OzonPayload):
+    items: tuple[OzonPriceChangeIdentity, ...]
+
+
+class OzonPriceChangeReadFilter(DtoModel):
+    offer_id: tuple[str, ...]
+    visibility: str = OZON_PRICES.visibility
+
+
+class OzonPriceChangeReadRequest(DtoModel):
+    filter: OzonPriceChangeReadFilter
+    limit: int = OZON_PRICE_CHANGES.read_page_size
+    cursor: str = ""
+
+
 class OzonPriceChangeEvidence(DtoModel):
-    identity: OzonEntryIdentity
+    identity: OzonPriceChangeIdentity
     prices: SellerPriceItem
     promotions: OzonPromotions
     received_at: AwareDatetime

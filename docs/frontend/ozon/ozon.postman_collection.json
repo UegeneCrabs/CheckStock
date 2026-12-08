@@ -1,0 +1,2197 @@
+{
+  "info": {
+    "name": "CheckStock Ozon — этап 19",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Изолированный стенд. Записи вынесены отдельно и используют пустой write_base_url, пока его явно не настроят. Нет сценариев автоматического подтверждения цены."
+  },
+  "item": [
+    {
+      "name": "01. Вход, выход и контекст",
+      "item": [
+        {
+          "name": "legacy-login-form · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/login",
+            "description": "HTTP 200 на синтетическом стенде. Случай legacy-login-form. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "ui-login · HTTP 200",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Host",
+                "value": "{{ui_host}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{ui_origin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/auth/login",
+            "description": "HTTP 200 на синтетическом стенде. Случай ui-login. Параметры и ожидаемый ответ приведены в комплекте.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"login\": \"{{test_username}}\",\n  \"password\": \"{{test_password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "ui-session · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Host",
+                "value": "{{ui_host}}"
+              },
+              {
+                "key": "Origin",
+                "value": "http://localhost:5189"
+              }
+            ],
+            "url": "{{base_url}}/api/auth/session",
+            "description": "HTTP 200 на синтетическом стенде. Случай ui-session. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "ui-logout · HTTP 204",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Host",
+                "value": "{{ui_host}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{ui_origin}}"
+              }
+            ],
+            "url": "{{base_url}}/api/auth/logout",
+            "description": "HTTP 204 на синтетическом стенде. Случай ui-logout. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "legacy-login · HTTP 303",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              }
+            ],
+            "url": "{{base_url}}/login",
+            "description": "HTTP 303 на синтетическом стенде. Случай legacy-login. Параметры и ожидаемый ответ приведены в комплекте.",
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "login",
+                  "value": "{{test_username}}",
+                  "type": "text"
+                },
+                {
+                  "key": "password",
+                  "value": "{{test_password}}",
+                  "type": "text"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "ui-context · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/ui/context",
+            "description": "HTTP 200 на синтетическом стенде. Случай ui-context. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "legacy-logout · HTTP 303",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/logout",
+            "description": "HTTP 303 на синтетическом стенде. Случай legacy-logout. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "02. Список и независимые блоки",
+      "item": [
+        {
+          "name": "product-list-default · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/products",
+            "description": "HTTP 200 на синтетическом стенде. Случай product-list-default. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "product-list-filtered · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/products?store={{store}}&date_from={{date_from}}&date_to={{date_to}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай product-list-filtered. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "products-full · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon?store={{store}}&date_from={{date_from}}&date_to={{date_to}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай products-full. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "product-detail · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon?store={{store}}&article={{article}}&date_from={{date_from}}&date_to={{date_to}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай product-detail. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "same-article-other-store · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon?store={{second_store}}&article={{article}}&date_from={{date_from}}&date_to={{date_to}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай same-article-other-store. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "warehouses · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/warehouses?store={{store}}&article={{article}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай warehouses. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "warehouses-partial · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/warehouses?store={{store}}&article=partial",
+            "description": "HTTP 200 на синтетическом стенде. Случай warehouses-partial. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "warehouses-inactive · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/warehouses?store={{store}}&article=inactive",
+            "description": "HTTP 200 на синтетическом стенде. Случай warehouses-inactive. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "history · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/history?store={{store}}&article={{article}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай history. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "history-extra-period · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/history?store={{store}}&article={{article}}&days=7",
+            "description": "HTTP 200 на синтетическом стенде. Случай history-extra-period. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "related · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/related?store={{store}}&article={{article}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай related. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "promotions-empty · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/promotions?store={{store}}&article={{article}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай promotions-empty. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "price-history · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/prices?store={{store}}&article={{article}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай price-history. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "legacy-json-page · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/sales/unit-economics-1c/ozon?data=1",
+            "description": "HTTP 200 на синтетическом стенде. Случай legacy-json-page. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "03. Отчёты и экспорт",
+      "item": [
+        {
+          "name": "target-price-all · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/reports/target-price",
+            "description": "HTTP 200 на синтетическом стенде. Случай target-price-all. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "target-price-item · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/reports/target-price?store={{store}}&article={{article}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай target-price-item. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "target-preview · HTTP 200",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/reports/target-price/{{store}}/preview",
+            "description": "HTTP 200 на синтетическом стенде. Случай target-preview. Параметры и ожидаемый ответ приведены в комплекте.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"article\": \"{{article}}\",\n  \"target_roi_percent\": 25,\n  \"target_drr_percent\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "target-cabinet · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/reports/target-price/settings/{{store}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай target-cabinet. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "target-xlsx · HTTP 200",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/reports/target-price.xlsx",
+            "description": "HTTP 200 на синтетическом стенде. Случай target-xlsx. Параметры и ожидаемый ответ приведены в комплекте.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rows\": [\n    {\n      \"store_slug\": \"trusthome\",\n      \"article\": \"one\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "profit · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/reports/unit-profit?store={{store}}&date_from={{date_from}}&date_to={{date_to}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай profit. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "profit-filters · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/reports/unit-profit/filters?store={{store}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай profit-filters. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "profit-partial-category · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/reports/unit-profit?store={{second_store}}&date_from={{date_from}}&date_to={{date_to}}&page_size=4",
+            "description": "HTTP 200 на синтетическом стенде. Случай profit-partial-category. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "profit-with-pagination · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/reports/unit-profit?store={{store}}&store={{second_store}}&article={{article}}&page=1&page_size=20&daily_details=true&date_from={{date_from}}&date_to={{date_to}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай profit-with-pagination. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "profit-xlsx · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/sales/unit-economics-1c/ozon/reports/unit-profit.xlsx?store={{store}}&date_from={{date_from}}&date_to={{date_to}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай profit-xlsx. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "04. Настройки и справочники",
+      "item": [
+        {
+          "name": "cabinet-list · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/cabinets",
+            "description": "HTTP 200 на синтетическом стенде. Случай cabinet-list. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "chart-settings-default · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/history/settings",
+            "description": "HTTP 200 на синтетическом стенде. Случай chart-settings-default. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "cabinet · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/cabinets/{{store}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай cabinet. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "tariffs · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/tariffs",
+            "description": "HTTP 200 на синтетическом стенде. Случай tariffs. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "logistics-tariffs · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/logistics/tariffs",
+            "description": "HTTP 200 на синтетическом стенде. Случай logistics-tariffs. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "category · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/category?store={{store}}&article={{article}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай category. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "promotion-settings · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/promotions/settings",
+            "description": "HTTP 200 на синтетическом стенде. Случай promotion-settings. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "05. Чистые расчёты",
+      "item": [
+        {
+          "name": "calculator-minimal · HTTP 200",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/calculator/calculate",
+            "description": "HTTP 200 на синтетическом стенде. Случай calculator-minimal. Параметры и ожидаемый ответ приведены в комплекте.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"values\": {}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "commission · HTTP 200",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/commission/calculate",
+            "description": "HTTP 200 на синтетическом стенде. Случай commission. Параметры и ожидаемый ответ приведены в комплекте.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"price\": \"1000.00\",\n  \"percent\": \"15\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "logistics · HTTP 200",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/logistics/calculate",
+            "description": "HTTP 200 на синтетическом стенде. Случай logistics. Параметры и ожидаемый ответ приведены в комплекте.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "price-calculator · HTTP 200",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/prices/calculate",
+            "description": "HTTP 200 на синтетическом стенде. Случай price-calculator. Параметры и ожидаемый ответ приведены в комплекте.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"values\": {\n    \"seller_price\": \"1000\",\n    \"spp_percent\": \"10\",\n    \"wallet_percent\": \"5\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "roi · HTTP 200",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/calculator/roi",
+            "description": "HTTP 200 на синтетическом стенде. Случай roi. Параметры и ожидаемый ответ приведены в комплекте.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"values\": {\n    \"seller_price\": \"1000\",\n    \"buyer_price\": \"900\",\n    \"wallet_price\": \"855\",\n    \"purchase\": \"200\",\n    \"fulfillment\": \"10\",\n    \"buyout_percent\": \"85\",\n    \"commission_amount\": \"150\",\n    \"logistics_amount\": \"80\",\n    \"storage_amount\": \"0\",\n    \"advertising_amount\": \"0\",\n    \"acquiring_amount\": \"0\",\n    \"team_amount\": \"0\",\n    \"unallocated_amount\": \"0\",\n    \"vat_amount\": \"0\",\n    \"usn_amount\": \"0\",\n    \"advertising_manual\": true,\n    \"acquiring_percent\": \"0\",\n    \"team_percent\": \"0\",\n    \"unallocated_percent\": \"0\",\n    \"vat_percent\": \"0\",\n    \"usn_percent\": \"0\"\n  },\n  \"prices\": {\n    \"values\": {\n      \"base_price\": \"1000\",\n      \"seller_price\": \"1000\",\n      \"spp_percent\": \"10\",\n      \"wallet_percent\": \"5\",\n      \"commission_percent\": \"15\",\n      \"commission_mode\": \"manual\",\n      \"regular_commission_percent\": \"15\"\n    }\n  },\n  \"roi\": 25\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "target-calculator · HTTP 200",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/calculator/target",
+            "description": "HTTP 200 на синтетическом стенде. Случай target-calculator. Параметры и ожидаемый ответ приведены в комплекте.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"values\": {\n    \"seller_price\": \"1000\",\n    \"buyer_price\": \"900\",\n    \"wallet_price\": \"855\",\n    \"purchase\": \"200\",\n    \"fulfillment\": \"10\",\n    \"buyout_percent\": \"85\",\n    \"commission_amount\": \"150\",\n    \"logistics_amount\": \"80\",\n    \"storage_amount\": \"0\",\n    \"advertising_amount\": \"0\",\n    \"acquiring_amount\": \"0\",\n    \"team_amount\": \"0\",\n    \"unallocated_amount\": \"0\",\n    \"vat_amount\": \"0\",\n    \"usn_amount\": \"0\",\n    \"advertising_manual\": true,\n    \"acquiring_percent\": \"0\",\n    \"team_percent\": \"0\",\n    \"unallocated_percent\": \"0\",\n    \"vat_percent\": \"0\",\n    \"usn_percent\": \"0\"\n  },\n  \"prices\": {\n    \"values\": {\n      \"base_price\": \"1000\",\n      \"seller_price\": \"1000\",\n      \"spp_percent\": \"10\",\n      \"wallet_percent\": \"5\",\n      \"commission_percent\": \"15\",\n      \"commission_mode\": \"manual\",\n      \"regular_commission_percent\": \"15\"\n    }\n  },\n  \"target\": \"roi\",\n  \"value\": 25\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "promotion-calculator · HTTP 200",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/promotions/calculate",
+            "description": "HTTP 200 на синтетическом стенде. Случай promotion-calculator. Параметры и ожидаемый ответ приведены в комплекте.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"product\": {\n    \"id\": 1230\n  },\n  \"currency\": \"RUB\",\n  \"values\": {},\n  \"prices\": {\n    \"values\": {}\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "promotion-table · HTTP 200",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/promotions/table",
+            "description": "HTTP 200 на синтетическом стенде. Случай promotion-table. Параметры и ожидаемый ответ приведены в комплекте.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [],\n  \"currency\": \"RUB\",\n  \"values\": {},\n  \"prices\": {\n    \"values\": {}\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "06. Аналитика и комментарии",
+      "item": [
+        {
+          "name": "analytics-analyzer · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/analytics/ozon/analyzer?week={{week}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай analytics-analyzer. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "analytics-ephemerides · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/analytics/ozon/ephemerides?week={{week}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай analytics-ephemerides. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "analytics-sales · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/analytics/ozon/sales-api?date_from={{date_from}}&date_to={{date_to}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай analytics-sales. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "analytics-comments · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/analytics/ozon/ephemerides/comments?week={{week}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай analytics-comments. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "comment-revisions · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/analytics/ozon/ephemerides/comments/revisions?store={{store}}&article={{article}}&week={{week}}&kind=competitor",
+            "description": "HTTP 200 на синтетическом стенде. Случай comment-revisions. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "forecast · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/analytics/ozon/settings/{{store}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай forecast. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "product-comments-read · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/product-comments/{{marketplace}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай product-comments-read. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "07. Только тестовый стенд — записи",
+      "item": [
+        {
+          "name": "chart-settings-save · HTTP 200",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{write_base_url}}/api/unit-economics-1c/ozon/history/settings",
+            "description": "HTTP 200 на синтетическом стенде. Случай chart-settings-save. Только отдельный локальный стенд. Проверьте версии и идентификаторы до отправки.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"order\": [\n    \"orders_count\",\n    \"stock_units\"\n  ],\n  \"visible\": [\n    \"orders_count\"\n  ],\n  \"enabled\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "chart-settings-invalid · HTTP 422",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{write_base_url}}/api/unit-economics-1c/ozon/history/settings",
+            "description": "HTTP 422 на синтетическом стенде. Случай chart-settings-invalid. Только отдельный локальный стенд. Проверьте версии и идентификаторы до отправки.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"order\": [\n    \"orders_count\",\n    \"stock_units\"\n  ],\n  \"visible\": [\n    \"sales_units\"\n  ],\n  \"enabled\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "target-save · HTTP 200",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{write_base_url}}/api/unit-economics-1c/ozon/reports/target-price/{{store}}/targets",
+            "description": "HTTP 200 на синтетическом стенде. Случай target-save. Только отдельный локальный стенд. Проверьте версии и идентификаторы до отправки.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"article\": \"{{article}}\",\n  \"target_roi_percent\": 34\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "target-conflict · HTTP 409",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{write_base_url}}/api/unit-economics-1c/ozon/reports/target-price/{{store}}/targets",
+            "description": "HTTP 409 на синтетическом стенде. Случай target-conflict. Только отдельный локальный стенд. Проверьте версии и идентификаторы до отправки.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"article\": \"{{article}}\",\n  \"target_roi_percent\": 40\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "target-reset · HTTP 200",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{write_base_url}}/api/unit-economics-1c/ozon/reports/target-price/{{store}}/targets?article={{article}}&revision={{target_revision}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай target-reset. Только отдельный локальный стенд. Проверьте версии и идентификаторы до отправки."
+          },
+          "response": []
+        },
+        {
+          "name": "target-cabinet-save · HTTP 200",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{write_base_url}}/api/unit-economics-1c/ozon/reports/target-price/settings/{{store}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай target-cabinet-save. Только отдельный локальный стенд. Проверьте версии и идентификаторы до отправки.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"revision\": {{cabinet_revision}},\n  \"target_drr_percent\": 6,\n  \"target_roi_percent\": 25.0,\n  \"target_roi_by_code\": {\n    \"A\": 20.0,\n    \"B\": 30.0,\n    \"C\": 50.0,\n    \"D\": 0.0,\n    \"F\": 50.0,\n    \"NEW\": 50.0,\n    \"U\": 20.0\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "cabinet-save · HTTP 200",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{write_base_url}}/api/unit-economics-1c/ozon/cabinets/{{store}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай cabinet-save. Только отдельный локальный стенд. Проверьте версии и идентификаторы до отправки.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"revision\": {{cabinet_revision}},\n  \"expenses\": {\n    \"acquiring_percent\": 1.1,\n    \"unallocated_percent\": 3.0,\n    \"vat_percent\": 5.0,\n    \"usn_percent\": 2.0\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "cabinet-conflict · HTTP 409",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{write_base_url}}/api/unit-economics-1c/ozon/cabinets/{{store}}",
+            "description": "HTTP 409 на синтетическом стенде. Случай cabinet-conflict. Только отдельный локальный стенд. Проверьте версии и идентификаторы до отправки.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"revision\": {{cabinet_revision}},\n  \"expenses\": {\n    \"acquiring_percent\": 1.1,\n    \"unallocated_percent\": 3.0,\n    \"vat_percent\": 5.0,\n    \"usn_percent\": 2.0\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "cabinet-no-section · HTTP 422",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{write_base_url}}/api/unit-economics-1c/ozon/cabinets/{{store}}",
+            "description": "HTTP 422 на синтетическом стенде. Случай cabinet-no-section. Только отдельный локальный стенд. Проверьте версии и идентификаторы до отправки.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"revision\": 2\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "promotion-settings-save · HTTP 200",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{write_base_url}}/api/unit-economics-1c/ozon/promotions/settings",
+            "description": "HTTP 200 на синтетическом стенде. Случай promotion-settings-save. Только отдельный локальный стенд. Проверьте версии и идентификаторы до отправки.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"revision\": {{boost_revision}},\n  \"values\": {\n    \"minimum_percent\": null,\n    \"maximum_percent\": null,\n    \"static_percent\": null\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "analytics-comment-save · HTTP 200",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{write_base_url}}/api/analytics/ozon/ephemerides/comments",
+            "description": "HTTP 200 на синтетическом стенде. Случай analytics-comment-save. Только отдельный локальный стенд. Проверьте версии и идентификаторы до отправки.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"store\": \"{{store}}\",\n  \"article\": \"{{article}}\",\n  \"week\": \"{{week}}\",\n  \"kind\": \"competitor\",\n  \"text\": \"Тестовый комментарий\",\n  \"version\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "analytics-comment-conflict · HTTP 409",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{write_base_url}}/api/analytics/ozon/ephemerides/comments",
+            "description": "HTTP 409 на синтетическом стенде. Случай analytics-comment-conflict. Только отдельный локальный стенд. Проверьте версии и идентификаторы до отправки.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"store\": \"{{store}}\",\n  \"article\": \"{{article}}\",\n  \"week\": \"{{week}}\",\n  \"kind\": \"competitor\",\n  \"text\": \"Устаревшая версия\",\n  \"version\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "forecast-save · HTTP 200",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{write_base_url}}/api/analytics/ozon/settings/{{store}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай forecast-save. Только отдельный локальный стенд. Проверьте версии и идентификаторы до отправки.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"hourly_d_coefficients\": [\n    {\n      \"hour\": 0,\n      \"value\": null\n    },\n    {\n      \"hour\": 1,\n      \"value\": null\n    },\n    {\n      \"hour\": 2,\n      \"value\": null\n    },\n    {\n      \"hour\": 3,\n      \"value\": null\n    },\n    {\n      \"hour\": 4,\n      \"value\": null\n    },\n    {\n      \"hour\": 5,\n      \"value\": null\n    },\n    {\n      \"hour\": 6,\n      \"value\": null\n    },\n    {\n      \"hour\": 7,\n      \"value\": null\n    },\n    {\n      \"hour\": 8,\n      \"value\": null\n    },\n    {\n      \"hour\": 9,\n      \"value\": null\n    },\n    {\n      \"hour\": 10,\n      \"value\": null\n    },\n    {\n      \"hour\": 11,\n      \"value\": null\n    },\n    {\n      \"hour\": 12,\n      \"value\": null\n    },\n    {\n      \"hour\": 13,\n      \"value\": null\n    },\n    {\n      \"hour\": 14,\n      \"value\": null\n    },\n    {\n      \"hour\": 15,\n      \"value\": null\n    },\n    {\n      \"hour\": 16,\n      \"value\": null\n    },\n    {\n      \"hour\": 17,\n      \"value\": null\n    },\n    {\n      \"hour\": 18,\n      \"value\": null\n    },\n    {\n      \"hour\": 19,\n      \"value\": null\n    },\n    {\n      \"hour\": 20,\n      \"value\": null\n    },\n    {\n      \"hour\": 21,\n      \"value\": null\n    },\n    {\n      \"hour\": 22,\n      \"value\": null\n    },\n    {\n      \"hour\": 23,\n      \"value\": null\n    }\n  ],\n  \"revision\": {{cabinet_revision}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "note-create · HTTP 200",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{write_base_url}}/api/analytics/ozon/analyzer/notes",
+            "description": "HTTP 200 на синтетическом стенде. Случай note-create. Только отдельный локальный стенд. Проверьте версии и идентификаторы до отправки.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"store\": \"{{store}}\",\n  \"article\": \"{{article}}\",\n  \"day\": \"{{today}}\",\n  \"note\": \"Тестовая заметка\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "note-edit · HTTP 200",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{write_base_url}}/api/analytics/ozon/analyzer/notes/{{note_id}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай note-edit. Только отдельный локальный стенд. Проверьте версии и идентификаторы до отправки.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"Новая тестовая заметка\",\n  \"previous_note\": \"Тестовая заметка\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "product-comment-save · HTTP 200",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{write_base_url}}/api/unit-economics-1c/product-comments/{{marketplace}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай product-comment-save. Только отдельный локальный стенд. Проверьте версии и идентификаторы до отправки.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"store_slug\": \"{{store}}\",\n  \"article\": \"{{article}}\",\n  \"text\": \"Комментарий тестового товара\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "product-comment-import · HTTP 200",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{write_base_url}}/api/unit-economics-1c/product-comments/{{marketplace}}/import",
+            "description": "HTTP 200 на синтетическом стенде. Случай product-comment-import. Только отдельный локальный стенд. Проверьте версии и идентификаторы до отправки.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"comments\": [\n    {\n      \"store_slug\": \"trusthome\",\n      \"article\": \"partial\",\n      \"text\": \"Тестовый импорт\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "08. Только тестовый стенд — операции цены",
+      "item": [
+        {
+          "name": "price-negotiation-406 · HTTP 406",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Encoding",
+                "value": "*;q=0"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{write_base_url}}/api/unit-economics-1c/ozon/prices/preview",
+            "description": "HTTP 406 на синтетическом стенде. Случай price-negotiation-406. Только отдельный локальный стенд. Проверьте версии и идентификаторы до отправки.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"store\": \"{{store}}\",\n  \"article\": \"{{article}}\",\n  \"target_field\": \"seller_price\",\n  \"target_price\": \"950.00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "price-preview · HTTP 200",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{write_base_url}}/api/unit-economics-1c/ozon/prices/preview",
+            "description": "HTTP 200 на синтетическом стенде. Случай price-preview. Только отдельный локальный стенд. Проверьте версии и идентификаторы до отправки.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"store\": \"{{store}}\",\n  \"article\": \"{{article}}\",\n  \"target_field\": \"seller_price\",\n  \"target_price\": \"950.00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "price-confirm-mock · HTTP 200",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{write_base_url}}/api/unit-economics-1c/ozon/prices/{{operation_id}}/confirm?store={{store}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай price-confirm-mock. Только отдельный локальный стенд. Проверьте версии и идентификаторы до отправки.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"confirmed\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "price-confirm-same-id · HTTP 200",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{write_base_url}}/api/unit-economics-1c/ozon/prices/{{operation_id}}/confirm?store={{store}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай price-confirm-same-id. Только отдельный локальный стенд. Проверьте версии и идентификаторы до отправки.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"confirmed\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "price-check-mock · HTTP 200",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{write_base_url}}/api/unit-economics-1c/ozon/prices/{{operation_id}}/check?store={{store}}",
+            "description": "HTTP 200 на синтетическом стенде. Случай price-check-mock. Только отдельный локальный стенд. Проверьте версии и идентификаторы до отправки."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "09. Ошибки и совместимость",
+      "item": [
+        {
+          "name": "public-no-session · HTTP 401",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/products",
+            "description": "HTTP 401 на синтетическом стенде. Случай public-no-session. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "html-no-session · HTTP 303",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "text/html"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/products",
+            "description": "HTTP 303 на синтетическом стенде. Случай html-no-session. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "ui-wrong-host · HTTP 404",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/auth/session",
+            "description": "HTTP 404 на синтетическом стенде. Случай ui-wrong-host. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "ui-no-session · HTTP 401",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Host",
+                "value": "{{ui_host}}"
+              },
+              {
+                "key": "Origin",
+                "value": "http://localhost:5189"
+              }
+            ],
+            "url": "{{base_url}}/api/auth/session",
+            "description": "HTTP 401 на синтетическом стенде. Случай ui-no-session. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "ui-wrong-origin · HTTP 403",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Host",
+                "value": "{{ui_host}}"
+              },
+              {
+                "key": "Origin",
+                "value": "http://example.invalid"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/auth/login",
+            "description": "HTTP 403 на синтетическом стенде. Случай ui-wrong-origin. Параметры и ожидаемый ответ приведены в комплекте.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"login\": \"{{test_username}}\",\n  \"password\": \"{{test_password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "ui-invalid-body · HTTP 422",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Host",
+                "value": "{{ui_host}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{ui_origin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/auth/login",
+            "description": "HTTP 422 на синтетическом стенде. Случай ui-invalid-body. Параметры и ожидаемый ответ приведены в комплекте.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"login\": \"{{test_username}}\",\n  \"password\": \"{{test_password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "ui-cookie-only-ozon · HTTP 401",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/products",
+            "description": "HTTP 401 на синтетическом стенде. Случай ui-cookie-only-ozon. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "ui-session-after-logout · HTTP 401",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Host",
+                "value": "{{ui_host}}"
+              },
+              {
+                "key": "Origin",
+                "value": "http://localhost:5189"
+              }
+            ],
+            "url": "{{base_url}}/api/auth/session",
+            "description": "HTTP 401 на синтетическом стенде. Случай ui-session-after-logout. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "legacy-invalid-login · HTTP 401",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              }
+            ],
+            "url": "{{base_url}}/login",
+            "description": "HTTP 401 на синтетическом стенде. Случай legacy-invalid-login. Параметры и ожидаемый ответ приведены в комплекте.",
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "login",
+                  "value": "{{test_username}}",
+                  "type": "text"
+                },
+                {
+                  "key": "password",
+                  "value": "deliberately-invalid-fixture-password",
+                  "type": "text"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "legacy-templates · HTTP 200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/ui/templates?modules=common%2Fui",
+            "description": "HTTP 200 на синтетическом стенде. Случай legacy-templates. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "legacy-cross-origin-cors · HTTP 405",
+          "request": {
+            "method": "OPTIONS",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "http://example.invalid"
+              },
+              {
+                "key": "Access-Control-Request-Method",
+                "value": "GET"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/products",
+            "description": "HTTP 405 на синтетическом стенде. Случай legacy-cross-origin-cors. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "list-unpaired-date · HTTP 422",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/products?date_from={{date_from}}",
+            "description": "HTTP 422 на синтетическом стенде. Случай list-unpaired-date. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "list-reversed-dates · HTTP 422",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/products?date_from=2026-12-02&date_to=2026-11-26",
+            "description": "HTTP 422 на синтетическом стенде. Случай list-reversed-dates. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "list-wide-period · HTTP 422",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/products?date_from=2025-12-01&date_to={{date_to}}",
+            "description": "HTTP 422 на синтетическом стенде. Случай list-wide-period. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "list-unknown-filter · HTTP 422",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/products?store={{store}}&page=2",
+            "description": "HTTP 422 на синтетическом стенде. Случай list-unknown-filter. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "unknown-store · HTTP 403",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/products?store=outside-fixture",
+            "description": "HTTP 403 на синтетическом стенде. Случай unknown-store. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "product-detail-without-store · HTTP 403",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon?article={{article}}",
+            "description": "HTTP 403 на синтетическом стенде. Случай product-detail-without-store. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "product-detail-missing · HTTP 404",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon?store={{store}}&article=unknown",
+            "description": "HTTP 404 на синтетическом стенде. Случай product-detail-missing. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "warehouses-missing · HTTP 404",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/warehouses?store={{store}}&article=missing",
+            "description": "HTTP 404 на синтетическом стенде. Случай warehouses-missing. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "history-invalid-days · HTTP 422",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/history?store={{store}}&article={{article}}&days=9",
+            "description": "HTTP 422 на синтетическом стенде. Случай history-invalid-days. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "category-upstream-denied · HTTP 502",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/category?store=rimili&article=probe",
+            "description": "HTTP 502 на синтетическом стенде. Случай category-upstream-denied. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        },
+        {
+          "name": "calculator-empty · HTTP 422",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/calculator/calculate",
+            "description": "HTTP 422 на синтетическом стенде. Случай calculator-empty. Параметры и ожидаемый ответ приведены в комплекте.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "roi-incomplete · HTTP 422",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/calculator/roi",
+            "description": "HTTP 422 на синтетическом стенде. Случай roi-incomplete. Параметры и ожидаемый ответ приведены в комплекте.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"values\": {},\n  \"prices\": {\n    \"values\": {}\n  },\n  \"roi\": 25\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "legacy-logout-api · HTTP 401",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/unit-economics-1c/ozon/products",
+            "description": "HTTP 401 на синтетическом стенде. Случай legacy-logout-api. Параметры и ожидаемый ответ приведены в комплекте."
+          },
+          "response": []
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8000",
+      "type": "string"
+    },
+    {
+      "key": "write_base_url",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "test_username",
+      "value": "stage19-fixture",
+      "type": "string"
+    },
+    {
+      "key": "test_password",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "ui_host",
+      "value": "localhost:5189",
+      "type": "string"
+    },
+    {
+      "key": "ui_origin",
+      "value": "http://localhost:5189",
+      "type": "string"
+    },
+    {
+      "key": "store",
+      "value": "trusthome",
+      "type": "string"
+    },
+    {
+      "key": "second_store",
+      "value": "tris",
+      "type": "string"
+    },
+    {
+      "key": "article",
+      "value": "one",
+      "type": "string"
+    },
+    {
+      "key": "date_from",
+      "value": "2026-11-26",
+      "type": "string"
+    },
+    {
+      "key": "date_to",
+      "value": "2026-12-02",
+      "type": "string"
+    },
+    {
+      "key": "week",
+      "value": "2026-11-30",
+      "type": "string"
+    },
+    {
+      "key": "today",
+      "value": "2026-12-03",
+      "type": "string"
+    },
+    {
+      "key": "operation_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "note_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "marketplace",
+      "value": "OZON",
+      "type": "string"
+    },
+    {
+      "key": "cabinet_revision",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "target_revision",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "boost_revision",
+      "value": "",
+      "type": "string"
+    }
+  ]
+}

@@ -1,13 +1,19 @@
+from collections import defaultdict
+from collections.abc import Sequence
 from datetime import date
+from typing import cast
 
-from sqlalchemy import Table, func, select
+from sqlalchemy import Table, and_, func, or_, select
+from sqlalchemy.engine import Row
 from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.sql.elements import ColumnElement
 
 from app.core.constants import OZON_CALENDAR, OZON_MARGIN, Marketplace
+from app.core.request_profile import stage
 from app.dto.ozon_advertising import AdvertisingPeriod
 from app.dto.ozon_calendar import (
     OzonCalendarJournal,
+    OzonCalendarJournals,
     OzonCalendarKey,
     OzonCalendarProduct,
     OzonCalendarProductSource,
@@ -133,31 +139,47 @@ class OzonCalendarRepository:
             ),
         )
 
-    async def apply(self, snapshots: tuple[OzonMarginSnapshot, ...]) -> tuple[OzonMarginSnapshot, ...]:
-        if not snapshots:
-            return snapshots
+    async def read_journals(self, *groups: tuple[OzonMarginSnapshot, ...]) -> OzonCalendarJournals:
+        scopes: dict[tuple[date, date, str | None], set[str]] = defaultdict(set)
+        keys: set[tuple[str, str, str]] = set()
+        for snapshots in groups:
+            by_store: dict[str, list[OzonMarginSnapshot]] = defaultdict(list)
+            for item in snapshots:
+                by_store[item.store_slug].append(item)
+                keys.add((item.store_slug, item.article, item.day.isoformat()))
+            for store, items in by_store.items():
+                days = tuple(item.day for item in items)
+                first_article = items[0].article
+                article = first_article if all(item.article == first_article for item in items) else None
+                scopes[min(days), max(days), article].add(store)
+        if not scopes:
+            return {}
         table = records_table()
-        async with self.database.transaction() as connection:
-            journals = {
-                (value.source.store_slug, value.source.article, value.source.day): value
-                for payload in await connection.scalars(
-                    select(table.c.payload_json).where(
-                        table.c.marketplace == Marketplace.OZON,
-                        table.c.store_slug.in_(tuple({item.store_slug for item in snapshots})),
-                        table.c.day.between(
-                            min(item.day for item in snapshots).isoformat(),
-                            max(item.day for item in snapshots).isoformat(),
-                        ),
+        statement = select(table.c.store_slug, table.c.article, table.c.day, table.c.payload_json).where(
+            table.c.marketplace == Marketplace.OZON,
+            or_(
+                *(
+                    and_(
+                        table.c.store_slug.in_(tuple(sorted(stores))),
+                        table.c.day.between(start.isoformat(), end.isoformat()),
+                        *((table.c.article == article,) if article is not None else ()),
                     )
+                    for (start, end, article), stores in scopes.items()
                 )
-                for value in (OzonCalendarJournal.model_validate_json(payload),)
-            }
-        return tuple(
-            ozon_calendar.effective(journal.model_copy(update={"source": item}))
-            if (journal := journals.get((item.store_slug, item.article, item.day)))
-            else item
-            for item in snapshots
+            ),
         )
+        async with self.database.transaction() as connection:
+            rows = cast("Sequence[Row[str, str, str, str]]", (await connection.execute(statement)).all())
+        with stage("margin.journals.decode"):
+            journals: dict[tuple[str, str, date], OzonCalendarJournal] = {}
+            for store_slug, product, iso_day, payload in rows:
+                if (store_slug, product, iso_day) in keys:
+                    journal = OzonCalendarJournal.model_validate_json(payload)
+                    journals[store_slug, product, date.fromisoformat(iso_day)] = journal
+        return journals
+
+    async def apply(self, snapshots: tuple[OzonMarginSnapshot, ...]) -> tuple[OzonMarginSnapshot, ...]:
+        return ozon_calendar.apply_journals(snapshots, await self.read_journals(snapshots))
 
     @staticmethod
     async def observe(connection: AsyncConnection, snapshot: OzonMarginSnapshot) -> None:

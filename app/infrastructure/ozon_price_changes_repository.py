@@ -5,13 +5,8 @@ from sqlalchemy import case, delete, func, insert, select, update
 
 from app.core.constants import OZON_PRICE_CHANGE_PENDING, OZON_PRICE_CHANGES, OzonPriceChangeState
 from app.dto.ozon_price_changes import OzonPriceChangeOperation
-from app.dto.ozon_promotion_entry import OzonEntryOperation
 from app.infrastructure.async_database import AsyncDatabase, table_for, upsert
-from app.infrastructure.ozon_price_changes_orm import OzonPriceChangeRecord
-from app.infrastructure.ozon_promotion_entry_orm import (
-    OzonPromotionEntryRecord,
-    OzonPromotionEntryReservation,
-)
+from app.infrastructure.ozon_price_changes_orm import OzonPriceChangeRecord, OzonPriceChangeReservation
 
 
 class OzonPriceChangeRepository:
@@ -61,7 +56,7 @@ class OzonPriceChangeRepository:
 
     async def save(self, operation: OzonPriceChangeOperation, *, release: bool = False) -> None:
         table = table_for(OzonPriceChangeRecord)
-        reservations = table_for(OzonPromotionEntryReservation)
+        reservations = table_for(OzonPriceChangeReservation)
         async with self.database.transaction(write=True) as connection:
             await connection.execute(
                 update(table)
@@ -79,7 +74,7 @@ class OzonPriceChangeRepository:
 
     async def claim(self, operation: OzonPriceChangeOperation) -> bool:
         table = table_for(OzonPriceChangeRecord)
-        reservations = table_for(OzonPromotionEntryReservation)
+        reservations = table_for(OzonPriceChangeReservation)
         async with self.database.transaction(write=True) as connection:
             await connection.execute(
                 upsert(
@@ -115,7 +110,6 @@ class OzonPriceChangeRepository:
 
     async def attempts(self, store: str, article: str, since: datetime) -> int:
         table = table_for(OzonPriceChangeRecord)
-        entries = table_for(OzonPromotionEntryRecord)
         async with self.database.transaction() as connection:
             count = await connection.scalar(
                 select(func.count())
@@ -126,14 +120,4 @@ class OzonPriceChangeRepository:
                     table.c.sent_at >= since.isoformat(),
                 )
             )
-            rows = await connection.scalars(
-                select(entries.c.payload).where(
-                    entries.c.store_slug == store,
-                    entries.c.article == article,
-                    entries.c.created_at >= since.isoformat(),
-                )
-            )
-            promotions = tuple(OzonEntryOperation.model_validate_json(value) for value in rows)
-        return int(count or 0) + sum(
-            item.sent_at is not None and item.sent_at >= since for item in promotions
-        )
+        return int(count or 0)

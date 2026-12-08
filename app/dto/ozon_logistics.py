@@ -203,6 +203,7 @@ class LogisticsSnapshot(DtoModel):
     received_units: int
     returned_units: int
     retained_units: int
+    confirmed_units: int | None = None
     cancelled_units: int
     pending_paid_units: int
     unpaid_units: int
@@ -218,6 +219,7 @@ class LogisticsData(DtoModel):
 
 
 class LogisticsStoreSnapshot(DtoModel):
+    handed_off_cancellations: tuple[str, ...] = ()
     store_slug: str
     period: LogisticsPeriod
     observed_at: datetime

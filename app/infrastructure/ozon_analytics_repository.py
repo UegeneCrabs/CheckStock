@@ -73,8 +73,9 @@ from app.dto.ozon_economics import OzonConfirmedDay, OzonProductsQuery, OzonTurn
 from app.infrastructure.async_advertising_repository import AsyncAdvertisingRepository
 from app.infrastructure.async_database import AsyncDatabase, table_for, upsert
 from app.infrastructure.async_prices_repository import stored_price_values
-from app.infrastructure.async_turnover_repository import AsyncTurnoverRepository
+from app.infrastructure.async_turnover_repository import AsyncTurnoverRepository, OzonTurnoverSource
 from app.infrastructure.economics_coverage_orm import economics_source_days, ozon_order_days
+from app.infrastructure.inbound_read_repository import InboundReadRepository
 from app.infrastructure.orm import (
     AnalyzerDailyNoteRecord,
     FulfillmentStockRecord,
@@ -107,13 +108,23 @@ Payload = TypeVar("Payload", bound=DtoModel)
 
 
 class OzonAnalyticsRepository:
-    def __init__(self, database: AsyncDatabase, *, clock: Callable[[], datetime] = lambda: datetime.now(UTC)):
+    def __init__(
+        self,
+        database: AsyncDatabase,
+        *,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        inbound: InboundReadRepository | None = None,
+    ):
         self.database = database
+        self.inbound = inbound
         self.clock = clock
 
     async def forecast_settings(self, store: str) -> OzonAnalyticsForecastSettings:
         record = (await OzonCabinetRepository(self.database).settings((store,)))[0]
-        return OzonAnalyticsForecastSettings(**record.values.forecast.model_dump(), revision=record.revision)
+        return OzonAnalyticsForecastSettings(
+            hourly_d_coefficients=record.values.forecast.hourly_d_coefficients,
+            revision=record.revision,
+        )
 
     async def save_forecast(
         self, store: str, change: OzonAnalyticsForecastSettings, author: OzonAnalyticsAuthor, now: datetime
@@ -132,7 +143,10 @@ class OzonAnalyticsRepository:
             )
         except OzonCabinetConflict as error:
             raise OzonAnalyticsConflict() from error
-        return OzonAnalyticsForecastSettings(**record.values.forecast.model_dump(), revision=record.revision)
+        return OzonAnalyticsForecastSettings(
+            hourly_d_coefficients=record.values.forecast.hourly_d_coefficients,
+            revision=record.revision,
+        )
 
     @staticmethod
     async def _require_product(connection: AsyncConnection, store: str, article: str) -> None:
@@ -220,10 +234,20 @@ class OzonAnalyticsRepository:
         stock_start = today - timedelta(days=today.weekday() + OZON_ANALYTICS.week_days)
         expanded_start = start - timedelta(days=OZON_ANALYTICS.week_days)
         expanded_end = min(today, end)
-        current = await OzonEconomicsRepository(self.database).products(
-            OzonProductsQuery(stores=stores, period_from=today, period_to=today),
+        economics = OzonEconomicsRepository(self.database, inbound=self.inbound)
+        current_query = OzonProductsQuery(stores=stores, period_from=today, period_to=today)
+        selected = OzonProductsQuery(stores=stores, period_from=expanded_start, period_to=expanded_end)
+        stock = OzonProductsQuery(stores=stores, period_from=stock_start, period_to=today)
+        expanded = economics.turnover_query(current_query, today)
+        source = await self._window_source(expanded, selected, today)
+        cabinets = await OzonCabinetRepository(self.database).settings(stores)
+        current = await economics.products(
+            current_query,
             today - timedelta(days=1),
             True,
+            today=today,
+            turnover_source=source,
+            cabinet_settings=cabinets,
         )
         prices = table_for(OzonPriceDailyRecord)
         async with self.database.transaction() as connection:
@@ -248,8 +272,9 @@ class OzonAnalyticsRepository:
             catalog=await self.catalog(stores),
             current=current.products,
             turnover=await self._turnover_windows(
-                OzonProductsQuery(stores=stores, period_from=expanded_start, period_to=expanded_end),
-                OzonProductsQuery(stores=stores, period_from=stock_start, period_to=today),
+                selected,
+                stock,
+                source=source,
             ),
             advertising=await AsyncAdvertisingRepository(self.database).overlapping(
                 stores, AdvertisingPeriod(start=expanded_start, end=expanded_end)
@@ -257,7 +282,7 @@ class OzonAnalyticsRepository:
             advertising_configured=frozenset(
                 store for store in stores if tokens.has_performance_credentials(store)
             ),
-            cabinets=await OzonCabinetRepository(self.database).settings(stores),
+            cabinets=cabinets,
             buyouts=await self._payloads(
                 table_for(OzonBuyoutDailyRecord), OzonBuyoutSnapshot, stores, expanded_start, expanded_end
             ),
@@ -364,15 +389,38 @@ class OzonAnalyticsRepository:
             last_day=date.fromisoformat(bounds.last) if bounds and bounds.last else None,
         )
 
+    async def _window_source(
+        self, primary: OzonProductsQuery, other: OzonProductsQuery, today: date
+    ) -> OzonTurnoverSource:
+        if max(primary.period_from, other.period_from) <= min(primary.period_to, other.period_to):
+            primary = primary.model_copy(
+                update={
+                    "period_from": min(primary.period_from, other.period_from),
+                    "period_to": max(primary.period_to, other.period_to),
+                }
+            )
+        return await AsyncTurnoverRepository(self.database).read(primary, today=today)
+
     async def _turnover_windows(
-        self, selected: OzonProductsQuery, current: OzonProductsQuery
+        self,
+        selected: OzonProductsQuery,
+        current: OzonProductsQuery,
+        *,
+        source: OzonTurnoverSource | None = None,
     ) -> OzonTurnoverData:
-        repository = AsyncTurnoverRepository(self.database)
-        first = await repository.load(selected)
+        if source is None:
+            source = await self._window_source(current, selected, current.period_to)
+        first = (
+            source.view(selected)
+            if source.covers(selected)
+            else await AsyncTurnoverRepository(self.database).load(
+                selected, order_states=source.order_states, today=source.today
+            )
+        )
         second = (
             first
             if selected.period_from <= current.period_from and selected.period_to >= current.period_to
-            else await repository.load(current)
+            else source.view(current)
         )
         keys = set(first.products) | set(second.products)
         stores = selected.stores
@@ -831,6 +879,22 @@ class OzonAnalyticsRepository:
                     next_retry_at=datetime.fromisoformat(attempts[0])
                     + timedelta(seconds=OZON_ANALYTICS.budget_window_seconds),
                 )
+            normal_limit = OZON_ANALYTICS.daily_attempt_budget - OZON_ANALYTICS.run_attempt_budget
+            if run.queue != OZON_ANALYTICS.morning_queue and len(attempts) >= normal_limit:
+                local = now.astimezone(TIME.moscow_timezone)
+                morning = local.replace(
+                    hour=OZON_ANALYTICS.funnel_morning_hour, minute=0, second=0, microsecond=0
+                )
+                if morning <= local:
+                    morning += timedelta(days=1)
+                release = datetime.fromisoformat(attempts[len(attempts) - normal_limit]) + timedelta(
+                    seconds=OZON_ANALYTICS.budget_window_seconds
+                )
+                return OzonAnalyticsReservation(
+                    allowed=False,
+                    reason=OzonAnalyticsReason.QUOTA_DEFERRED,
+                    next_retry_at=min(release, morning.astimezone(UTC)),
+                )
             runs = table_for(OzonAnalyticsFunnelRunRecord)
             count = await connection.scalar(
                 update(runs)
@@ -978,9 +1042,15 @@ class OzonAnalyticsRepository:
                         OzonAnalyticsFunnelValue.model_validate(row)
                         for row in (
                             await connection.execute(
-                                select(staging.c.sku, staging.c.article, staging.c.carts).where(
-                                    staging.c.generation == run.generation
-                                )
+                                select(
+                                    staging.c.sku,
+                                    staging.c.article,
+                                    staging.c.carts,
+                                    staging.c.card_views,
+                                    staging.c.total_views,
+                                    staging.c.search_position,
+                                    staging.c.cart_conversion,
+                                ).where(staging.c.generation == run.generation)
                             )
                         ).mappings()
                     )
@@ -1034,9 +1104,15 @@ class OzonAnalyticsRepository:
                     OzonAnalyticsFunnelValue.model_validate(row)
                     for row in (
                         await connection.execute(
-                            select(staging.c.sku, staging.c.article, staging.c.carts).where(
-                                staging.c.generation == run.generation
-                            )
+                            select(
+                                staging.c.sku,
+                                staging.c.article,
+                                staging.c.carts,
+                                staging.c.card_views,
+                                staging.c.total_views,
+                                staging.c.search_position,
+                                staging.c.cart_conversion,
+                            ).where(staging.c.generation == run.generation)
                         )
                     ).mappings()
                 )

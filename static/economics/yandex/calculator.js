@@ -361,7 +361,7 @@
                         parameterGroup(
                             'Продажи и реклама',
                             parametersFor(['seller_price', 'buyer_price', 'buyout_percent']) +
-                                parameter('ДРР с выкупом · выбранный период', product.advertising.drr, '%') +
+                                parameter('Общий ДРР · выбранный период', product.advertising.drr, '%') +
                                 parameter('Реклама · выбранный период', product.advertising.spend, ' ₽'),
                         ) +
                         parameterGroup(
@@ -617,8 +617,13 @@
             } else {
                 var weekly = data.calculator_advertising || {};
                 var expected = weekly.orders_count * ratio;
-                advertising = weekly.spend == null || ratio == null ? amount('advertising_per_buyout')
-                    : expected > 0 ? weekly.spend / expected : weekly.spend === 0 ? 0 : null;
+                var salesCost = weekly.delivery_missing || weekly.sales_spend == null ? null
+                    : weekly.boosted_deliveries > 0 ? weekly.sales_spend / weekly.boosted_deliveries
+                    : weekly.sales_spend === 0 ? 0 : null;
+                var showsCost = weekly.orders_missing || weekly.impression_spend == null ? null
+                    : expected > 0 ? weekly.impression_spend / expected
+                    : weekly.impression_spend === 0 ? 0 : null;
+                advertising = salesCost == null || showsCost == null ? null : salesCost + showsCost;
             }
             var vatRate = amount('vat_percent');
             var vat = buyer == null || vatRate == null ? null : buyer * vatRate / (100 + vatRate);
@@ -687,7 +692,10 @@
                             ? 'ДРР не определён при нулевом выкупе и положительном расходе.'
                             : rub(c.advertising) + ' / (' + n('seller_price') + ' ₽ × ' + n('buyout_percent') + '%) × 100 = ' + n('plan_drr') + '%.',
                 advertising_per_buyout: state.values.advertising_mode === 'weekly'
-                    ? charge(number(weekly.spend) + ' ₽ / (' + number(weekly.orders_count) + ' заказов после отмен × ' + n('buyout_percent') + '%)', v.advertising_per_buyout) + '. За ' + (weekly.period_from || '—') + ' — ' + (weekly.period_to || '—') + ', только дни с заказами и рекламой.'
+                    ? charge('Буст продаж: ' + number(weekly.sales_spend) + ' ₽ / ' + number(weekly.boosted_deliveries)
+                        + ' доставок с бустом. Буст показов: ' + number(weekly.impression_spend) + ' ₽ / ('
+                        + number(weekly.orders_count) + ' заказов после отмен × ' + n('buyout_percent') + '%)',
+                        v.advertising_per_buyout) + '. За ' + (weekly.period_from || '—') + ' — ' + (weekly.period_to || '—') + '.'
                     : 'Расход на один выкуп в сценарии: ' + rub(c.advertising) + '. ' + (v.advertising_basis === 'drr' ? 'Цена продавца × ставка ДРР / 100 × процент выкупа / 100.' : 'Задан вручную; вычитается из прибыли один раз.'),
             };
             container.querySelectorAll('[data-ym-field]').forEach(function (input) {

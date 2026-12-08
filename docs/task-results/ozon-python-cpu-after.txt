@@ -1,0 +1,1289 @@
+SQLite | cProfile | stage 15 | ASGI event loop
+
+=== full_cold_inbound ===
+         8141291 function calls (8133744 primitive calls) in 5.198 seconds
+
+   Ordered by: cumulative time
+   List reduced from 2580 to 40 due to restriction <40>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+1659/1657    0.065    0.000   12.242    0.007 base_events.py:1962(_run_once)
+2432/2430    0.003    0.000    8.051    0.003 events.py:87(_run)
+2450/2439    0.111    0.000    7.326    0.003 {method 'run' of '_contextvars.Context' objects}
+      754    0.004    0.000    3.886    0.005 concurrency.py:177(greenlet_spawn)
+      132    0.000    0.000    3.614    0.027 engine.py:485(close)
+     1657    0.002    0.000    3.111    0.002 windows_events.py:444(select)
+     1657    0.191    0.000    1.883    0.001 windows_events.py:762(_poll)
+  579/578    0.007    0.000    1.682    0.003 loading_cache.py:276(_build)
+      368    0.032    0.000    1.513    0.004 ozon_list_cache.py:196(build)
+     2303    1.040    0.000    1.451    0.001 {built-in method _overlapped.GetQueuedCompletionStatus}
+      345    0.000    0.000    1.269    0.004 ozon_products_report.py:60(load_products)
+      817    0.032    0.000    1.263    0.002 ozon_economics_repository.py:442(<genexpr>)
+      344    0.014    0.000    1.211    0.004 ozon_economics_repository.py:212(products)
+      344    0.001    0.000    1.156    0.003 ozon_economics_repository.py:250(_assemble)
+   141090    0.361    0.000    0.745    0.000 {method 'validate_python' of 'pydantic_core._pydantic_core.SchemaValidator' objects}
+      816    0.020    0.000    0.627    0.001 advertising_normalizer.py:533(breakdowns)
+   129682    0.052    0.000    0.617    0.000 main.py:270(__init__)
+     8976    0.010    0.000    0.595    0.000 advertising_normalizer.py:556(<genexpr>)
+     8230    0.070    0.000    0.583    0.000 advertising_normalizer.py:562(_breakdown)
+     6528    0.008    0.000    0.565    0.000 ozon_margin.py:93(calculate_day)
+     6528    0.062    0.000    0.555    0.000 margin_normalizer.py:46(day_margin)
+     6528    0.005    0.000    0.541    0.000 ozon_economics_repository.py:688(<genexpr>)
+    65840    0.032    0.000    0.419    0.000 advertising_normalizer.py:579(<genexpr>)
+    68558    0.304    0.000    0.348    0.000 ozon_advertising.py:21(parse_money)
+     9450    0.188    0.000    0.348    0.000 main.py:802(model_validate_json)
+   136142    0.316    0.000    0.338    0.000 margin_normalizer.py:12(money)
+ 1098/172    0.005    0.000    0.278    0.002 {method 'switch' of 'greenlet.greenlet' objects}
+       19    0.002    0.000    0.224    0.012 async_storage_repository.py:161(latest)
+        2    0.000    0.000    0.197    0.098 json_representation.py:33(json_bytes)
+        1    0.000    0.000    0.197    0.197 type_adapter.py:599(dump_json)
+        1    0.158    0.158    0.197    0.197 {method 'to_json' of 'pydantic_core._pydantic_core.SchemaSerializer' objects}
+       81    0.000    0.000    0.180    0.002 async_read_models.py:82(read)
+       65    0.000    0.000    0.176    0.003 engine.py:839(run_sync)
+        1    0.000    0.000    0.175    0.175 async_read_models.py:83(load)
+        1    0.000    0.000    0.175    0.175 ozon_economics_repository.py:302(<lambda>)
+     3264    0.070    0.000    0.172    0.000 drr.py:117(metrics)
+    22443    0.029    0.000    0.166    0.000 main.py:410(model_copy)
+     9450    0.141    0.000    0.154    0.000 {method 'validate_json' of 'pydantic_core._pydantic_core.SchemaValidator' objects}
+       14    0.004    0.000    0.144    0.010 bench.py:76(run)
+     1632    0.013    0.000    0.138    0.000 advertising_normalizer.py:412(spend_summary)
+
+
+   Ordered by: cumulative time
+   List reduced from 2580 to 14 due to restriction <'(calculate_day|spend_summary|base_products|breakdown|report_period|weight|size|_compose)'>
+
+Function                                        called...
+                                                    ncalls  tottime  cumtime
+advertising_normalizer.py:533(breakdowns)       ->     816    0.001    0.004  advertising_normalizer.py:46(period_days)
+                                                      8976    0.010    0.595  advertising_normalizer.py:556(<genexpr>)
+                                                       816    0.000    0.000  enum.py:795(__iter__)
+                                                     79919    0.007    0.007  {method 'append' of 'list' objects}
+                                                       816    0.000    0.000  {method 'items' of 'dict' objects}
+                                                       816    0.000    0.000  {method 'values' of 'dict' objects}
+advertising_normalizer.py:562(_breakdown)       ->   53611    0.005    0.005  advertising_normalizer.py:569(<genexpr>)
+                                                     65840    0.032    0.419  advertising_normalizer.py:579(<genexpr>)
+                                                      8230    0.002    0.035  main.py:270(__init__)
+                                                      8230    0.007    0.013  {built-in method builtins.all}
+                                                      8230    0.008    0.013  {built-in method builtins.any}
+                                                      1739    0.000    0.000  {built-in method builtins.iter}
+                                                      1747    0.000    0.000  {built-in method builtins.len}
+                                                      8230    0.013    0.019  {built-in method builtins.max}
+                                                      1739    0.000    0.000  {built-in method builtins.next}
+                                                     16460    0.003    0.003  {built-in method builtins.sorted}
+                                                      6483    0.005    0.005  {built-in method builtins.sum}
+ozon_margin.py:93(calculate_day)                ->    6528    0.062    0.555  margin_normalizer.py:46(day_margin)
+                                                       865    0.000    0.000  {method 'append' of 'list' objects}
+                                                     13056    0.002    0.002  {method 'get' of 'dict' objects}
+advertising_normalizer.py:412(spend_summary)    ->    1632    0.003    0.009  advertising_normalizer.py:46(period_days)
+                                                      1632    0.032    0.099  advertising_normalizer.py:349(spend_days)
+                                                      7344    0.001    0.001  advertising_normalizer.py:427(<genexpr>)
+                                                      7344    0.001    0.001  advertising_normalizer.py:434(<genexpr>)
+                                                      1681    0.000    0.000  advertising_normalizer.py:435(<genexpr>)
+                                                      1632    0.001    0.009  main.py:270(__init__)
+                                                      1632    0.001    0.002  {built-in method builtins.all}
+                                                      1632    0.002    0.003  {built-in method builtins.any}
+                                                       816    0.001    0.001  {built-in method builtins.sum}
+ozon_economics_repository.py:80(base_products)  ->       3    0.000    0.002  base_events.py:1962(_run_once)
+                                                         1    0.000    0.000  contextlib.py:136(__enter__)
+                                                         1    0.000    0.000  contextlib.py:145(__exit__)
+                                                         1    0.000    0.000  contextlib.py:303(helper)
+                                                         2    0.000    0.000  main.py:270(__init__)
+                                                         0    0.000    0.000  ozon.py:25(load_products)
+                                                        22    0.000    0.000  ozon_economics_repository.py:101(<genexpr>)
+                                                         2    0.000    0.000  {method 'append' of 'list' objects}
+advertising_normalizer.py:509(breakdown)        ->      70    0.000    0.000  advertising_normalizer.py:46(period_days)
+                                                        70    0.000    0.000  advertising_normalizer.py:70(kind_source)
+                                                       560    0.000    0.044  advertising_normalizer.py:524(<genexpr>)
+                                                       553    0.000    0.000  advertising_normalizer.py:529(<genexpr>)
+                                                        70    0.001    0.003  advertising_normalizer.py:562(_breakdown)
+                                                        70    0.000    0.000  {method 'values' of 'dict' objects}
+{built-in method sys.getsizeof}                 ->
+compiler.py:5460(_compose_select_body)          ->      34    0.000    0.000  compiler.py:785(warn)
+                                                        27    0.000    0.004  compiler.py:2983(_generate_delimited_and_list)
+                                                         8    0.000    0.000  compiler.py:5645(group_by_clause)
+                                                         2    0.000    0.000  compiler.py:5656(order_by_clause)
+                                                        34    0.000    0.000  selectable.py:4335(_has_row_limiting_clause)
+                                                     34/27    0.000    0.005  visitors.py:116(_compiler_dispatch)
+                                                        68    0.000    0.000  {method 'join' of 'str' objects}
+_collections.py:534(_manage_size)               ->      30    0.000    0.000  {built-in method builtins.len}
+                                                        30    0.000    0.000  {method 'acquire' of '_thread.lock' objects}
+                                                        30    0.000    0.000  {method 'release' of '_thread.lock' objects}
+{built-in method _ctypes.sizeof}                ->
+queue.py:267(_qsize)                            ->      27    0.000    0.000  {built-in method builtins.len}
+json_representation.py:14(size)                 ->       4    0.000    0.000  {built-in method builtins.len}
+request_profile.py:99(response_sizes)           ->       1    0.000    0.000  {method 'get' of '_contextvars.ContextVar' objects}
+ozon_products_cache.py:62(size)                 ->
+
+
+         8141291 function calls (8133744 primitive calls) in 5.198 seconds
+
+   Ordered by: internal time
+   List reduced from 2580 to 40 due to restriction <40>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+     2303    1.040    0.000    1.451    0.001 {built-in method _overlapped.GetQueuedCompletionStatus}
+   141090    0.361    0.000    0.745    0.000 {method 'validate_python' of 'pydantic_core._pydantic_core.SchemaValidator' objects}
+   136142    0.316    0.000    0.338    0.000 margin_normalizer.py:12(money)
+    68558    0.304    0.000    0.348    0.000 ozon_advertising.py:21(parse_money)
+     1657    0.191    0.000    1.883    0.001 windows_events.py:762(_poll)
+     9450    0.188    0.000    0.348    0.000 main.py:802(model_validate_json)
+        1    0.158    0.158    0.197    0.197 {method 'to_json' of 'pydantic_core._pydantic_core.SchemaSerializer' objects}
+     9450    0.141    0.000    0.154    0.000 {method 'validate_json' of 'pydantic_core._pydantic_core.SchemaValidator' objects}
+2450/2439    0.111    0.000    7.326    0.003 {method 'run' of '_contextvars.Context' objects}
+  1301978    0.102    0.000    0.102    0.000 {method 'pop' of 'list' objects}
+  1304933    0.088    0.000    0.088    0.000 {built-in method builtins.id}
+     3264    0.070    0.000    0.172    0.000 drr.py:117(metrics)
+     8230    0.070    0.000    0.583    0.000 advertising_normalizer.py:562(_breakdown)
+1659/1657    0.065    0.000   12.242    0.007 base_events.py:1962(_run_once)
+     6528    0.062    0.000    0.555    0.000 margin_normalizer.py:46(day_margin)
+473106/473104    0.054    0.000    0.054    0.000 {built-in method builtins.isinstance}
+   129682    0.052    0.000    0.617    0.000 main.py:270(__init__)
+   333393    0.048    0.000    0.048    0.000 {method 'get' of 'dict' objects}
+      994    0.043    0.000    0.043    0.000 decoder.py:351(raw_decode)
+        7    0.042    0.006    0.077    0.011 inbound_read_repository.py:73(snapshot_contents)
+    22443    0.040    0.000    0.106    0.000 main.py:1036(__copy__)
+      119    0.039    0.000    0.065    0.001 bench.py:24(memory)
+    44591    0.037    0.000    0.079    0.000 {built-in method builtins.sum}
+     2455    0.035    0.000    0.110    0.000 advertising_normalizer.py:349(spend_days)
+    67532    0.033    0.000    0.059    0.000 copy.py:62(copy)
+    65840    0.032    0.000    0.419    0.000 advertising_normalizer.py:579(<genexpr>)
+      817    0.032    0.000    1.263    0.002 ozon_economics_repository.py:442(<genexpr>)
+      368    0.032    0.000    1.513    0.004 ozon_list_cache.py:196(build)
+      816    0.032    0.000    0.062    0.000 advertising_normalizer.py:439(traffic_metrics)
+   175929    0.031    0.000    0.043    0.000 enum.py:199(__get__)
+        1    0.031    0.031    0.031    0.031 {method 'decompress' of 'zlib.Decompress' objects}
+    11874    0.031    0.000    0.090    0.000 advertising_normalizer.py:308(daily_expense)
+    22443    0.029    0.000    0.166    0.000 main.py:410(model_copy)
+    58383    0.029    0.000    0.051    0.000 {built-in method builtins.any}
+216764/216738    0.027    0.000    0.027    0.000 {built-in method builtins.getattr}
+    81594    0.026    0.000    0.029    0.000 advertising_normalizer.py:52(campaign_kind)
+   233043    0.025    0.000    0.025    0.000 {method 'append' of 'list' objects}
+   128757    0.024    0.000    0.024    0.000 {method 'quantize' of 'decimal.Decimal' objects}
+    72722    0.024    0.000    0.024    0.000 {method 'isoformat' of 'datetime.date' objects}
+   207173    0.023    0.000    0.023    0.000 {method 'replace' of 'str' objects}
+
+
+
+
+=== full ===
+         4604523 function calls (4600943 primitive calls) in 3.941 seconds
+
+   Ordered by: cumulative time
+   List reduced from 1806 to 40 due to restriction <40>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+     1053    0.032    0.000    8.710    0.008 base_events.py:1962(_run_once)
+     1520    0.002    0.000    7.359    0.005 events.py:87(_run)
+1538/1529    0.078    0.000    7.263    0.005 {method 'run' of '_contextvars.Context' objects}
+      469    0.003    0.000    3.204    0.007 concurrency.py:177(greenlet_spawn)
+       76    0.000    0.000    2.988    0.039 engine.py:485(close)
+      361    0.007    0.000    1.938    0.005 loading_cache.py:276(_build)
+      361    0.034    0.000    1.882    0.005 ozon_list_cache.py:196(build)
+      817    0.032    0.000    1.236    0.002 ozon_economics_repository.py:442(<genexpr>)
+      338    0.000    0.000    1.220    0.004 ozon_products_report.py:60(load_products)
+      337    0.001    0.000    1.220    0.004 ozon_economics_repository.py:212(products)
+      337    0.001    0.000    1.184    0.004 ozon_economics_repository.py:250(_assemble)
+     1053    0.002    0.000    0.954    0.001 windows_events.py:444(select)
+     1053    0.063    0.000    0.920    0.001 windows_events.py:762(_poll)
+     1463    0.663    0.000    0.675    0.000 {built-in method _overlapped.GetQueuedCompletionStatus}
+   141083    0.262    0.000    0.642    0.000 {method 'validate_python' of 'pydantic_core._pydantic_core.SchemaValidator' objects}
+      816    0.020    0.000    0.604    0.001 advertising_normalizer.py:533(breakdowns)
+   129682    0.051    0.000    0.589    0.000 main.py:270(__init__)
+     9450    0.448    0.000    0.585    0.000 main.py:802(model_validate_json)
+     8976    0.010    0.000    0.573    0.000 advertising_normalizer.py:556(<genexpr>)
+     8230    0.070    0.000    0.560    0.000 advertising_normalizer.py:562(_breakdown)
+    65840    0.031    0.000    0.399    0.000 advertising_normalizer.py:579(<genexpr>)
+    68558    0.303    0.000    0.346    0.000 ozon_advertising.py:21(parse_money)
+       15    0.001    0.000    0.319    0.021 ozon_margin_repository.py:115(read_history)
+     5803    0.002    0.000    0.306    0.000 ozon_margin_repository.py:130(<genexpr>)
+     6528    0.008    0.000    0.286    0.000 ozon_margin.py:93(calculate_day)
+     6528    0.063    0.000    0.276    0.000 margin_normalizer.py:46(day_margin)
+     6528    0.005    0.000    0.260    0.000 ozon_economics_repository.py:688(<genexpr>)
+  682/102    0.003    0.000    0.223    0.002 {method 'switch' of 'greenlet.greenlet' objects}
+       19    0.002    0.000    0.220    0.012 async_storage_repository.py:161(latest)
+        2    0.000    0.000    0.196    0.098 json_representation.py:33(json_bytes)
+        1    0.000    0.000    0.196    0.196 type_adapter.py:599(dump_json)
+        1    0.157    0.157    0.196    0.196 {method 'to_json' of 'pydantic_core._pydantic_core.SchemaSerializer' objects}
+       81    0.000    0.000    0.181    0.002 async_read_models.py:82(read)
+       65    0.000    0.000    0.178    0.003 engine.py:839(run_sync)
+        1    0.000    0.000    0.176    0.176 async_read_models.py:83(load)
+        1    0.000    0.000    0.176    0.176 ozon_economics_repository.py:302(<lambda>)
+     3264    0.070    0.000    0.170    0.000 drr.py:117(metrics)
+    22443    0.030    0.000    0.155    0.000 main.py:410(model_copy)
+     1632    0.013    0.000    0.139    0.000 advertising_normalizer.py:412(spend_summary)
+     9450    0.125    0.000    0.137    0.000 {method 'validate_json' of 'pydantic_core._pydantic_core.SchemaValidator' objects}
+
+
+   Ordered by: cumulative time
+   List reduced from 1806 to 11 due to restriction <'(calculate_day|spend_summary|base_products|breakdown|report_period|weight|size|_compose)'>
+
+Function                                        called...
+                                                    ncalls  tottime  cumtime
+advertising_normalizer.py:533(breakdowns)       ->     816    0.001    0.004  advertising_normalizer.py:46(period_days)
+                                                      8976    0.010    0.573  advertising_normalizer.py:556(<genexpr>)
+                                                       816    0.000    0.000  enum.py:795(__iter__)
+                                                     79919    0.007    0.007  {method 'append' of 'list' objects}
+                                                       816    0.000    0.000  {method 'items' of 'dict' objects}
+                                                       816    0.000    0.000  {method 'values' of 'dict' objects}
+advertising_normalizer.py:562(_breakdown)       ->   53611    0.006    0.006  advertising_normalizer.py:569(<genexpr>)
+                                                     65840    0.031    0.399  advertising_normalizer.py:579(<genexpr>)
+                                                      8230    0.002    0.032  main.py:270(__init__)
+                                                      8230    0.007    0.012  {built-in method builtins.all}
+                                                      8230    0.008    0.013  {built-in method builtins.any}
+                                                      1739    0.000    0.000  {built-in method builtins.iter}
+                                                      1747    0.000    0.000  {built-in method builtins.len}
+                                                      8230    0.013    0.019  {built-in method builtins.max}
+                                                      1739    0.000    0.000  {built-in method builtins.next}
+                                                     16460    0.003    0.003  {built-in method builtins.sorted}
+                                                      6483    0.004    0.004  {built-in method builtins.sum}
+ozon_margin.py:93(calculate_day)                ->    6528    0.063    0.276  margin_normalizer.py:46(day_margin)
+                                                       865    0.000    0.000  {method 'append' of 'list' objects}
+                                                     13056    0.002    0.002  {method 'get' of 'dict' objects}
+advertising_normalizer.py:412(spend_summary)    ->    1632    0.003    0.009  advertising_normalizer.py:46(period_days)
+                                                      1632    0.032    0.102  advertising_normalizer.py:349(spend_days)
+                                                      7344    0.001    0.001  advertising_normalizer.py:427(<genexpr>)
+                                                      7344    0.001    0.001  advertising_normalizer.py:434(<genexpr>)
+                                                      1681    0.000    0.000  advertising_normalizer.py:435(<genexpr>)
+                                                      1632    0.001    0.008  main.py:270(__init__)
+                                                      1632    0.001    0.002  {built-in method builtins.all}
+                                                      1632    0.002    0.003  {built-in method builtins.any}
+                                                       816    0.001    0.001  {built-in method builtins.sum}
+ozon_economics_repository.py:80(base_products)  ->       0    0.000    0.000  base_events.py:1962(_run_once)
+                                                         1    0.000    0.000  contextlib.py:136(__enter__)
+                                                         1    0.000    0.000  contextlib.py:145(__exit__)
+                                                         1    0.000    0.000  contextlib.py:303(helper)
+                                                         2    0.000    0.000  main.py:270(__init__)
+                                                         0    0.000    0.000  ozon.py:25(load_products)
+                                                        22    0.000    0.000  ozon_economics_repository.py:101(<genexpr>)
+                                                         2    0.000    0.000  {method 'append' of 'list' objects}
+advertising_normalizer.py:509(breakdown)        ->      70    0.000    0.000  advertising_normalizer.py:46(period_days)
+                                                        70    0.000    0.000  advertising_normalizer.py:70(kind_source)
+                                                       560    0.000    0.043  advertising_normalizer.py:524(<genexpr>)
+                                                       553    0.000    0.000  advertising_normalizer.py:529(<genexpr>)
+                                                        70    0.001    0.003  advertising_normalizer.py:562(_breakdown)
+                                                        70    0.000    0.000  {method 'values' of 'dict' objects}
+{built-in method _ctypes.sizeof}                ->
+queue.py:267(_qsize)                            ->      26    0.000    0.000  {built-in method builtins.len}
+json_representation.py:14(size)                 ->       4    0.000    0.000  {built-in method builtins.len}
+request_profile.py:99(response_sizes)           ->       1    0.000    0.000  {method 'get' of '_contextvars.ContextVar' objects}
+ozon_products_cache.py:62(size)                 ->
+
+
+         4604523 function calls (4600943 primitive calls) in 3.941 seconds
+
+   Ordered by: internal time
+   List reduced from 1806 to 40 due to restriction <40>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+     1463    0.663    0.000    0.675    0.000 {built-in method _overlapped.GetQueuedCompletionStatus}
+     9450    0.448    0.000    0.585    0.000 main.py:802(model_validate_json)
+    68558    0.303    0.000    0.346    0.000 ozon_advertising.py:21(parse_money)
+   141083    0.262    0.000    0.642    0.000 {method 'validate_python' of 'pydantic_core._pydantic_core.SchemaValidator' objects}
+        1    0.157    0.157    0.196    0.196 {method 'to_json' of 'pydantic_core._pydantic_core.SchemaSerializer' objects}
+     9450    0.125    0.000    0.137    0.000 {method 'validate_json' of 'pydantic_core._pydantic_core.SchemaValidator' objects}
+1538/1529    0.078    0.000    7.263    0.005 {method 'run' of '_contextvars.Context' objects}
+     8230    0.070    0.000    0.560    0.000 advertising_normalizer.py:562(_breakdown)
+     3264    0.070    0.000    0.170    0.000 drr.py:117(metrics)
+     6528    0.063    0.000    0.276    0.000 margin_normalizer.py:46(day_margin)
+     1053    0.063    0.000    0.920    0.001 windows_events.py:762(_poll)
+   129682    0.051    0.000    0.589    0.000 main.py:270(__init__)
+   329564    0.048    0.000    0.048    0.000 {method 'get' of 'dict' objects}
+    22443    0.040    0.000    0.106    0.000 main.py:1036(__copy__)
+    44591    0.039    0.000    0.082    0.000 {built-in method builtins.sum}
+     2455    0.035    0.000    0.113    0.000 advertising_normalizer.py:349(spend_days)
+    67532    0.034    0.000    0.060    0.000 copy.py:62(copy)
+      361    0.034    0.000    1.882    0.005 ozon_list_cache.py:196(build)
+   136142    0.034    0.000    0.056    0.000 margin_normalizer.py:12(money)
+      817    0.032    0.000    1.236    0.002 ozon_economics_repository.py:442(<genexpr>)
+   175913    0.032    0.000    0.044    0.000 enum.py:199(__get__)
+     1053    0.032    0.000    8.710    0.008 base_events.py:1962(_run_once)
+    11874    0.031    0.000    0.094    0.000 advertising_normalizer.py:308(daily_expense)
+      816    0.031    0.000    0.062    0.000 advertising_normalizer.py:439(traffic_metrics)
+    65840    0.031    0.000    0.399    0.000 advertising_normalizer.py:579(<genexpr>)
+    22443    0.030    0.000    0.155    0.000 main.py:410(model_copy)
+        1    0.030    0.030    0.030    0.030 {method 'decompress' of 'zlib.Decompress' objects}
+    58368    0.029    0.000    0.051    0.000 {built-in method builtins.any}
+    81594    0.026    0.000    0.029    0.000 advertising_normalizer.py:52(campaign_kind)
+213018/213016    0.026    0.000    0.026    0.000 {built-in method builtins.getattr}
+   128757    0.024    0.000    0.024    0.000 {method 'quantize' of 'decimal.Decimal' objects}
+    72722    0.024    0.000    0.024    0.000 {method 'isoformat' of 'datetime.date' objects}
+   207084    0.023    0.000    0.023    0.000 {method 'replace' of 'str' objects}
+    51168    0.021    0.000    0.021    0.000 advertising_normalizer.py:47(<genexpr>)
+      816    0.020    0.000    0.604    0.001 advertising_normalizer.py:533(breakdowns)
+174448/174446    0.019    0.000    0.019    0.000 {built-in method builtins.isinstance}
+      816    0.019    0.000    0.110    0.000 drr.py:209(calculator)
+      410    0.018    0.000    0.031    0.000 {method 'send' of '_socket.socket' objects}
+     1632    0.018    0.000    0.034    0.000 turnover_normalizer.py:8(period_turnover)
+   169123    0.018    0.000    0.018    0.000 {method 'append' of 'list' objects}
+
+
+
+
+=== full_35 ===
+         10441334 function calls (10437341 primitive calls) in 8.082 seconds
+
+   Ordered by: cumulative time
+   List reduced from 1809 to 40 due to restriction <40>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+1124/1066    0.037    0.000   20.368    0.019 base_events.py:1962(_run_once)
+1589/1507    0.002    0.000   14.575    0.010 events.py:87(_run)
+1608/1598    0.078    0.000   11.453    0.007 {method 'run' of '_contextvars.Context' objects}
+      469    0.002    0.000    6.747    0.014 concurrency.py:177(greenlet_spawn)
+       76    0.000    0.000    6.491    0.085 engine.py:485(close)
+      817    0.044    0.000    3.123    0.004 ozon_economics_repository.py:442(<genexpr>)
+      361    0.008    0.000    2.394    0.007 loading_cache.py:276(_build)
+      361    0.001    0.000    2.230    0.006 ozon_list_cache.py:196(build)
+   409140    0.877    0.000    2.229    0.000 main.py:270(__init__)
+      816    0.061    0.000    1.887    0.002 advertising_normalizer.py:533(breakdowns)
+     8976    0.012    0.000    1.781    0.000 advertising_normalizer.py:556(<genexpr>)
+     8230    0.114    0.000    1.771    0.000 advertising_normalizer.py:562(_breakdown)
+1125/1124    0.001    0.000    1.727    0.002 windows_events.py:444(select)
+      338    0.000    0.000    1.619    0.005 ozon_products_report.py:60(load_products)
+      337    0.025    0.000    1.618    0.005 ozon_economics_repository.py:212(products)
+   428252    0.851    0.000    1.571    0.000 {method 'validate_python' of 'pydantic_core._pydantic_core.SchemaValidator' objects}
+   296280    0.133    0.000    1.529    0.000 advertising_normalizer.py:579(<genexpr>)
+     1124    0.058    0.000    1.444    0.001 windows_events.py:762(_poll)
+     1534    1.348    0.001    1.363    0.001 {built-in method _overlapped.GetQueuedCompletionStatus}
+      337    0.001    0.000    1.325    0.004 ozon_economics_repository.py:250(_assemble)
+    29376    0.033    0.000    1.114    0.000 ozon_margin.py:93(calculate_day)
+    29376    0.020    0.000    1.111    0.000 ozon_economics_repository.py:688(<genexpr>)
+    29376    0.163    0.000    1.072    0.000 margin_normalizer.py:46(day_margin)
+   150749    0.553    0.000    0.647    0.000 ozon_advertising.py:21(parse_money)
+        2    0.000    0.000    0.593    0.297 json_representation.py:33(json_bytes)
+        1    0.000    0.000    0.593    0.593 type_adapter.py:599(dump_json)
+        1    0.431    0.431    0.579    0.579 {method 'to_json' of 'pydantic_core._pydantic_core.SchemaSerializer' objects}
+    11661    0.223    0.000    0.423    0.000 main.py:802(model_validate_json)
+     3264    0.135    0.000    0.374    0.000 drr.py:117(metrics)
+     1632    0.016    0.000    0.319    0.000 advertising_normalizer.py:412(spend_summary)
+     2455    0.084    0.000    0.283    0.000 advertising_normalizer.py:349(spend_days)
+      410    0.001    0.000    0.267    0.001 proactor_events.py:789(_loop_self_reading)
+  682/102    0.003    0.000    0.256    0.003 {method 'switch' of 'greenlet.greenlet' objects}
+    37860    0.048    0.000    0.253    0.000 main.py:410(model_copy)
+    19111    0.009    0.000    0.228    0.000 main.py:748(model_validate)
+       81    0.000    0.000    0.220    0.003 async_read_models.py:82(read)
+       65    0.000    0.000    0.216    0.003 engine.py:839(run_sync)
+        1    0.000    0.000    0.215    0.215 async_read_models.py:83(load)
+        1    0.000    0.000    0.215    0.215 ozon_economics_repository.py:302(<lambda>)
+       19    0.000    0.000    0.212    0.011 async_turnover_repository.py:74(load)
+
+
+   Ordered by: cumulative time
+   List reduced from 1809 to 11 due to restriction <'(calculate_day|spend_summary|base_products|breakdown|report_period|weight|size|_compose)'>
+
+Function                                        called...
+                                                    ncalls  tottime  cumtime
+advertising_normalizer.py:533(breakdowns)       ->     816    0.003    0.015  advertising_normalizer.py:46(period_days)
+                                                      8976    0.012    1.781  advertising_normalizer.py:556(<genexpr>)
+                                                       816    0.000    0.000  enum.py:795(__iter__)
+                                                    342509    0.028    0.028  {method 'append' of 'list' objects}
+                                                       816    0.000    0.000  {method 'items' of 'dict' objects}
+                                                       816    0.000    0.000  {method 'values' of 'dict' objects}
+advertising_normalizer.py:562(_breakdown)       ->  120232    0.014    0.014  advertising_normalizer.py:569(<genexpr>)
+                                                    296280    0.133    1.529  advertising_normalizer.py:579(<genexpr>)
+                                                      8230    0.002    0.024  main.py:270(__init__)
+                                                      8230    0.003    0.004  {built-in method builtins.all}
+                                                      8230    0.026    0.046  {built-in method builtins.any}
+                                                      1747    0.000    0.000  {built-in method builtins.len}
+                                                      8230    0.023    0.036  {built-in method builtins.max}
+                                                     16460    0.004    0.004  {built-in method builtins.sorted}
+                                                        57    0.000    0.000  {built-in method builtins.sum}
+ozon_margin.py:93(calculate_day)                ->   29376    0.163    1.072  margin_normalizer.py:46(day_margin)
+                                                     15204    0.002    0.002  {method 'append' of 'list' objects}
+                                                     58752    0.007    0.007  {method 'get' of 'dict' objects}
+advertising_normalizer.py:412(spend_summary)    ->    1632    0.006    0.022  advertising_normalizer.py:46(period_days)
+                                                      1632    0.079    0.257  advertising_normalizer.py:349(spend_days)
+                                                     15875    0.002    0.002  advertising_normalizer.py:427(<genexpr>)
+                                                     21661    0.002    0.002  advertising_normalizer.py:434(<genexpr>)
+                                                      1703    0.001    0.001  advertising_normalizer.py:435(<genexpr>)
+                                                      1632    0.001    0.010  main.py:270(__init__)
+                                                      1632    0.001    0.001  {built-in method builtins.all}
+                                                      1632    0.004    0.007  {built-in method builtins.any}
+                                                       816    0.001    0.001  {built-in method builtins.sum}
+advertising_normalizer.py:509(breakdown)        ->      70    0.000    0.001  advertising_normalizer.py:46(period_days)
+                                                        70    0.000    0.000  advertising_normalizer.py:70(kind_source)
+                                                      2520    0.001    0.102  advertising_normalizer.py:524(<genexpr>)
+                                                      1091    0.000    0.000  advertising_normalizer.py:529(<genexpr>)
+                                                        70    0.002    0.008  advertising_normalizer.py:562(_breakdown)
+                                                        70    0.000    0.000  {method 'values' of 'dict' objects}
+ozon_economics_repository.py:80(base_products)  ->       2    0.000    0.002  base_events.py:1962(_run_once)
+                                                         1    0.000    0.000  contextlib.py:136(__enter__)
+                                                         1    0.000    0.000  contextlib.py:145(__exit__)
+                                                         1    0.000    0.000  contextlib.py:303(helper)
+                                                         2    0.000    0.000  main.py:270(__init__)
+                                                         0    0.000    0.000  ozon.py:25(load_products)
+                                                        22    0.000    0.000  ozon_economics_repository.py:101(<genexpr>)
+                                                         2    0.000    0.000  {method 'append' of 'list' objects}
+{built-in method _ctypes.sizeof}                ->
+queue.py:267(_qsize)                            ->      27    0.000    0.000  {built-in method builtins.len}
+json_representation.py:14(size)                 ->       4    0.000    0.000  {built-in method builtins.len}
+request_profile.py:99(response_sizes)           ->       1    0.000    0.000  {method 'get' of '_contextvars.ContextVar' objects}
+ozon_products_cache.py:62(size)                 ->
+
+
+         10441334 function calls (10437341 primitive calls) in 8.082 seconds
+
+   Ordered by: internal time
+   List reduced from 1809 to 40 due to restriction <40>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+     1534    1.348    0.001    1.363    0.001 {built-in method _overlapped.GetQueuedCompletionStatus}
+   409140    0.877    0.000    2.229    0.000 main.py:270(__init__)
+   428252    0.851    0.000    1.571    0.000 {method 'validate_python' of 'pydantic_core._pydantic_core.SchemaValidator' objects}
+   150749    0.553    0.000    0.647    0.000 ozon_advertising.py:21(parse_money)
+        1    0.431    0.431    0.579    0.579 {method 'to_json' of 'pydantic_core._pydantic_core.SchemaSerializer' objects}
+    11661    0.223    0.000    0.423    0.000 main.py:802(model_validate_json)
+    29376    0.163    0.000    1.072    0.000 margin_normalizer.py:46(day_margin)
+    11661    0.162    0.000    0.192    0.000 {method 'validate_json' of 'pydantic_core._pydantic_core.SchemaValidator' objects}
+     3264    0.135    0.000    0.374    0.000 drr.py:117(metrics)
+   296280    0.133    0.000    1.529    0.000 advertising_normalizer.py:579(<genexpr>)
+     8230    0.114    0.000    1.771    0.000 advertising_normalizer.py:562(_breakdown)
+   634028    0.113    0.000    0.156    0.000 enum.py:199(__get__)
+   702432    0.098    0.000    0.099    0.000 {method 'get' of 'dict' objects}
+        1    0.095    0.095    0.095    0.095 {method 'decompress' of 'zlib.Decompress' objects}
+     2455    0.084    0.000    0.283    0.000 advertising_normalizer.py:349(spend_days)
+1608/1598    0.078    0.000   11.453    0.007 {method 'run' of '_contextvars.Context' objects}
+      410    0.077    0.000    0.081    0.000 {method 'send' of '_socket.socket' objects}
+   137245    0.076    0.000    0.135    0.000 {built-in method builtins.any}
+      816    0.072    0.000    0.159    0.000 advertising_normalizer.py:439(traffic_metrics)
+   167396    0.069    0.000    0.069    0.000 advertising_normalizer.py:47(<genexpr>)
+    19979    0.068    0.000    0.203    0.000 advertising_normalizer.py:308(daily_expense)
+    37860    0.066    0.000    0.174    0.000 main.py:1036(__copy__)
+    79128    0.064    0.000    0.131    0.000 {built-in method builtins.sum}
+   203912    0.064    0.000    0.064    0.000 {method 'isoformat' of 'datetime.date' objects}
+      816    0.061    0.000    1.887    0.002 advertising_normalizer.py:533(breakdowns)
+   189404    0.061    0.000    0.069    0.000 advertising_normalizer.py:52(campaign_kind)
+   609554    0.059    0.000    0.059    0.000 {method 'append' of 'list' objects}
+     1124    0.058    0.000    1.444    0.001 windows_events.py:762(_poll)
+   113783    0.055    0.000    0.097    0.000 copy.py:62(copy)
+   454065    0.049    0.000    0.049    0.000 {method 'replace' of 'str' objects}
+    37860    0.048    0.000    0.253    0.000 main.py:410(model_copy)
+    14642    0.048    0.000    0.187    0.000 margin_normalizer.py:16(unit_margin)
+   176082    0.045    0.000    0.075    0.000 margin_normalizer.py:12(money)
+      817    0.044    0.000    3.123    0.004 ozon_economics_repository.py:442(<genexpr>)
+   634028    0.044    0.000    0.044    0.000 enum.py:1337(value)
+   142800    0.042    0.000    0.118    0.000 advertising_read_index.py:59(<genexpr>)
+368797/368795    0.041    0.000    0.041    0.000 {built-in method builtins.getattr}
+1124/1066    0.037    0.000   20.368    0.019 base_events.py:1962(_run_once)
+339080/339078    0.037    0.000    0.037    0.000 {built-in method builtins.isinstance}
+     1632    0.035    0.000    0.071    0.000 turnover_normalizer.py:8(period_turnover)
+
+
+
+
+=== list ===
+         2959271 function calls (2953906 primitive calls) in 2.611 seconds
+
+   Ordered by: cumulative time
+   List reduced from 1788 to 40 due to restriction <40>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+  995/994    0.061    0.000    6.537    0.007 base_events.py:1962(_run_once)
+1448/1447    0.006    0.000    5.266    0.004 events.py:87(_run)
+1466/1456    0.283    0.000    4.554    0.003 {method 'run' of '_contextvars.Context' objects}
+      449    0.003    0.000    2.203    0.005 concurrency.py:177(greenlet_spawn)
+      347    0.003    0.000    2.123    0.006 loading_cache.py:276(_build)
+       72    0.000    0.000    1.997    0.028 engine.py:485(close)
+      347    0.007    0.000    1.621    0.005 ozon_list_cache.py:196(build)
+      324    0.001    0.000    1.555    0.005 ozon_economics.py:342(load)
+      324    0.000    0.000    1.550    0.005 ozon_products_report.py:60(load_products)
+      323    0.027    0.000    1.511    0.005 ozon_economics_repository.py:236(product_list)
+      323    0.025    0.000    0.962    0.003 ozon_economics_repository.py:250(_assemble)
+      994    0.001    0.000    0.642    0.001 windows_events.py:444(select)
+      994    0.051    0.000    0.589    0.001 windows_events.py:762(_poll)
+     1388    0.515    0.000    0.525    0.000 {built-in method _overlapped.GetQueuedCompletionStatus}
+      817    0.023    0.000    0.425    0.001 ozon_economics_repository.py:442(<genexpr>)
+     6528    0.009    0.000    0.303    0.000 ozon_margin.py:93(calculate_day)
+57195/56046    0.210    0.000    0.294    0.000 {method 'validate_python' of 'pydantic_core._pydantic_core.SchemaValidator' objects}
+     6528    0.067    0.000    0.292    0.000 margin_normalizer.py:46(day_margin)
+     6528    0.006    0.000    0.278    0.000 ozon_economics_repository.py:688(<genexpr>)
+   653/97    0.003    0.000    0.205    0.002 {method 'switch' of 'greenlet.greenlet' objects}
+       65    0.000    0.000    0.171    0.003 engine.py:839(run_sync)
+        1    0.000    0.000    0.170    0.170 async_read_models.py:83(load)
+    12217    0.006    0.000    0.170    0.000 main.py:748(model_validate)
+     9450    0.031    0.000    0.159    0.000 main.py:802(model_validate_json)
+    44977    0.016    0.000    0.148    0.000 main.py:270(__init__)
+    20810    0.028    0.000    0.145    0.000 main.py:410(model_copy)
+     9450    0.117    0.000    0.129    0.000 {method 'validate_json' of 'pydantic_core._pydantic_core.SchemaValidator' objects}
+      816    0.042    0.000    0.114    0.000 drr.py:117(metrics)
+      816    0.006    0.000    0.110    0.000 advertising_normalizer.py:412(spend_summary)
+     1639    0.028    0.000    0.099    0.000 advertising_normalizer.py:349(spend_days)
+    20810    0.038    0.000    0.099    0.000 main.py:1036(__copy__)
+      817    0.004    0.000    0.092    0.000 ozon_economics_repository.py:629(<genexpr>)
+     4938    0.019    0.000    0.090    0.000 margin_normalizer.py:16(unit_margin)
+    36063    0.035    0.000    0.089    0.000 {built-in method builtins.sum}
+      394    0.001    0.000    0.087    0.000 proactor_events.py:789(_loop_self_reading)
+      816    0.011    0.000    0.087    0.000 ozon_margin.py:25(snapshot)
+     3946    0.005    0.000    0.073    0.000 async_turnover_repository.py:183(<genexpr>)
+      816    0.032    0.000    0.065    0.000 advertising_normalizer.py:439(traffic_metrics)
+        1    0.000    0.000    0.065    0.065 ozon_economics_repository.py:302(<lambda>)
+        1    0.013    0.013    0.065    0.065 ozon_economics_repository.py:80(base_products)
+
+
+   Ordered by: cumulative time
+   List reduced from 1788 to 8 due to restriction <'(calculate_day|spend_summary|base_products|breakdown|report_period|weight|size|_compose)'>
+
+Function                                        called...
+                                                    ncalls  tottime  cumtime
+ozon_margin.py:93(calculate_day)                ->    6528    0.067    0.292  margin_normalizer.py:46(day_margin)
+                                                       865    0.000    0.000  {method 'append' of 'list' objects}
+                                                     13056    0.002    0.002  {method 'get' of 'dict' objects}
+advertising_normalizer.py:412(spend_summary)    ->     816    0.002    0.005  advertising_normalizer.py:46(period_days)
+                                                       816    0.025    0.090  advertising_normalizer.py:349(spend_days)
+                                                      6528    0.001    0.001  advertising_normalizer.py:427(<genexpr>)
+                                                       816    0.000    0.000  advertising_normalizer.py:434(<genexpr>)
+                                                       865    0.000    0.000  advertising_normalizer.py:435(<genexpr>)
+                                                       816    0.000    0.005  main.py:270(__init__)
+                                                       816    0.001    0.002  {built-in method builtins.all}
+                                                       816    0.001    0.001  {built-in method builtins.any}
+                                                       816    0.001    0.001  {built-in method builtins.sum}
+ozon_economics_repository.py:80(base_products)  ->       1    0.000    0.000  contextlib.py:136(__enter__)
+                                                         1    0.000    0.000  contextlib.py:145(__exit__)
+                                                         1    0.000    0.000  contextlib.py:303(helper)
+                                                         2    0.000    0.000  main.py:270(__init__)
+                                                         0    0.000    0.000  ozon.py:25(load_products)
+                                                        22    0.000    0.000  ozon_economics_repository.py:101(<genexpr>)
+                                                         2    0.000    0.000  {method 'append' of 'list' objects}
+{built-in method _ctypes.sizeof}                ->
+queue.py:267(_qsize)                            ->      26    0.000    0.000  {built-in method builtins.len}
+json_representation.py:14(size)                 ->       4    0.000    0.000  {built-in method builtins.len}
+request_profile.py:99(response_sizes)           ->       1    0.000    0.000  {method 'get' of '_contextvars.ContextVar' objects}
+ozon_products_cache.py:62(size)                 ->
+
+
+         2959271 function calls (2953906 primitive calls) in 2.611 seconds
+
+   Ordered by: internal time
+   List reduced from 1788 to 40 due to restriction <40>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+     1388    0.515    0.000    0.525    0.000 {built-in method _overlapped.GetQueuedCompletionStatus}
+1466/1456    0.283    0.000    4.554    0.003 {method 'run' of '_contextvars.Context' objects}
+57195/56046    0.210    0.000    0.294    0.000 {method 'validate_python' of 'pydantic_core._pydantic_core.SchemaValidator' objects}
+     9450    0.117    0.000    0.129    0.000 {method 'validate_json' of 'pydantic_core._pydantic_core.SchemaValidator' objects}
+     6528    0.067    0.000    0.292    0.000 margin_normalizer.py:46(day_margin)
+  995/994    0.061    0.000    6.537    0.007 base_events.py:1962(_run_once)
+      994    0.051    0.000    0.589    0.001 windows_events.py:762(_poll)
+      816    0.042    0.000    0.114    0.000 drr.py:117(metrics)
+   250986    0.038    0.000    0.038    0.000 {method 'get' of 'dict' objects}
+    20810    0.038    0.000    0.099    0.000 main.py:1036(__copy__)
+    36063    0.035    0.000    0.089    0.000 {built-in method builtins.sum}
+   136142    0.035    0.000    0.057    0.000 margin_normalizer.py:12(money)
+    62633    0.033    0.000    0.055    0.000 copy.py:62(copy)
+238077/238075    0.032    0.000    0.032    0.000 {built-in method builtins.getattr}
+      816    0.032    0.000    0.065    0.000 advertising_normalizer.py:439(traffic_metrics)
+     9450    0.031    0.000    0.159    0.000 main.py:802(model_validate_json)
+     1639    0.028    0.000    0.099    0.000 advertising_normalizer.py:349(spend_days)
+    20810    0.028    0.000    0.145    0.000 main.py:410(model_copy)
+      323    0.027    0.000    1.511    0.005 ozon_economics_repository.py:236(product_list)
+      323    0.025    0.000    0.962    0.003 ozon_economics_repository.py:250(_assemble)
+   128757    0.024    0.000    0.024    0.000 {method 'quantize' of 'decimal.Decimal' objects}
+      817    0.023    0.000    0.425    0.001 ozon_economics_repository.py:442(<genexpr>)
+    70272    0.022    0.000    0.022    0.000 {method 'isoformat' of 'datetime.date' objects}
+    16283    0.022    0.000    0.033    0.000 ozon_advertising.py:21(parse_money)
+     1632    0.020    0.000    0.036    0.000 turnover_normalizer.py:8(period_turnover)
+     4938    0.019    0.000    0.090    0.000 margin_normalizer.py:16(unit_margin)
+        1    0.019    0.019    0.019    0.019 {built-in method zlib.compress}
+    46828    0.018    0.000    0.033    0.000 {built-in method builtins.any}
+    44977    0.016    0.000    0.148    0.000 main.py:270(__init__)
+    38160    0.014    0.000    0.030    0.000 margin_normalizer.py:21(<genexpr>)
+        1    0.013    0.013    0.065    0.065 ozon_economics_repository.py:80(base_products)
+     2734    0.013    0.000    0.031    0.000 advertising_normalizer.py:308(daily_expense)
+      816    0.013    0.000    0.041    0.000 ozon_margin.py:150(period)
+        1    0.012    0.012    0.013    0.013 {method 'to_json' of 'pydantic_core._pydantic_core.SchemaSerializer' objects}
+      816    0.011    0.000    0.087    0.000 ozon_margin.py:25(snapshot)
+    26120    0.011    0.000    0.011    0.000 advertising_normalizer.py:47(<genexpr>)
+    81334    0.010    0.000    0.010    0.000 {method 'append' of 'list' objects}
+      816    0.009    0.000    0.057    0.000 ozon_calculator.py:67(recalculate)
+     6528    0.009    0.000    0.303    0.000 ozon_margin.py:93(calculate_day)
+    27744    0.009    0.000    0.034    0.000 advertising_read_index.py:59(<genexpr>)
+
+
+
+
+=== single_store ===
+         726090 function calls (724531 primitive calls) in 0.668 seconds
+
+   Ordered by: cumulative time
+   List reduced from 1902 to 40 due to restriction <40>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+      867    0.013    0.000    1.638    0.002 base_events.py:1962(_run_once)
+     1273    0.001    0.000    1.354    0.001 events.py:87(_run)
+1291/1282    0.059    0.000    1.331    0.001 {method 'run' of '_contextvars.Context' objects}
+      421    0.003    0.000    0.622    0.001 concurrency.py:177(greenlet_spawn)
+       76    0.000    0.000    0.559    0.007 engine.py:485(close)
+      313    0.001    0.000    0.370    0.001 loading_cache.py:276(_build)
+      313    0.005    0.000    0.357    0.001 ozon_list_cache.py:196(build)
+      290    0.000    0.000    0.309    0.001 ozon_products_report.py:60(load_products)
+      289    0.003    0.000    0.309    0.001 ozon_economics_repository.py:212(products)
+      289    0.000    0.000    0.260    0.001 ozon_economics_repository.py:250(_assemble)
+      867    0.001    0.000    0.214    0.000 windows_events.py:444(select)
+      867    0.029    0.000    0.192    0.000 windows_events.py:762(_poll)
+      110    0.005    0.000    0.151    0.001 ozon_economics_repository.py:442(<genexpr>)
+     1229    0.133    0.000    0.150    0.000 {built-in method _overlapped.GetQueuedCompletionStatus}
+  610/102    0.002    0.000    0.092    0.001 {method 'switch' of 'greenlet.greenlet' objects}
+    19418    0.039    0.000    0.066    0.000 {method 'validate_python' of 'pydantic_core._pydantic_core.SchemaValidator' objects}
+      109    0.003    0.000    0.060    0.001 advertising_normalizer.py:533(breakdowns)
+    17768    0.009    0.000    0.059    0.000 main.py:270(__init__)
+     1199    0.001    0.000    0.055    0.000 advertising_normalizer.py:556(<genexpr>)
+     1100    0.009    0.000    0.054    0.000 advertising_normalizer.py:562(_breakdown)
+       20    0.000    0.000    0.046    0.002 threading.py:1000(_bootstrap)
+      173    0.001    0.000    0.043    0.000 contextlib.py:209(__aenter__)
+      872    0.002    0.000    0.042    0.000 ozon_margin.py:93(calculate_day)
+      872    0.008    0.000    0.040    0.000 margin_normalizer.py:46(day_margin)
+       19    0.000    0.000    0.040    0.002 base.py:1275(close)
+      872    0.001    0.000    0.038    0.000 ozon_economics_repository.py:688(<genexpr>)
+      228    0.000    0.000    0.038    0.000 async_database.py:83(transaction)
+      362    0.001    0.000    0.037    0.000 proactor_events.py:789(_loop_self_reading)
+      362    0.001    0.000    0.035    0.000 windows_events.py:483(recv)
+      190    0.000    0.000    0.034    0.000 base.py:151(__aenter__)
+      171    0.000    0.000    0.031    0.000 engine.py:273(start)
+     8800    0.004    0.000    0.030    0.000 advertising_normalizer.py:579(<genexpr>)
+      362    0.002    0.000    0.030    0.000 {method 'WSARecv' of '_overlapped.Overlapped' objects}
+     1276    0.004    0.000    0.027    0.000 main.py:802(model_validate_json)
+        2    0.000    0.000    0.027    0.013 json_representation.py:33(json_bytes)
+        1    0.000    0.000    0.026    0.026 type_adapter.py:599(dump_json)
+        1    0.021    0.021    0.026    0.026 {method 'to_json' of 'pydantic_core._pydantic_core.SchemaSerializer' objects}
+       17    0.000    0.000    0.026    0.002 engine.py:839(run_sync)
+        1    0.000    0.000    0.026    0.026 async_read_models.py:83(load)
+        1    0.000    0.000    0.026    0.026 ozon_economics_repository.py:302(<lambda>)
+
+
+   Ordered by: cumulative time
+   List reduced from 1902 to 13 due to restriction <'(calculate_day|spend_summary|base_products|breakdown|report_period|weight|size|_compose)'>
+
+Function                                        called...
+                                                    ncalls  tottime  cumtime
+advertising_normalizer.py:533(breakdowns)       ->     109    0.000    0.001  advertising_normalizer.py:46(period_days)
+                                                      1199    0.001    0.055  advertising_normalizer.py:556(<genexpr>)
+                                                       109    0.000    0.000  enum.py:795(__iter__)
+                                                     10682    0.001    0.001  {method 'append' of 'list' objects}
+                                                       109    0.000    0.000  {method 'items' of 'dict' objects}
+                                                       109    0.000    0.000  {method 'values' of 'dict' objects}
+advertising_normalizer.py:562(_breakdown)       ->    6497    0.001    0.001  advertising_normalizer.py:569(<genexpr>)
+                                                      8800    0.004    0.030  advertising_normalizer.py:579(<genexpr>)
+                                                      1100    0.000    0.006  main.py:270(__init__)
+                                                      1100    0.001    0.002  {built-in method builtins.all}
+                                                      1100    0.001    0.002  {built-in method builtins.any}
+                                                       329    0.000    0.000  {built-in method builtins.iter}
+                                                       329    0.000    0.000  {built-in method builtins.len}
+                                                      1100    0.002    0.003  {built-in method builtins.max}
+                                                       329    0.000    0.000  {built-in method builtins.next}
+                                                      2200    0.001    0.001  {built-in method builtins.sorted}
+                                                       771    0.001    0.001  {built-in method builtins.sum}
+ozon_margin.py:93(calculate_day)                ->     872    0.008    0.040  margin_normalizer.py:46(day_margin)
+                                                       109    0.000    0.000  {method 'append' of 'list' objects}
+                                                      1744    0.000    0.000  {method 'get' of 'dict' objects}
+advertising_normalizer.py:412(spend_summary)    ->     218    0.000    0.001  advertising_normalizer.py:46(period_days)
+                                                       218    0.005    0.016  advertising_normalizer.py:349(spend_days)
+                                                       981    0.000    0.000  advertising_normalizer.py:427(<genexpr>)
+                                                       981    0.000    0.000  advertising_normalizer.py:434(<genexpr>)
+                                                       218    0.000    0.000  advertising_normalizer.py:435(<genexpr>)
+                                                       218    0.000    0.001  main.py:270(__init__)
+                                                       218    0.000    0.000  {built-in method builtins.all}
+                                                       218    0.000    0.001  {built-in method builtins.any}
+                                                       109    0.000    0.000  {built-in method builtins.sum}
+ozon_economics_repository.py:80(base_products)  ->       2    0.000    0.001  base_events.py:1962(_run_once)
+                                                         1    0.000    0.000  contextlib.py:136(__enter__)
+                                                         1    0.000    0.000  contextlib.py:145(__exit__)
+                                                         1    0.000    0.000  contextlib.py:303(helper)
+                                                         1    0.000    0.000  main.py:270(__init__)
+                                                         0    0.000    0.000  ozon.py:25(load_products)
+                                                        22    0.000    0.000  ozon_economics_repository.py:101(<genexpr>)
+                                                         1    0.000    0.000  {method 'append' of 'list' objects}
+advertising_normalizer.py:509(breakdown)        ->      10    0.000    0.000  advertising_normalizer.py:46(period_days)
+                                                        10    0.000    0.000  advertising_normalizer.py:70(kind_source)
+                                                        80    0.000    0.011  advertising_normalizer.py:524(<genexpr>)
+                                                        80    0.000    0.000  advertising_normalizer.py:529(<genexpr>)
+                                                        10    0.000    0.001  advertising_normalizer.py:562(_breakdown)
+                                                        10    0.000    0.000  {method 'values' of 'dict' objects}
+compiler.py:5460(_compose_select_body)          ->       1    0.000    0.000  compiler.py:785(warn)
+                                                         1    0.000    0.001  compiler.py:2983(_generate_delimited_and_list)
+                                                         1    0.000    0.000  selectable.py:4335(_has_row_limiting_clause)
+                                                         1    0.000    0.000  visitors.py:116(_compiler_dispatch)
+                                                         2    0.000    0.000  {method 'join' of 'str' objects}
+{built-in method _ctypes.sizeof}                ->
+_collections.py:534(_manage_size)               ->       3    0.000    0.000  {built-in method builtins.len}
+                                                         3    0.000    0.000  {method 'acquire' of '_thread.lock' objects}
+                                                         3    0.000    0.000  {method 'release' of '_thread.lock' objects}
+queue.py:267(_qsize)                            ->      27    0.000    0.000  {built-in method builtins.len}
+json_representation.py:14(size)                 ->       4    0.000    0.000  {built-in method builtins.len}
+request_profile.py:99(response_sizes)           ->       1    0.000    0.000  {method 'get' of '_contextvars.ContextVar' objects}
+ozon_products_cache.py:62(size)                 ->
+
+
+         726090 function calls (724531 primitive calls) in 0.668 seconds
+
+   Ordered by: internal time
+   List reduced from 1902 to 40 due to restriction <40>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+     1229    0.133    0.000    0.150    0.000 {built-in method _overlapped.GetQueuedCompletionStatus}
+1291/1282    0.059    0.000    1.331    0.001 {method 'run' of '_contextvars.Context' objects}
+    19418    0.039    0.000    0.066    0.000 {method 'validate_python' of 'pydantic_core._pydantic_core.SchemaValidator' objects}
+      867    0.029    0.000    0.192    0.000 windows_events.py:762(_poll)
+        1    0.021    0.021    0.026    0.026 {method 'to_json' of 'pydantic_core._pydantic_core.SchemaSerializer' objects}
+     1276    0.021    0.000    0.023    0.000 {method 'validate_json' of 'pydantic_core._pydantic_core.SchemaValidator' objects}
+     9067    0.016    0.000    0.022    0.000 ozon_advertising.py:21(parse_money)
+      867    0.013    0.000    1.638    0.002 base_events.py:1962(_run_once)
+      436    0.010    0.000    0.024    0.000 drr.py:117(metrics)
+     1100    0.009    0.000    0.054    0.000 advertising_normalizer.py:562(_breakdown)
+    17768    0.009    0.000    0.059    0.000 main.py:270(__init__)
+      872    0.008    0.000    0.040    0.000 margin_normalizer.py:46(day_margin)
+    54265    0.008    0.000    0.008    0.000 {method 'get' of 'dict' objects}
+    17726    0.007    0.000    0.008    0.000 advertising_normalizer.py:52(campaign_kind)
+     3233    0.006    0.000    0.024    0.000 main.py:410(model_copy)
+     3233    0.006    0.000    0.015    0.000 main.py:1036(__copy__)
+     1669    0.006    0.000    0.018    0.000 advertising_normalizer.py:308(daily_expense)
+     6101    0.006    0.000    0.012    0.000 {built-in method builtins.sum}
+      328    0.005    0.000    0.018    0.000 advertising_normalizer.py:349(spend_days)
+32977/32975    0.005    0.000    0.005    0.000 {built-in method builtins.getattr}
+     9728    0.005    0.000    0.009    0.000 copy.py:62(copy)
+      313    0.005    0.000    0.357    0.001 ozon_list_cache.py:196(build)
+      109    0.005    0.000    0.009    0.000 advertising_normalizer.py:439(traffic_metrics)
+     7954    0.005    0.000    0.008    0.000 {built-in method builtins.any}
+      110    0.005    0.000    0.151    0.001 ozon_economics_repository.py:442(<genexpr>)
+     8800    0.004    0.000    0.030    0.000 advertising_normalizer.py:579(<genexpr>)
+    23634    0.004    0.000    0.006    0.000 enum.py:199(__get__)
+    19741    0.004    0.000    0.007    0.000 margin_normalizer.py:12(money)
+     1276    0.004    0.000    0.027    0.000 main.py:802(model_validate_json)
+  362/361    0.004    0.000    0.004    0.000 {method 'send' of '_socket.socket' objects}
+        1    0.003    0.003    0.003    0.003 {method 'decompress' of 'zlib.Decompress' objects}
+27831/27829    0.003    0.000    0.004    0.000 {built-in method builtins.isinstance}
+    27389    0.003    0.000    0.003    0.000 {method 'replace' of 'str' objects}
+     6854    0.003    0.000    0.003    0.000 advertising_normalizer.py:47(<genexpr>)
+     9757    0.003    0.000    0.003    0.000 {method 'isoformat' of 'datetime.date' objects}
+    18230    0.003    0.000    0.003    0.000 {method 'quantize' of 'decimal.Decimal' objects}
+      109    0.003    0.000    0.060    0.001 advertising_normalizer.py:533(breakdowns)
+       20    0.003    0.000    0.003    0.000 {built-in method _sqlite3.connect}
+      746    0.003    0.000    0.014    0.000 margin_normalizer.py:16(unit_margin)
+    24554    0.003    0.000    0.003    0.000 {method 'append' of 'list' objects}
+
+
+
+
+=== card ===
+         179585 function calls (176883 primitive calls) in 0.227 seconds
+
+   Ordered by: cumulative time
+   List reduced from 1971 to 40 due to restriction <40>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+      847    0.030    0.000    0.737    0.001 base_events.py:1962(_run_once)
+     1259    0.001    0.000    0.594    0.000 events.py:87(_run)
+1277/1268    0.030    0.000    0.520    0.000 {method 'run' of '_contextvars.Context' objects}
+      425    0.002    0.000    0.250    0.001 concurrency.py:177(greenlet_spawn)
+      317    0.001    0.000    0.214    0.001 loading_cache.py:276(_build)
+       76    0.000    0.000    0.208    0.003 engine.py:485(close)
+      317    0.001    0.000    0.176    0.001 ozon_list_cache.py:196(build)
+      294    0.000    0.000    0.160    0.001 ozon_economics.py:426(detail)
+      294    0.000    0.000    0.139    0.000 ozon_products_report.py:60(load_products)
+      293    0.001    0.000    0.122    0.000 ozon_economics_repository.py:212(products)
+      293    0.000    0.000    0.119    0.000 ozon_economics_repository.py:250(_assemble)
+      847    0.001    0.000    0.078    0.000 windows_events.py:444(select)
+      847    0.010    0.000    0.055    0.000 windows_events.py:762(_poll)
+  616/102    0.002    0.000    0.038    0.000 {method 'switch' of 'greenlet.greenlet' objects}
+      228    0.000    0.000    0.034    0.000 async_database.py:83(transaction)
+     1213    0.029    0.000    0.034    0.000 {built-in method _overlapped.GetQueuedCompletionStatus}
+      173    0.000    0.000    0.033    0.000 contextlib.py:209(__aenter__)
+      190    0.000    0.000    0.030    0.000 base.py:151(__aenter__)
+      171    0.000    0.000    0.027    0.000 engine.py:273(start)
+       20    0.000    0.000    0.021    0.001 threading.py:1000(_bootstrap)
+       34    0.000    0.000    0.020    0.001 _tasks.py:322(_run_coro)
+      247    0.003    0.000    0.019    0.000 advertising_normalizer.py:308(daily_expense)
+       80    0.000    0.000    0.018    0.000 advertising_normalizer.py:524(<genexpr>)
+       34    0.000    0.000    0.017    0.001 base.py:144(coro)
+       34    0.000    0.000    0.017    0.001 json_gzip.py:119(__call__)
+       34    0.000    0.000    0.017    0.001 middleware.py:29(__call__)
+       31    0.000    0.000    0.017    0.001 middleware.py:36(forward)
+       11    0.000    0.000    0.017    0.002 ozon_economics_repository.py:603(<genexpr>)
+       10    0.000    0.000    0.017    0.002 advertising_normalizer.py:509(breakdown)
+      123    0.000    0.000    0.015    0.000 engine.py:629(execute)
+        2    0.000    0.000    0.014    0.007 ozon_economics_repository.py:591(<genexpr>)
+       46    0.000    0.000    0.014    0.000 ozon_list_cache.py:118(revision)
+       48    0.000    0.000    0.013    0.000 ozon_list_revision.py:108(__call__)
+       21    0.000    0.000    0.013    0.001 engine.py:839(run_sync)
+       30    0.000    0.000    0.012    0.000 elements.py:695(_compile_w_cache)
+       75    0.000    0.000    0.011    0.000 main.py:802(model_validate_json)
+       75    0.009    0.000    0.011    0.000 {method 'validate_json' of 'pydantic_core._pydantic_core.SchemaValidator' objects}
+        1    0.000    0.000    0.011    0.011 async_advertising_repository.py:34(decode_legacy_reports)
+       19    0.000    0.000    0.011    0.001 base.py:1275(close)
+       36    0.000    0.000    0.011    0.000 async_advertising_repository.py:36(<genexpr>)
+
+
+   Ordered by: cumulative time
+   List reduced from 1971 to 13 due to restriction <'(calculate_day|spend_summary|base_products|breakdown|report_period|weight|size|_compose)'>
+
+Function                                        called...
+                                                    ncalls  tottime  cumtime
+advertising_normalizer.py:509(breakdown)        ->      10    0.000    0.000  advertising_normalizer.py:46(period_days)
+                                                        10    0.000    0.000  advertising_normalizer.py:70(kind_source)
+                                                     78/46    0.000    0.004  advertising_normalizer.py:524(<genexpr>)
+                                                        72    0.000    0.000  advertising_normalizer.py:529(<genexpr>)
+                                                         9    0.000    0.000  advertising_normalizer.py:562(_breakdown)
+                                                         9    0.000    0.000  {method 'values' of 'dict' objects}
+compiler.py:5460(_compose_select_body)          ->      15    0.000    0.000  compiler.py:785(warn)
+                                                        14    0.000    0.002  compiler.py:2983(_generate_delimited_and_list)
+                                                         5    0.000    0.000  compiler.py:5645(group_by_clause)
+                                                         2    0.000    0.000  compiler.py:5656(order_by_clause)
+                                                        15    0.000    0.000  selectable.py:4335(_has_row_limiting_clause)
+                                                     15/11    0.000    0.003  visitors.py:116(_compiler_dispatch)
+                                                        30    0.000    0.000  {method 'join' of 'str' objects}
+ozon_economics_repository.py:80(base_products)  ->       1    0.000    0.000  contextlib.py:136(__enter__)
+                                                         1    0.000    0.000  contextlib.py:145(__exit__)
+                                                         1    0.000    0.000  contextlib.py:303(helper)
+                                                         0    0.000    0.000  ozon.py:25(load_products)
+                                                        22    0.000    0.000  ozon_economics_repository.py:101(<genexpr>)
+advertising_normalizer.py:562(_breakdown)       ->     125    0.000    0.000  advertising_normalizer.py:569(<genexpr>)
+                                                       160    0.000    0.001  advertising_normalizer.py:579(<genexpr>)
+                                                        20    0.000    0.000  main.py:270(__init__)
+                                                        20    0.000    0.000  {built-in method builtins.all}
+                                                        20    0.000    0.000  {built-in method builtins.any}
+                                                         5    0.000    0.000  {built-in method builtins.iter}
+                                                         5    0.000    0.000  {built-in method builtins.len}
+                                                        20    0.000    0.000  {built-in method builtins.max}
+                                                         5    0.000    0.000  {built-in method builtins.next}
+                                                        40    0.000    0.000  {built-in method builtins.sorted}
+                                                        15    0.000    0.000  {built-in method builtins.sum}
+advertising_normalizer.py:533(breakdowns)       ->       1    0.000    0.000  advertising_normalizer.py:46(period_days)
+                                                        11    0.000    0.001  advertising_normalizer.py:556(<genexpr>)
+                                                         1    0.000    0.000  enum.py:795(__iter__)
+                                                        98    0.000    0.000  {method 'append' of 'list' objects}
+                                                         1    0.000    0.000  {method 'items' of 'dict' objects}
+                                                         1    0.000    0.000  {method 'values' of 'dict' objects}
+ozon_margin.py:93(calculate_day)                ->       8    0.000    0.001  margin_normalizer.py:46(day_margin)
+                                                         1    0.000    0.000  {method 'append' of 'list' objects}
+                                                        16    0.000    0.000  {method 'get' of 'dict' objects}
+advertising_normalizer.py:412(spend_summary)    ->       2    0.000    0.000  advertising_normalizer.py:46(period_days)
+                                                         2    0.000    0.000  advertising_normalizer.py:349(spend_days)
+                                                         9    0.000    0.000  advertising_normalizer.py:427(<genexpr>)
+                                                         9    0.000    0.000  advertising_normalizer.py:434(<genexpr>)
+                                                         2    0.000    0.000  advertising_normalizer.py:435(<genexpr>)
+                                                         2    0.000    0.000  main.py:270(__init__)
+                                                         2    0.000    0.000  {built-in method builtins.all}
+                                                         2    0.000    0.000  {built-in method builtins.any}
+                                                         1    0.000    0.000  {built-in method builtins.sum}
+_collections.py:534(_manage_size)               ->      15    0.000    0.000  {built-in method builtins.len}
+                                                        15    0.000    0.000  {method 'acquire' of '_thread.lock' objects}
+                                                        15    0.000    0.000  {method 'release' of '_thread.lock' objects}
+{built-in method _ctypes.sizeof}                ->
+queue.py:267(_qsize)                            ->      27    0.000    0.000  {built-in method builtins.len}
+json_representation.py:14(size)                 ->       4    0.000    0.000  {built-in method builtins.len}
+request_profile.py:99(response_sizes)           ->       1    0.000    0.000  {method 'get' of '_contextvars.ContextVar' objects}
+ozon_products_cache.py:62(size)                 ->
+
+
+         179585 function calls (176883 primitive calls) in 0.227 seconds
+
+   Ordered by: internal time
+   List reduced from 1971 to 40 due to restriction <40>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+1277/1268    0.030    0.000    0.520    0.000 {method 'run' of '_contextvars.Context' objects}
+      847    0.030    0.000    0.737    0.001 base_events.py:1962(_run_once)
+     1213    0.029    0.000    0.034    0.000 {built-in method _overlapped.GetQueuedCompletionStatus}
+      847    0.010    0.000    0.055    0.000 windows_events.py:762(_poll)
+       75    0.009    0.000    0.011    0.000 {method 'validate_json' of 'pydantic_core._pydantic_core.SchemaValidator' objects}
+    17444    0.006    0.000    0.007    0.000 advertising_normalizer.py:52(campaign_kind)
+      366    0.004    0.000    0.004    0.000 {method 'send' of '_socket.socket' objects}
+      247    0.003    0.000    0.019    0.000 advertising_normalizer.py:308(daily_expense)
+  357/354    0.003    0.000    0.003    0.000 {method 'get' of '_queue.SimpleQueue' objects}
+       20    0.003    0.000    0.003    0.000 {built-in method _sqlite3.connect}
+      425    0.002    0.000    0.250    0.001 concurrency.py:177(greenlet_spawn)
+  616/102    0.002    0.000    0.038    0.000 {method 'switch' of 'greenlet.greenlet' objects}
+    17114    0.002    0.000    0.002    0.000 {method 'get' of 'dict' objects}
+3858/3856    0.002    0.000    0.002    0.000 {built-in method builtins.getattr}
+     1145    0.002    0.000    0.002    0.000 ozon_advertising.py:21(parse_money)
+      366    0.002    0.000    0.002    0.000 {method 'WSARecv' of '_overlapped.Overlapped' objects}
+      702    0.002    0.000    0.003    0.000 {method 'validate_python' of 'pydantic_core._pydantic_core.SchemaValidator' objects}
+      293    0.001    0.000    0.122    0.000 ozon_economics_repository.py:212(products)
+      713    0.001    0.000    0.004    0.000 coercions.py:323(expect)
+     1259    0.001    0.000    0.594    0.000 events.py:87(_run)
+9237/9235    0.001    0.000    0.001    0.000 {built-in method builtins.isinstance}
+     1242    0.001    0.000    0.002    0.000 base_events.py:852(_call_soon)
+       30    0.001    0.000    0.002    0.000 cache_key.py:209(_generate_cache_key)
+      628    0.001    0.000    0.002    0.000 core.py:150(_execute)
+      366    0.001    0.000    0.007    0.000 windows_events.py:483(recv)
+        1    0.001    0.001    0.003    0.003 stock_sheet_inbound.py:39(summarize)
+       20    0.001    0.000    0.001    0.000 {built-in method _thread.start_joinable_thread}
+      847    0.001    0.000    0.078    0.000 windows_events.py:444(select)
+   627/15    0.001    0.000    0.008    0.001 visitors.py:116(_compiler_dispatch)
+        1    0.001    0.001    0.002    0.002 advertising_read_index.py:20(__init__)
+      366    0.001    0.000    0.002    0.000 windows_events.py:715(_register)
+      366    0.001    0.000    0.001    0.000 windows_events.py:55(__init__)
+      354    0.001    0.000    0.001    0.000 {method 'put_nowait' of '_queue.SimpleQueue' objects}
+      366    0.001    0.000    0.001    0.000 {method 'getresult' of '_overlapped.Overlapped' objects}
+     1264    0.001    0.000    0.001    0.000 events.py:36(__init__)
+6155/6140    0.001    0.000    0.001    0.000 {built-in method builtins.len}
+     1025    0.001    0.000    0.001    0.000 inbound_supplies.py:112(listed_status)
+  416/411    0.001    0.000    0.001    0.000 langhelpers.py:1452(__get__)
+      317    0.001    0.000    0.176    0.001 ozon_list_cache.py:196(build)
+      317    0.001    0.000    0.214    0.001 loading_cache.py:276(_build)
+
+
+
+
+=== target ===
+         111347 function calls (110119 primitive calls) in 0.140 seconds
+
+   Ordered by: cumulative time
+   List reduced from 1838 to 40 due to restriction <40>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+      709    0.023    0.000    0.476    0.001 base_events.py:1962(_run_once)
+     1056    0.001    0.000    0.347    0.000 events.py:87(_run)
+1072/1064    0.019    0.000    0.312    0.000 {method 'run' of '_contextvars.Context' objects}
+      365    0.001    0.000    0.163    0.000 concurrency.py:177(greenlet_spawn)
+      263    0.000    0.000    0.129    0.000 loading_cache.py:276(_build)
+      263    0.000    0.000    0.117    0.000 ozon_list_cache.py:196(build)
+       64    0.000    0.000    0.117    0.002 engine.py:485(close)
+      240    0.000    0.000    0.104    0.000 ozon_reports.py:162(target_report)
+      240    0.000    0.000    0.094    0.000 ozon_reports_repository.py:132(target_evidence)
+      709    0.001    0.000    0.063    0.000 windows_events.py:444(select)
+      226    0.000    0.000    0.063    0.000 ozon_economics_repository.py:243(target_products)
+      226    0.000    0.000    0.061    0.000 ozon_economics_repository.py:250(_assemble)
+   529/87    0.002    0.000    0.053    0.001 {method 'switch' of 'greenlet.greenlet' objects}
+      709    0.012    0.000    0.031    0.000 windows_events.py:762(_poll)
+      146    0.000    0.000    0.026    0.000 contextlib.py:209(__aenter__)
+      192    0.000    0.000    0.026    0.000 async_database.py:83(transaction)
+       16    0.000    0.000    0.026    0.002 base.py:1275(close)
+      160    0.000    0.000    0.023    0.000 base.py:151(__aenter__)
+      144    0.000    0.000    0.021    0.000 engine.py:273(start)
+       34    0.000    0.000    0.019    0.001 _tasks.py:322(_run_coro)
+       34    0.000    0.000    0.017    0.000 base.py:144(coro)
+       34    0.000    0.000    0.017    0.000 json_gzip.py:119(__call__)
+      108    0.000    0.000    0.015    0.000 engine.py:629(execute)
+        5    0.000    0.000    0.015    0.003 bench.py:162(hit)
+        5    0.000    0.000    0.014    0.003 _client.py:1751(get)
+       21    0.000    0.000    0.013    0.001 engine.py:839(run_sync)
+        1    0.000    0.000    0.013    0.013 async_read_models.py:83(load)
+       46    0.000    0.000    0.012    0.000 ozon_list_cache.py:118(revision)
+       48    0.000    0.000    0.012    0.000 ozon_list_revision.py:108(__call__)
+       34    0.000    0.000    0.012    0.000 middleware.py:29(__call__)
+     1017    0.007    0.000    0.011    0.000 {built-in method _overlapped.GetQueuedCompletionStatus}
+       16    0.000    0.000    0.008    0.001 base.py:1608(close)
+       16    0.000    0.000    0.008    0.000 base.py:1476(_checkin)
+       16    0.000    0.000    0.008    0.000 base.py:986(_finalize_fairy)
+       16    0.000    0.000    0.007    0.000 base.py:776(checkin)
+       16    0.000    0.000    0.007    0.000 base.py:462(_return_conn)
+       31    0.000    0.000    0.006    0.000 middleware.py:36(forward)
+       31    0.000    0.000    0.006    0.000 exceptions.py:47(__call__)
+       16    0.000    0.000    0.006    0.000 impl.py:297(_do_return_conn)
+       16    0.000    0.000    0.006    0.000 base.py:812(close)
+
+
+   Ordered by: cumulative time
+   List reduced from 1838 to 9 due to restriction <'(calculate_day|spend_summary|base_products|breakdown|report_period|weight|size|_compose)'>
+
+Function                                        called...
+                                                    ncalls  tottime  cumtime
+ozon_economics_repository.py:80(base_products)  ->       0    0.000    0.000  ozon.py:25(load_products)
+                                                        22    0.000    0.000  ozon_economics_repository.py:101(<genexpr>)
+compiler.py:5460(_compose_select_body)          ->       2    0.000    0.000  compiler.py:785(warn)
+                                                         2    0.000    0.000  compiler.py:2983(_generate_delimited_and_list)
+                                                         2    0.000    0.000  selectable.py:4335(_has_row_limiting_clause)
+                                                         2    0.000    0.000  visitors.py:116(_compiler_dispatch)
+                                                         4    0.000    0.000  {method 'join' of 'str' objects}
+advertising_normalizer.py:412(spend_summary)    ->       1    0.000    0.000  advertising_normalizer.py:46(period_days)
+                                                         1    0.000    0.000  advertising_normalizer.py:349(spend_days)
+                                                         1    0.000    0.000  advertising_normalizer.py:427(<genexpr>)
+                                                         8    0.000    0.000  advertising_normalizer.py:434(<genexpr>)
+                                                         1    0.000    0.000  advertising_normalizer.py:435(<genexpr>)
+                                                         1    0.000    0.000  main.py:270(__init__)
+                                                         1    0.000    0.000  {built-in method builtins.all}
+                                                         1    0.000    0.000  {built-in method builtins.any}
+{built-in method _ctypes.sizeof}                ->
+_collections.py:534(_manage_size)               ->       3    0.000    0.000  {built-in method builtins.len}
+                                                         3    0.000    0.000  {method 'acquire' of '_thread.lock' objects}
+                                                         3    0.000    0.000  {method 'release' of '_thread.lock' objects}
+queue.py:267(_qsize)                            ->      23    0.000    0.000  {built-in method builtins.len}
+json_representation.py:14(size)                 ->       4    0.000    0.000  {built-in method builtins.len}
+request_profile.py:99(response_sizes)           ->       1    0.000    0.000  {method 'get' of '_contextvars.ContextVar' objects}
+ozon_products_cache.py:62(size)                 ->
+
+
+         111347 function calls (110119 primitive calls) in 0.140 seconds
+
+   Ordered by: internal time
+   List reduced from 1838 to 40 due to restriction <40>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+      709    0.023    0.000    0.476    0.001 base_events.py:1962(_run_once)
+1072/1064    0.019    0.000    0.312    0.000 {method 'run' of '_contextvars.Context' objects}
+      709    0.012    0.000    0.031    0.000 windows_events.py:762(_poll)
+     1017    0.007    0.000    0.011    0.000 {built-in method _overlapped.GetQueuedCompletionStatus}
+      308    0.003    0.000    0.003    0.000 {method 'send' of '_socket.socket' objects}
+       16    0.002    0.000    0.002    0.000 {built-in method _sqlite3.connect}
+      439    0.002    0.000    0.003    0.000 {method 'validate_python' of 'pydantic_core._pydantic_core.SchemaValidator' objects}
+   529/87    0.002    0.000    0.053    0.001 {method 'switch' of 'greenlet.greenlet' objects}
+  300/298    0.002    0.000    0.002    0.000 {method 'get' of '_queue.SimpleQueue' objects}
+      365    0.001    0.000    0.163    0.000 concurrency.py:177(greenlet_spawn)
+3735/3733    0.001    0.000    0.001    0.000 {built-in method builtins.getattr}
+        1    0.001    0.001    0.003    0.003 stock_sheet_inbound.py:39(summarize)
+      308    0.001    0.000    0.001    0.000 {method 'WSARecv' of '_overlapped.Overlapped' objects}
+      595    0.001    0.000    0.004    0.000 coercions.py:323(expect)
+     1056    0.001    0.000    0.347    0.000 events.py:87(_run)
+     1044    0.001    0.000    0.002    0.000 base_events.py:852(_call_soon)
+       27    0.001    0.000    0.002    0.000 cache_key.py:209(_generate_cache_key)
+        5    0.001    0.000    0.001    0.000 async_read_models.py:14(bind_parameters)
+5715/5713    0.001    0.000    0.001    0.000 {built-in method builtins.isinstance}
+      308    0.001    0.000    0.004    0.000 windows_events.py:483(recv)
+     4132    0.001    0.000    0.001    0.000 {method 'get' of 'dict' objects}
+      532    0.001    0.000    0.002    0.000 core.py:150(_execute)
+      298    0.001    0.000    0.001    0.000 {method 'put_nowait' of '_queue.SimpleQueue' objects}
+      709    0.001    0.000    0.063    0.000 windows_events.py:444(select)
+5869/5866    0.001    0.000    0.001    0.000 {built-in method builtins.len}
+       16    0.001    0.000    0.001    0.000 {built-in method _thread.start_joinable_thread}
+     1025    0.001    0.000    0.001    0.000 inbound_supplies.py:112(listed_status)
+      308    0.001    0.000    0.001    0.000 windows_events.py:715(_register)
+      308    0.001    0.000    0.001    0.000 {method 'getresult' of '_overlapped.Overlapped' objects}
+     1061    0.001    0.000    0.001    0.000 events.py:36(__init__)
+      736    0.001    0.000    0.002    0.000 base_events.py:823(call_soon)
+       39    0.001    0.000    0.005    0.000 ozon_calculator.py:67(recalculate)
+      308    0.001    0.000    0.001    0.000 windows_events.py:55(__init__)
+      263    0.000    0.000    0.129    0.000 loading_cache.py:276(_build)
+      263    0.000    0.000    0.117    0.000 ozon_list_cache.py:196(build)
+      649    0.000    0.000    0.002    0.000 {function _OverlappedFuture.set_result at 0x00000289EB2F7B00}
+     1334    0.000    0.000    0.001    0.000 stock_sheet_inbound.py:35(_key)
+      616    0.000    0.000    0.000    0.000 _weakrefset.py:75(__contains__)
+      308    0.000    0.000    0.004    0.000 proactor_events.py:789(_loop_self_reading)
+       27    0.000    0.000    0.001    0.000 request_profile.py:54(record_sql)
+
+
+
+
+=== profit ===
+         718669 function calls (717111 primitive calls) in 0.724 seconds
+
+   Ordered by: cumulative time
+   List reduced from 1906 to 40 due to restriction <40>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+  792/791    0.026    0.000    3.373    0.004 base_events.py:1962(_run_once)
+1170/1169    0.001    0.000    2.876    0.002 events.py:87(_run)
+1175/1169    0.036    0.000    2.366    0.002 {method 'run' of '_contextvars.Context' objects}
+  313/312    0.000    0.000    1.601    0.005 _tasks.py:322(_run_coro)
+  313/312    0.000    0.000    1.136    0.004 base.py:144(coro)
+      312    0.000    0.000    1.130    0.004 json_gzip.py:119(__call__)
+      312    0.002    0.000    1.022    0.003 middleware.py:29(__call__)
+      409    0.002    0.000    0.704    0.002 concurrency.py:177(greenlet_spawn)
+       72    0.000    0.000    0.678    0.009 engine.py:485(close)
+      309    0.001    0.000    0.460    0.001 middleware.py:36(forward)
+      309    0.000    0.000    0.414    0.001 exceptions.py:47(__call__)
+      791    0.001    0.000    0.407    0.001 windows_events.py:444(select)
+      791    0.011    0.000    0.148    0.000 windows_events.py:762(_poll)
+      110    0.004    0.000    0.142    0.001 ozon_economics_repository.py:442(<genexpr>)
+     1129    0.121    0.000    0.126    0.000 {built-in method _overlapped.GetQueuedCompletionStatus}
+  618/309    0.001    0.000    0.123    0.000 _exception_handler.py:31(wrapped_app)
+        1    0.118    0.118    0.119    0.119 advertising_read_index.py:20(__init__)
+      309    0.000    0.000    0.114    0.000 asyncexitstack.py:15(__call__)
+      309    0.000    0.000    0.090    0.000 routing.py:679(__call__)
+      309    0.000    0.000    0.088    0.000 routing.py:2908(app)
+      309    0.000    0.000    0.074    0.000 routing.py:1913(handle)
+      309    0.001    0.000    0.073    0.000 routing.py:3009(handle)
+    19653    0.038    0.000    0.062    0.000 {method 'validate_python' of 'pydantic_core._pydantic_core.SchemaValidator' objects}
+      109    0.003    0.000    0.054    0.000 advertising_normalizer.py:533(breakdowns)
+    17891    0.008    0.000    0.052    0.000 main.py:270(__init__)
+     1199    0.001    0.000    0.050    0.000 advertising_normalizer.py:556(<genexpr>)
+      338    0.000    0.000    0.048    0.000 proactor_events.py:789(_loop_self_reading)
+     1100    0.009    0.000    0.048    0.000 advertising_normalizer.py:562(_breakdown)
+      304    0.000    0.000    0.046    0.000 routing.py:438(app)
+      301    0.000    0.000    0.044    0.000 routing.py:372(run_endpoint_function)
+      301    0.006    0.000    0.042    0.000 ozon_reports.py:70(profit_data)
+      872    0.001    0.000    0.041    0.000 ozon_margin.py:93(calculate_day)
+      872    0.008    0.000    0.040    0.000 margin_normalizer.py:46(day_margin)
+   591/99    0.003    0.000    0.039    0.000 {method 'switch' of 'greenlet.greenlet' objects}
+      309    0.000    0.000    0.039    0.000 routing.py:1918(_handle_selected)
+      872    0.001    0.000    0.038    0.000 ozon_economics_repository.py:688(<genexpr>)
+      309    0.000    0.000    0.036    0.000 routing.py:1359(handle)
+      301    0.001    0.000    0.036    0.000 ozon_reports.py:97(profit)
+      309    0.001    0.000    0.036    0.000 routing.py:151(app)
+     1374    0.005    0.000    0.032    0.000 main.py:802(model_validate_json)
+
+
+   Ordered by: cumulative time
+   List reduced from 1906 to 11 due to restriction <'(calculate_day|spend_summary|base_products|breakdown|report_period|weight|size|_compose)'>
+
+Function                                        called...
+                                                    ncalls  tottime  cumtime
+advertising_normalizer.py:533(breakdowns)       ->     109    0.000    0.001  advertising_normalizer.py:46(period_days)
+                                                      1199    0.001    0.050  advertising_normalizer.py:556(<genexpr>)
+                                                       109    0.000    0.000  enum.py:795(__iter__)
+                                                     10682    0.001    0.001  {method 'append' of 'list' objects}
+                                                       109    0.000    0.000  {method 'items' of 'dict' objects}
+                                                       109    0.000    0.000  {method 'values' of 'dict' objects}
+advertising_normalizer.py:562(_breakdown)       ->    6497    0.001    0.001  advertising_normalizer.py:569(<genexpr>)
+                                                      8800    0.004    0.028  advertising_normalizer.py:579(<genexpr>)
+                                                      1100    0.000    0.004  main.py:270(__init__)
+                                                      1100    0.001    0.002  {built-in method builtins.all}
+                                                      1100    0.001    0.002  {built-in method builtins.any}
+                                                       329    0.000    0.000  {built-in method builtins.iter}
+                                                       329    0.000    0.000  {built-in method builtins.len}
+                                                      1100    0.001    0.002  {built-in method builtins.max}
+                                                       329    0.000    0.000  {built-in method builtins.next}
+                                                      2200    0.000    0.000  {built-in method builtins.sorted}
+                                                       771    0.000    0.000  {built-in method builtins.sum}
+ozon_margin.py:93(calculate_day)                ->     872    0.008    0.040  margin_normalizer.py:46(day_margin)
+                                                       109    0.000    0.000  {method 'append' of 'list' objects}
+                                                      1744    0.000    0.000  {method 'get' of 'dict' objects}
+advertising_normalizer.py:412(spend_summary)    ->     218    0.000    0.001  advertising_normalizer.py:46(period_days)
+                                                       218    0.005    0.015  advertising_normalizer.py:349(spend_days)
+                                                       981    0.000    0.000  advertising_normalizer.py:427(<genexpr>)
+                                                       981    0.000    0.000  advertising_normalizer.py:434(<genexpr>)
+                                                       218    0.000    0.000  advertising_normalizer.py:435(<genexpr>)
+                                                       218    0.000    0.001  main.py:270(__init__)
+                                                       218    0.000    0.000  {built-in method builtins.all}
+                                                       218    0.000    0.000  {built-in method builtins.any}
+                                                       109    0.000    0.000  {built-in method builtins.sum}
+ozon_economics_repository.py:80(base_products)  ->       1    0.000    0.000  contextlib.py:136(__enter__)
+                                                         1    0.000    0.000  contextlib.py:145(__exit__)
+                                                         1    0.000    0.000  contextlib.py:303(helper)
+                                                         1    0.000    0.000  main.py:270(__init__)
+                                                         0    0.000    0.000  ozon.py:25(load_products)
+                                                        22    0.000    0.000  ozon_economics_repository.py:101(<genexpr>)
+                                                         1    0.000    0.000  {method 'append' of 'list' objects}
+advertising_normalizer.py:509(breakdown)        ->      10    0.000    0.000  advertising_normalizer.py:46(period_days)
+                                                        10    0.000    0.000  advertising_normalizer.py:70(kind_source)
+                                                        80    0.000    0.010  advertising_normalizer.py:524(<genexpr>)
+                                                        80    0.000    0.000  advertising_normalizer.py:529(<genexpr>)
+                                                        10    0.000    0.000  advertising_normalizer.py:562(_breakdown)
+                                                        10    0.000    0.000  {method 'values' of 'dict' objects}
+compiler.py:5460(_compose_select_body)          ->       5    0.000    0.000  compiler.py:785(warn)
+                                                         5    0.000    0.001  compiler.py:2983(_generate_delimited_and_list)
+                                                         5    0.000    0.000  selectable.py:4335(_has_row_limiting_clause)
+                                                         5    0.000    0.000  visitors.py:116(_compiler_dispatch)
+                                                        10    0.000    0.000  {method 'join' of 'str' objects}
+{built-in method _ctypes.sizeof}                ->
+_collections.py:534(_manage_size)               ->       4    0.000    0.000  {built-in method builtins.len}
+                                                         4    0.000    0.000  {method 'acquire' of '_thread.lock' objects}
+                                                         4    0.000    0.000  {method 'release' of '_thread.lock' objects}
+queue.py:267(_qsize)                            ->       6    0.000    0.000  {built-in method builtins.len}
+request_profile.py:99(response_sizes)           ->       1    0.000    0.000  {method 'get' of '_contextvars.ContextVar' objects}
+
+
+         718669 function calls (717111 primitive calls) in 0.724 seconds
+
+   Ordered by: internal time
+   List reduced from 1906 to 40 due to restriction <40>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+     1129    0.121    0.000    0.126    0.000 {built-in method _overlapped.GetQueuedCompletionStatus}
+        1    0.118    0.118    0.119    0.119 advertising_read_index.py:20(__init__)
+    19653    0.038    0.000    0.062    0.000 {method 'validate_python' of 'pydantic_core._pydantic_core.SchemaValidator' objects}
+1175/1169    0.036    0.000    2.366    0.002 {method 'run' of '_contextvars.Context' objects}
+  792/791    0.026    0.000    3.373    0.004 base_events.py:1962(_run_once)
+     1374    0.023    0.000    0.028    0.000 {method 'validate_json' of 'pydantic_core._pydantic_core.SchemaValidator' objects}
+     9219    0.014    0.000    0.020    0.000 ozon_advertising.py:21(parse_money)
+      791    0.011    0.000    0.148    0.000 windows_events.py:762(_poll)
+     1100    0.009    0.000    0.048    0.000 advertising_normalizer.py:562(_breakdown)
+      436    0.009    0.000    0.022    0.000 drr.py:117(metrics)
+    17891    0.008    0.000    0.052    0.000 main.py:270(__init__)
+      872    0.008    0.000    0.040    0.000 margin_normalizer.py:46(day_margin)
+    55268    0.008    0.000    0.008    0.000 {method 'get' of 'dict' objects}
+    19741    0.006    0.000    0.009    0.000 margin_normalizer.py:12(money)
+    18204    0.006    0.000    0.007    0.000 advertising_normalizer.py:52(campaign_kind)
+     3405    0.006    0.000    0.015    0.000 main.py:1036(__copy__)
+      301    0.006    0.000    0.042    0.000 ozon_reports.py:70(profit_data)
+     6565    0.005    0.000    0.012    0.000 {built-in method builtins.sum}
+     1669    0.005    0.000    0.017    0.000 advertising_normalizer.py:308(daily_expense)
+35320/35318    0.005    0.000    0.005    0.000 {built-in method builtins.getattr}
+      328    0.005    0.000    0.017    0.000 advertising_normalizer.py:349(spend_days)
+    10244    0.005    0.000    0.008    0.000 copy.py:62(copy)
+     1374    0.005    0.000    0.032    0.000 main.py:802(model_validate_json)
+     3405    0.005    0.000    0.023    0.000 main.py:410(model_copy)
+      109    0.005    0.000    0.009    0.000 advertising_normalizer.py:439(traffic_metrics)
+      110    0.004    0.000    0.142    0.001 ozon_economics_repository.py:442(<genexpr>)
+     8800    0.004    0.000    0.028    0.000 advertising_normalizer.py:579(<genexpr>)
+     8074    0.004    0.000    0.008    0.000 {built-in method builtins.any}
+      338    0.004    0.000    0.004    0.000 {method 'send' of '_socket.socket' objects}
+    18230    0.003    0.000    0.003    0.000 {method 'quantize' of 'decimal.Decimal' objects}
+     9715    0.003    0.000    0.003    0.000 {method 'isoformat' of 'datetime.date' objects}
+27946/27944    0.003    0.000    0.003    0.000 {built-in method builtins.isinstance}
+    27803    0.003    0.000    0.003    0.000 {method 'replace' of 'str' objects}
+     6854    0.003    0.000    0.003    0.000 advertising_normalizer.py:47(<genexpr>)
+      746    0.003    0.000    0.013    0.000 margin_normalizer.py:16(unit_margin)
+      109    0.003    0.000    0.014    0.000 drr.py:209(calculator)
+       18    0.003    0.000    0.003    0.000 {built-in method _sqlite3.connect}
+      109    0.003    0.000    0.054    0.000 advertising_normalizer.py:533(breakdowns)
+      218    0.003    0.000    0.005    0.000 turnover_normalizer.py:8(period_turnover)
+   591/99    0.003    0.000    0.039    0.000 {method 'switch' of 'greenlet.greenlet' objects}
+
+
+
+
+=== inbound standalone (7 stores, synchronous) ===
+         3443625 function calls in 0.867 seconds
+
+   Ordered by: cumulative time
+   List reduced from 34 to 30 due to restriction <30>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        7    0.447    0.064    0.867    0.124 inbound_read_repository.py:73(snapshot_contents)
+        7    0.000    0.000    0.117    0.017 inbound_read_repository.py:66(decode_inbound_supplies)
+  1301860    0.099    0.000    0.099    0.000 {method 'pop' of 'list' objects}
+  1301860    0.087    0.000    0.087    0.000 {built-in method builtins.id}
+        7    0.000    0.000    0.070    0.010 type_adapter.py:362(validate_python)
+        7    0.068    0.010    0.070    0.010 {method 'validate_python' of 'pydantic_core._pydantic_core.SchemaValidator' objects}
+        7    0.000    0.000    0.047    0.007 __init__.py:299(loads)
+        7    0.000    0.000    0.047    0.007 decoder.py:340(decode)
+        7    0.047    0.007    0.047    0.007 decoder.py:351(raw_decode)
+   293207    0.034    0.000    0.034    0.000 {built-in method builtins.isinstance}
+   129638    0.022    0.000    0.022    0.000 {built-in method sys.getsizeof}
+   129638    0.019    0.000    0.019    0.000 {method 'add' of 'set' objects}
+    95707    0.018    0.000    0.018    0.000 {method 'extend' of 'list' objects}
+    62126    0.007    0.000    0.007    0.000 {method 'append' of 'list' objects}
+    31063    0.005    0.000    0.005    0.000 {built-in method builtins.vars}
+    31063    0.004    0.000    0.004    0.000 {method 'keys' of 'dict' objects}
+    31063    0.004    0.000    0.004    0.000 {method 'values' of 'dict' objects}
+    31063    0.003    0.000    0.003    0.000 main.py:323(model_fields_set)
+     2511    0.001    0.000    0.002    0.000 inbound_supplies.py:67(normalize_saved_stage)
+     2511    0.000    0.000    0.000    0.000 {method 'get' of 'dict' objects}
+       42    0.000    0.000    0.000    0.000 {built-in method builtins.next}
+        7    0.000    0.000    0.000    0.000 {method 'disable' of '_lsprof.Profiler' objects}
+       21    0.000    0.000    0.000    0.000 contextlib.py:136(__enter__)
+       21    0.000    0.000    0.000    0.000 contextlib.py:303(helper)
+       42    0.000    0.000    0.000    0.000 request_profile.py:104(stage)
+       21    0.000    0.000    0.000    0.000 contextlib.py:145(__exit__)
+       21    0.000    0.000    0.000    0.000 contextlib.py:108(__init__)
+       21    0.000    0.000    0.000    0.000 {method 'get' of '_contextvars.ContextVar' objects}
+       14    0.000    0.000    0.000    0.000 {method 'match' of 're.Pattern' objects}
+        7    0.000    0.000    0.000    0.000 <string>:2(__init__)
+
+
+         3443625 function calls in 0.867 seconds
+
+   Ordered by: internal time
+   List reduced from 34 to 30 due to restriction <30>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        7    0.447    0.064    0.867    0.124 inbound_read_repository.py:73(snapshot_contents)
+  1301860    0.099    0.000    0.099    0.000 {method 'pop' of 'list' objects}
+  1301860    0.087    0.000    0.087    0.000 {built-in method builtins.id}
+        7    0.068    0.010    0.070    0.010 {method 'validate_python' of 'pydantic_core._pydantic_core.SchemaValidator' objects}
+        7    0.047    0.007    0.047    0.007 decoder.py:351(raw_decode)
+   293207    0.034    0.000    0.034    0.000 {built-in method builtins.isinstance}
+   129638    0.022    0.000    0.022    0.000 {built-in method sys.getsizeof}
+   129638    0.019    0.000    0.019    0.000 {method 'add' of 'set' objects}
+    95707    0.018    0.000    0.018    0.000 {method 'extend' of 'list' objects}
+    62126    0.007    0.000    0.007    0.000 {method 'append' of 'list' objects}
+    31063    0.005    0.000    0.005    0.000 {built-in method builtins.vars}
+    31063    0.004    0.000    0.004    0.000 {method 'keys' of 'dict' objects}
+    31063    0.004    0.000    0.004    0.000 {method 'values' of 'dict' objects}
+    31063    0.003    0.000    0.003    0.000 main.py:323(model_fields_set)
+     2511    0.001    0.000    0.002    0.000 inbound_supplies.py:67(normalize_saved_stage)
+     2511    0.000    0.000    0.000    0.000 {method 'get' of 'dict' objects}
+        7    0.000    0.000    0.000    0.000 {method 'disable' of '_lsprof.Profiler' objects}
+        7    0.000    0.000    0.117    0.017 inbound_read_repository.py:66(decode_inbound_supplies)
+       21    0.000    0.000    0.000    0.000 {method 'get' of '_contextvars.ContextVar' objects}
+       21    0.000    0.000    0.000    0.000 contextlib.py:108(__init__)
+       42    0.000    0.000    0.000    0.000 {built-in method builtins.next}
+        7    0.000    0.000    0.047    0.007 decoder.py:340(decode)
+       21    0.000    0.000    0.000    0.000 contextlib.py:303(helper)
+       21    0.000    0.000    0.000    0.000 contextlib.py:145(__exit__)
+       14    0.000    0.000    0.000    0.000 {method 'match' of 're.Pattern' objects}
+       42    0.000    0.000    0.000    0.000 request_profile.py:104(stage)
+       21    0.000    0.000    0.000    0.000 contextlib.py:136(__enter__)
+        7    0.000    0.000    0.047    0.007 __init__.py:299(loads)
+        7    0.000    0.000    0.000    0.000 <string>:2(__init__)
+       21    0.000    0.000    0.000    0.000 {built-in method builtins.getattr}

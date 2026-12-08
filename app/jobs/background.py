@@ -699,6 +699,21 @@ async def lifespan(application: FastAPI):
             from app.stock.fbo_sync import reconcile_saved
 
             await reconcile_saved(resources.database)
-            yield
+            watcher = None
+            if (
+                settings.ozon_products_cache_seconds
+                and settings.ozon_products_cache_import_marker is not None
+            ):
+                from app.infrastructure.ozon_products_report import watch_advertising_imports
+
+                watcher = asyncio.create_task(
+                    watch_advertising_imports(resources, settings.ozon_products_cache_import_marker)
+                )
+            try:
+                yield
+            finally:
+                if watcher is not None:
+                    watcher.cancel()
+                    await asyncio.gather(watcher, return_exceptions=True)
     finally:
         logger.info("application_stopped")

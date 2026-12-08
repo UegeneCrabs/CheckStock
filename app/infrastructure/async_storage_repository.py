@@ -1,12 +1,13 @@
 from datetime import UTC, date, datetime
 
 from sqlalchemy import func, select
-from sqlalchemy.engine import ScalarResult
+from sqlalchemy.engine import Row, ScalarResult
 
 from app.core.constants import Marketplace
 from app.dto.ozon_storage import StorageReportTicket, StorageSnapshot, StorageStoreData, StorageStoreSnapshot
 from app.infrastructure.async_database import AsyncDatabase, table_for, upsert
 from app.infrastructure.orm import StockItemRecord
+from app.infrastructure.ozon_product_scope import OzonProductKeys, product_key_filters
 from app.infrastructure.ozon_storage_orm import (
     OzonStorageDailyRecord,
     OzonStorageReportRecord,
@@ -157,7 +158,11 @@ class AsyncStorageRepository:
             )
             return tuple(StorageSnapshot.model_validate_json(row) for row in rows)
 
-    async def latest(self, stores: tuple[str, ...], day: date) -> tuple[StorageStoreData, ...]:
+    async def latest(
+        self, stores: tuple[str, ...], day: date, *, articles: OzonProductKeys | None = None
+    ) -> tuple[StorageStoreData, ...]:
+        if not stores:
+            return ()
         table = table_for(OzonStorageDailyRecord)
         runs = table_for(OzonStorageRunRecord)
         async with self.database.transaction() as connection:
@@ -171,28 +176,29 @@ class AsyncStorageRepository:
                 .group_by(runs.c.store_slug)
                 .subquery()
             )
-            rows = await connection.execute(
-                select(table.c.store_slug, table.c.payload).join(
-                    latest, (table.c.store_slug == latest.c.store_slug) & (table.c.day == latest.c.day)
-                )
+            statement = select(table.c.store_slug, table.c.payload).join(
+                latest, (table.c.store_slug == latest.c.store_slug) & (table.c.day == latest.c.day)
             )
-            products: dict[str, list[StorageSnapshot]] = {store: [] for store in stores}
-            for row in rows:
-                products[row.store_slug].append(StorageSnapshot.model_validate_json(row.payload))
+            payloads: list[Row[*tuple[object, ...]]] = []
+            for predicates in product_key_filters(table.c.store_slug, table.c.article, articles):
+                payloads.extend(await connection.execute(statement.where(*predicates)))
             attempts = {
                 row.store_slug: row
                 for row in await connection.execute(
                     select(runs).where(runs.c.store_slug.in_(stores), runs.c.day == day.isoformat())
                 )
             }
-            return tuple(
-                StorageStoreData(
-                    store_slug=store,
-                    products=tuple(products[store]),
-                    attempted_at=datetime.fromisoformat(attempts[store].attempted_at)
-                    if store in attempts
-                    else None,
-                    error=attempts[store].error if store in attempts else None,
-                )
-                for store in stores
+        products: dict[str, list[StorageSnapshot]] = {store: [] for store in stores}
+        for row in payloads:
+            products[row.store_slug].append(StorageSnapshot.model_validate_json(row.payload))
+        return tuple(
+            StorageStoreData(
+                store_slug=store,
+                products=tuple(products[store]),
+                attempted_at=datetime.fromisoformat(attempts[store].attempted_at)
+                if store in attempts
+                else None,
+                error=attempts[store].error if store in attempts else None,
             )
+            for store in stores
+        )

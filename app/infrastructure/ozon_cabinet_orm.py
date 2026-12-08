@@ -1,7 +1,22 @@
-from sqlalchemy import Integer, String, Text
+from sqlalchemy import BigInteger, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.orm import OrmBase
+
+
+class OzonEconomicsRevisionRecord(OrmBase):
+    __tablename__ = "ozon_economics_store_revisions"
+
+    store_slug: Mapped[str] = mapped_column(String, primary_key=True)
+    version: Mapped[str] = mapped_column(String, nullable=False)
+
+
+class OzonSourceRevisionRecord(OrmBase):
+    __tablename__ = "ozon_cache_source_revisions"
+
+    source: Mapped[str] = mapped_column(String, primary_key=True)
+    store_slug: Mapped[str] = mapped_column(String, primary_key=True)
+    version: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
 
 class OzonCabinetRecord(OrmBase):

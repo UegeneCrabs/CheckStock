@@ -45,6 +45,7 @@
         return { title: 'CheckStock — Остатки — ' + store.name, section: 'stock', contentClass: 'content--store', values: {
             mutation_user_id: e(context.user.id), store_name: e(store.name), slug: e(store.slug), marketplace: e(data.marketplace), mp_ready: data.ready ? '1' : '0', can_edit_stock: data.can_edit ? '1' : '0',
             ff_options: data.fulfillments.map(value => option(value, value)).join(''),
+            outbound_ff_options: (data.outbound_fulfillments || []).map(value => option(value, value)).join(''),
             mp_tabs: store.marketplaces.map(mp => `<button class="mp-tab${mp === data.marketplace ? ' active' : ''}" type="button" role="tab" data-mp="${e(mp)}" data-ready="${Number(store.configured_marketplaces.includes(mp))}">${e(mp)}</button>`).join(''),
             total_button: '<button class="mp-tab mp-tab--total" type="button" role="tab" aria-selected="false" data-store-total>ТОТАЛ</button>',
             total_download_button: `<a class="btn-secondary stock-total-download" href="${link('/stock/total.xlsx', { store: store.slug })}" download>Скачать XLSX</a>`,

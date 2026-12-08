@@ -14,6 +14,7 @@ def upsert_sales_order_lines(lines: list[dict], synced_at: str) -> int:
         return 0
 
     columns = (
+        "dispatch_warehouse",
         "store_slug",
         "marketplace",
         "order_key",
@@ -43,10 +44,13 @@ def upsert_sales_order_lines(lines: list[dict], synced_at: str) -> int:
         "synced_at",
     )
     placeholders = ", ".join("?" for _ in columns)
-    updates = ", ".join(
-        f"{column} = excluded.{column}"
-        for column in columns
-        if column not in {"store_slug", "marketplace", "order_key", "line_key"}
+    updates = (
+        ", ".join(
+            f"{column} = excluded.{column}"
+            for column in columns
+            if column not in {"store_slug", "marketplace", "order_key", "line_key", "dispatch_warehouse"}
+        )
+        + ", dispatch_warehouse = COALESCE(excluded.dispatch_warehouse, sales_order_lines.dispatch_warehouse)"
     )
 
     with WRITE_LOCK:
@@ -324,8 +328,7 @@ def get_net_order_amounts_by_article(
             (marketplace, *store_slugs, date_from, date_to),
         ).fetchall()
     return {
-        (str(row["store_slug"]), str(row["article"])): round(float(row["amount"] or 0), 2)
-        for row in rows
+        (str(row["store_slug"]), str(row["article"])): round(float(row["amount"] or 0), 2) for row in rows
     }
 
 
@@ -348,8 +351,7 @@ def get_order_counts_by_article(
             (marketplace, *store_slugs, date_from, date_to),
         ).fetchall()
     return {
-        (str(row["store_slug"]), str(row["article"])): max(int(row["orders_count"] or 0), 0)
-        for row in rows
+        (str(row["store_slug"]), str(row["article"])): max(int(row["orders_count"] or 0), 0) for row in rows
     }
 
 

@@ -19,3 +19,11 @@ class OzonPriceChangeRecord(OrmBase):
     created_at: Mapped[str] = mapped_column(String, nullable=False)
     sent_at: Mapped[str | None] = mapped_column(String)
     payload: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class OzonPriceChangeReservation(OrmBase):
+    __tablename__ = "ozon_price_change_reservations"
+
+    store_slug: Mapped[str] = mapped_column(String, primary_key=True)
+    article: Mapped[str] = mapped_column(String, primary_key=True)
+    operation_id: Mapped[str] = mapped_column(String, nullable=False, unique=True)

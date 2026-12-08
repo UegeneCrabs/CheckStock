@@ -239,6 +239,10 @@ compose=(docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/d
 deploy_stage='validation of release Compose configuration'
 echo 'Checking release Compose configuration'
 "${compose[@]}" config --quiet </dev/null
+deploy_stage='legacy Yandex collector retirement'
+legacy_project="$(docker inspect --format '{{ index .Config.Labels "com.docker.compose.project" }}' "$db_id")"
+bash deploy/retire-yandex-parser.sh "$legacy_project" </dev/null
+
 deploy_stage='release image build'
 echo 'Building release image on server'
 "${compose[@]}" build app </dev/null

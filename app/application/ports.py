@@ -59,6 +59,7 @@ from app.dto.ozon_reports import (
     OzonProfitQuery,
     OzonReportCatalogItem,
     OzonReportEvidence,
+    OzonTargetEvidence,
     OzonTargetRecord,
     OzonTargetSave,
 )
@@ -105,16 +106,17 @@ from app.dto.identity import (
     WbTokenInfoCommand,
 )
 from app.dto.ozon_cabinet import OzonBuyoutSnapshot, OzonCabinetRecord, OzonCabinetSave
-from app.dto.ozon_history import OzonHistoryEvidence, OzonHistoryQuery
+from app.dto.ozon_history import OzonChartSettings, OzonHistoryEvidence, OzonHistoryQuery
 from app.dto.ozon_logistics import LogisticsStoreSnapshot
 from app.dto.ozon_margin import OzonMarginSnapshot
 from app.dto.ozon_price_changes import (
+    OzonPriceChangeIdentity,
     OzonPriceChangeOperation,
     OzonPriceChangePayload,
     OzonPriceChangeReceipt,
 )
 from app.dto.ozon_prices import SellerPriceItem
-from app.dto.ozon_promotion_entry import OzonEntryIdentity, OzonEntryOperation
+from app.dto.ozon_promotion_entry import OzonEntryOperation
 from app.dto.ozon_promotions import OzonBoostRecord, OzonBoostSave
 from app.dto.ozon_storage import StorageEvidence, StoragePeriod, StorageReportTicket, StorageStoreSnapshot
 from app.dto.spp_history import DailySppRow, HourlySppRow, SppHistoryQuery
@@ -203,6 +205,9 @@ class SupplyStockUnitOfWork(Protocol):
 
 
 class OzonHistoryReader(Protocol):
+    async def chart_settings(self, user_id: int) -> OzonChartSettings | None: ...
+    async def save_chart_settings(self, user_id: int, prefs: OzonChartSettings) -> None: ...
+
     async def load(self, query: OzonHistoryQuery, start: date, end: date) -> OzonHistoryEvidence: ...
 
 
@@ -243,7 +248,7 @@ class OzonPriceChangeStore(Protocol):
 
 
 class OzonPriceChangeClient(Protocol):
-    async def identity(self, article: str) -> OzonEntryIdentity: ...
+    async def identity(self, article: str) -> OzonPriceChangeIdentity: ...
 
     async def price(self, article: str, product_id: int) -> SellerPriceItem: ...
 
@@ -434,8 +439,12 @@ class OzonLimitStore(Protocol):
 class OzonReportsStore(Protocol):
     async def catalog(self, stores: tuple[str, ...]) -> tuple[OzonReportCatalogItem, ...]: ...
     async def has_product(self, store: str, article: str) -> bool: ...
-    async def evidence(self, query: OzonProfitQuery, stores: tuple[str, ...]) -> OzonReportEvidence: ...
-    async def targets(self, stores: tuple[str, ...]) -> dict[tuple[str, str], OzonTargetRecord]: ...
+    async def evidence(
+        self, query: OzonProfitQuery, stores: tuple[str, ...], *, today: date | None = None
+    ) -> OzonReportEvidence: ...
+    async def target_evidence(
+        self, query: OzonProductsQuery, today: date, selected: frozenset[tuple[str, str]] | None
+    ) -> OzonTargetEvidence: ...
     async def save_target(self, command: OzonTargetSave) -> OzonTargetRecord: ...
 
 

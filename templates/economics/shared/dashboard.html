@@ -1,4 +1,4 @@
-<link rel="stylesheet" href="/static/economics/shared/dashboard.css?v=20261119-toolbar" />
+<link rel="stylesheet" href="/static/economics/shared/dashboard.css?v=20261204-ozon-product-filter" />
 <link rel="stylesheet" href="/static/economics/shared/categories.css?v=20261020" />
 
 <section class="ue1c-page" id="unit-economics-1c" aria-label="Юнит-экономика $marketplace_name">
@@ -22,6 +22,14 @@
             <button class="ue1c-segment" data-state-filter="negative" type="button" title="Маржа ниже нуля за выбранный период">Товары в минус</button>
             <button class="ue1c-segment" data-state-filter="new" type="button">Новинки</button>
         </div>
+        <select class="ue1c-select ue1c-ozon-product-filter" id="ue1c-ozon-product-filter" aria-label="Фильтр товаров" hidden>
+            <option value="in_stock">С остатками</option>
+            <option value="all">Все</option>
+            <option value="out_of_stock">Без остатков</option>
+            <option value="incomplete">С неполными данными для расчёта юнитки</option>
+            <option value="new">Новинки</option>
+            <option value="negative">Товары в минус</option>
+        </select>
         <label class="ue1c-period-select">
             <span>Период</span>
             <select class="ue1c-select" id="ue1c-period-days" aria-label="Период экономики">
@@ -151,6 +159,6 @@
 </script>
 <script src="/static/economics/shared/wb-calculator.js?v=20260912"></script>
 <script src="/static/economics/shared/categories.js?v=20261020"></script>
-<script src="/static/economics/yandex/totals.js?v=20261029-current-turnover"></script>
+<script src="/static/economics/yandex/totals.js?v=20261204-yandex-advertising"></script>
 <script src="/static/economics/shared/product-comments.js?v=20261117"></script>
-<script src="/static/economics/shared/dashboard.js?v=20261117-shared-comments"></script>
+<script src="/static/economics/shared/dashboard.js?v=20261204-ozon-integration"></script>

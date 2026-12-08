@@ -14,6 +14,7 @@ from app.dto.product_comments import (
 )
 from app.infrastructure.product_comments_repository import ProductCommentsRepository
 from app.web.dependencies import AsyncResourcesDependency
+from app.web.json_gzip import require_json_write_response
 
 router = APIRouter(prefix="/api/unit-economics-1c/product-comments/{marketplace}")
 
@@ -41,6 +42,7 @@ async def save_comment(
 ) -> ProductComment:
     if payload.store_slug not in comment_stores(request, marketplace):
         raise HTTPException(HTTPStatus.FORBIDDEN, WebErrorCode.FORBIDDEN)
+    require_json_write_response(request)
     if not await ProductCommentsRepository(resources.database).save(marketplace, payload):
         raise HTTPException(HTTPStatus.NOT_FOUND, WebErrorCode.NOT_FOUND)
     return payload

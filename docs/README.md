@@ -10,6 +10,8 @@
 - [Обязательные правила разработки Ozon для всех чатов CheckStock](../.agents/skills/checkstock-task-guide/SKILL.md#обязательные-правила-разработки-ozon)
 - [Правила размещения, оформления и запуска тестов](../.agents/skills/checkstock-testing/SKILL.md)
 - [Архитектура и структура](architecture.md)
+- [Интерфейс Ozon: действующие JSON-маршруты и границы переноса общих страниц](ozon-web-contracts.md)
+- [Склады и заказы Ozon в калькуляторе](ozon-calculator.md#склады-и-заказы)
 - [Интерфейс Ozon: React-таблица, карточка и JSON-маршруты](ozon-web-contracts.md)
 - [График динамики Ozon за 7/14/30 дней: источники, пропуски и сравнение](ozon-history.md)
 - [Загрузка и нормализация заказов маркетплейсов](architecture.md#заказы-маркетплейсов)
@@ -35,6 +37,7 @@
 
 - [Складская схема StarUML: 28 таблиц с русскими названиями и полями](stock-schema.mdj) — открыть через File → Open; [структура SQLite без данных](stock-schema.sql).
 - [Атомарность складских операций и повторы запросов](f03-stock-transactions.md)
+- [ФФ «ДЕТСКИЙ МИР» и «АВИТО»: только поступления](f03-stock-transactions.md#фф-только-для-поступлений)
 - [Поставки на склады маркетплейсов](inbound-supplies.md)
 - [Поставки FBO: выбор одного ФФ, проверка остатков и ручное проведение](fbo-stock-movements.md)
 - [Табло поставок и серверная отметка «Поставлена на сток»](supply-arrivals.md)
@@ -44,6 +47,24 @@
 - [Три самостоятельных блока WB, Ozon и Яндекс Маркета: действия, расписания, итоги и подробности по товарам](google-week-update.md)
 
 ## Экономика и цены
+
+- [Профилирование API юнит-экономики Ozon и исходные измерения](ozon-api-profiling.md)
+- [Серверный кеш облегчённого списка Ozon, настройки и измерения](task-results/ozon-api-stage4.md)
+- [Полный кеш отчётов Ozon, карточки и сравнение нагрузки](task-results/ozon-api-stage5.md)
+- [Чтение каталога Ozon в одной сборке, SQL и парные замеры](task-results/ozon-api-stage6.md)
+- [Целевая цена Ozon, зависимости, кеш и сравнение нагрузки](task-results/ozon-api-stage7.md)
+- [Статусы заказов Ozon, повторные SQL и результаты профилирования](task-results/ozon-api-stage8.md)
+- [Товарооборот Ozon, пакетная локальность FBO и результаты этапа 9](task-results/ozon-api-stage9.md)
+- [Остатки Ozon, кеш Warehouses и результаты этапа 10](task-results/ozon-api-stage10.md)
+- [Общий снимок поставок Ozon, версии и результаты этапа 11](task-results/ozon-api-stage11.md)
+- [Реклама Ozon и инвалидация заказов, этап 12](task-results/ozon-api-stage12.md)
+- [Маржинальность Ozon, исторические снимки и корректировки, этап 13](task-results/ozon-api-stage13.md)
+- [Адресные выборки карточки и Target Price Ozon, этап 14](task-results/ozon-api-stage14.md)
+- [Профиль CPU, память и оптимизация DTO Ozon, этап 15](task-results/ozon-api-stage15.md)
+- [Настройки кабинетов, тарифы и внешние справочники Ozon, этап 16](task-results/ozon-api-stage16.md)
+- [Конкурентное выполнение, очереди и ресурсы Ozon, этап 17](task-results/ozon-api-stage17.md)
+- [Кеширование и ревизии API Ozon, этап 18](task-results/ozon-api-stage18.md)
+- [Backend API Ozon для React-разработчика, этап 19](frontend/ozon/README.md)
 
 - [Исходные параметры Ozon из Google Таблицы: product_id, SKU и общие листы](f05-economics-completeness.md#исходные-параметры-ozon-из-google-таблицы)
 
@@ -56,7 +77,6 @@
 
 - [Редактирование полей калькулятора Ozon, общий ДРР, подбор цены по прибыли и ROI, подсказки](ozon-calculator.md)
 - [Акции товара Ozon: даты, диаграмма Ганта, общие проценты бустинга, локальные цены, маржа и ROI](ozon-promotions.md)
-- [Ручное вступление в акции Ozon: контракт и журнал](ozon-promotions.md#ручное-вступление), [реализованный план](ozon-promotion-entry-plan.md)
 - [Маржа Ozon за сегодня и период: формула и дневные параметры](ozon-margin.md)
 - [Отчёты Ozon: юниточная прибыль, целевая цена и настройка ROI](ozon-reports.md)
 - [Связанные артикулы Ozon под калькулятором: модели, переходы и кэш](ozon-calculator.md#контракт-и-модули)
@@ -79,6 +99,7 @@
 - [Производительность чтения юнит-экономики и отчётов](economics-performance.md)
 - [Полнота расчёта экономики WB, Ozon и Яндекс Маркета](f05-economics-completeness.md)
 - [Нулевые и неизвестные остатки Ozon в экономике](f05-economics-completeness.md#ozon)
+- [Приостановка товаров Ozon с нулевым остатком](f05-economics-completeness.md#приостановка-товаров-ozon-с-нулевым-остатком)
 - [Дневные снимки экономики WB, Ozon и ЯМ](daily-economics-calendar.md)
 - [Юнит-экономика Яндекс Маркета](unit-economics-yandex.md)
 - [Общие комментарии в юнит-экономике WB, Яндекс Маркета и Ozon](unit-economics-comments.md)
@@ -87,8 +108,9 @@
 - [Доступы к кабинетам Яндекс Маркета](yandex-access.md)
 - [Цены витрины Яндекс Маркета](yandex-storefront-prices.md)
 - [Цены WB Кошелька](wb-wallet-prices.md)
-- [Выкуп и ДРР Ozon: период кабинета, возвраты и сегодняшний калькулятор](ozon-buyout.md)
+- [Выкуп и ДРР Ozon: период кабинета, возвраты и недельный калькулятор](ozon-buyout.md)
 - [Реклама Ozon: обновления каждые 30 минут, привязка SKU, догрузка пропусков и лимиты API](ozon-performance-api.md)
+- [Дневные суммы рекламы по артикулам в основной ручке Ozon](ozon-performance-api.md#чтение-дневных-таблиц-в-основной-ручке)
 - [Общие лимиты Seller и Performance API Ozon: Retry-After, частота, квоты ИП/ООО, очереди и восстановление](ozon-api-limits.md)
 
 ## Аналитика Ozon и Яндекс Маркета

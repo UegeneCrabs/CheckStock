@@ -46,7 +46,9 @@ from app.infrastructure.orm import (
     StockOperationRecord,
     UnitEconomics1CSourceValueRecord,
 )
+from app.infrastructure.ozon_list_revision import advance_store_revision
 from app.stock.fbo_availability import movement_availability
+from app.stock.fulfillment_policy import can_dispatch_from, outbound_fulfillments
 
 MOVEMENTS = table_for(FboSupplyMovementRecord)
 LINKS = table_for(FboSupplyBatchRecord)
@@ -106,7 +108,7 @@ class FboStockRepository:
                 ),
                 legacy=evidence.legacy,
                 linked_batch_ids=tuple(linked),
-                fulfillments=evidence.fulfillments,
+                fulfillments=outbound_fulfillments(evidence.fulfillments),
                 supply_refreshing=bool(sync and sync.status == "running"),
                 supply_last_attempt=sync.last_attempt if sync else None,
             )
@@ -327,6 +329,8 @@ class FboStockUnitOfWork:
 
     async def _stock_delta(self, allocation: FboAllocation, quantity: int, now: str) -> None:
         if quantity < 0:
+            if not can_dispatch_from(allocation.fulfillment):
+                raise FboStockError(FboStockErrorCode.INBOUND_ONLY_FULFILLMENT)
             changed = await self.connection.scalar(
                 update(STOCK)
                 .where(
@@ -464,6 +468,7 @@ class FboStockUnitOfWork:
             .all()
         )
         by_ff: dict[str, list[int]] = defaultdict(list)
+        stock_changed = False
         for row in links:
             by_ff[row["fulfillment"]].append(row["batch_id"])
         for fulfillment in sorted({key[0] for key in old.keys() | new.keys()}):
@@ -515,6 +520,7 @@ class FboStockUnitOfWork:
                 if allocation is None:
                     continue
                 if delta:
+                    stock_changed = True
                     await self._stock_delta(allocation, -delta, movement.updated_at)
                     await self._operation(
                         movement,
@@ -623,4 +629,6 @@ class FboStockUnitOfWork:
                 ("store_slug", "marketplace", "supply_key"),
             )
         )
+        if stock_changed and target.marketplace == Marketplace.OZON:
+            await advance_store_revision(self.connection, target.store_slug)
         return movement

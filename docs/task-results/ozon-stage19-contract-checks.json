@@ -1,0 +1,4581 @@
+{
+  "stage": 19,
+  "git_branch": "codex/ozon-calculator",
+  "git_head": "a6987f14",
+  "source_tree": {
+    "sha256": "758e1d1fe59a0d1251c1a879d26b64a5814b0d6fc7f06ec0b81b7f6e62a6c38b",
+    "files": 865,
+    "roots": [
+      "app",
+      "static",
+      "templates",
+      "frontend",
+      "tests"
+    ],
+    "manifest_format": "sorted forward-slash relative paths; SHA256, two spaces, path, LF"
+  },
+  "full": {
+    "openapi": "3.1.0",
+    "paths": 286,
+    "operations": 311,
+    "components_schemas": 415,
+    "canonical_sha256": "8d533a0895b169ff4d0c9346087335487cca57c11072093be1e66c75f77028d0",
+    "file_sha256": "ac19d4bb4904e91446ed645e82c85745a1b1c17431ee9195dc1f74a8c5ef2b92"
+  },
+  "ozon": {
+    "paths": 58,
+    "operations": 67,
+    "components_schemas": 247,
+    "described_fields": 1513,
+    "groups": {
+      "Авторизация и оболочка": 8,
+      "Аналитика и комментарии": 13,
+      "Предпросмотр и расчёты": 9,
+      "Экраны экономики": 13,
+      "Каталог и Seller API": 4,
+      "Запись настроек и целей": 6,
+      "Legacy HTML": 8,
+      "Операции цены": 4,
+      "Бинарный экспорт": 2
+    },
+    "local_refs": 247,
+    "file_sha256": "3eed567f874fd42f5ed860b2106f3f797d2426fdf20f2be3469e5d0ff0ef1fb2"
+  },
+  "validator": "openapi-spec-validator 0.7.2",
+  "runtime": {
+    "platform": "Windows, Python 3.13, Uvicorn, isolated synthetic SQLite",
+    "business_date": "2026-12-03",
+    "seller_transport": "httpx.MockTransport with no real Seller API calls",
+    "requests": 115,
+    "unique_documented_operations_called": 67,
+    "status_counts": {
+      "200": 79,
+      "401": 7,
+      "303": 4,
+      "404": 4,
+      "403": 3,
+      "422": 10,
+      "204": 1,
+      "405": 1,
+      "409": 3,
+      "502": 1,
+      "406": 1,
+      "503": 1
+    },
+    "expected_statuses_matched": 115,
+    "validated_response_formats": {
+      "headers_or_empty_body_verified": 11,
+      "runtime_status_not_declared": 20,
+      "validated_json": 74,
+      "unlisted_method_probe": 1,
+      "runtime_json_differs": 6,
+      "runtime_media_differs": 3
+    },
+    "media_mismatches": [
+      {
+        "id": "target-xlsx",
+        "route": "/api/unit-economics-1c/ozon/reports/target-price.xlsx",
+        "actual": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "declared": [
+          "application/json"
+        ]
+      },
+      {
+        "id": "profit-xlsx",
+        "route": "/sales/unit-economics-1c/ozon/reports/unit-profit.xlsx",
+        "actual": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "declared": [
+          "application/json"
+        ]
+      },
+      {
+        "id": "legacy-html-page",
+        "route": "/sales/unit-economics-1c/ozon",
+        "actual": "text/html",
+        "declared": [
+          "application/json"
+        ]
+      }
+    ],
+    "runtime_status_not_declared": [
+      "public-no-session",
+      "html-no-session",
+      "ui-cookie-only-ozon",
+      "legacy-invalid-login",
+      "legacy-login",
+      "legacy-login-second",
+      "unknown-store",
+      "product-detail-without-store",
+      "product-detail-missing",
+      "warehouses-missing",
+      "target-conflict",
+      "cabinet-conflict",
+      "category-upstream-denied",
+      "analytics-comment-conflict",
+      "price-negotiation-406",
+      "price-operation-other-user",
+      "full-overloaded",
+      "legacy-expired-session",
+      "legacy-logout",
+      "legacy-logout-api"
+    ],
+    "price_fixture_seller_calls": {
+      "POST /v3/product/info/list": 9,
+      "POST /v1/description-category/tree": 4,
+      "GET /v1/actions": 4,
+      "POST /v5/product/info/prices": 3,
+      "POST /v1/product/import/prices": 1
+    },
+    "cookiless_api_denied": true,
+    "ui_cookie_alone_denied_for_ozon": true,
+    "configured_store_acl_per_user": false,
+    "outside_configured_scope_denied": true,
+    "chart_settings_personal": true,
+    "boost_settings_shared": true,
+    "calls": [
+      {
+        "id": "legacy-login-form",
+        "method": "GET",
+        "path": "/login",
+        "operation_path": "/login",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "text/html; charset=utf-8",
+        "wire_headers": {
+          "content-length": "1874"
+        }
+      },
+      {
+        "id": "public-no-session",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/products",
+        "operation_path": "/api/unit-economics-1c/ozon/products",
+        "query": null,
+        "status": 401,
+        "expected": 401,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "68",
+          "vary": "Accept-Encoding"
+        }
+      },
+      {
+        "id": "html-no-session",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/products",
+        "operation_path": "/api/unit-economics-1c/ozon/products",
+        "query": null,
+        "status": 303,
+        "expected": 303,
+        "content_type": "",
+        "wire_headers": {
+          "content-length": "0",
+          "location": "/login"
+        },
+        "request_headers": {
+          "Accept": "text/html"
+        }
+      },
+      {
+        "id": "ui-wrong-host",
+        "method": "GET",
+        "path": "/api/auth/session",
+        "operation_path": "/api/auth/session",
+        "query": null,
+        "status": 404,
+        "expected": 404,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "22",
+          "cache-control": "no-store"
+        }
+      },
+      {
+        "id": "ui-no-session",
+        "method": "GET",
+        "path": "/api/auth/session",
+        "operation_path": "/api/auth/session",
+        "query": null,
+        "status": 401,
+        "expected": 401,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "26",
+          "cache-control": "no-store"
+        },
+        "request_headers": {
+          "Host": "localhost:5189",
+          "Origin": "http://localhost:5189"
+        }
+      },
+      {
+        "id": "ui-wrong-origin",
+        "method": "POST",
+        "path": "/api/auth/login",
+        "operation_path": "/api/auth/login",
+        "query": null,
+        "status": 403,
+        "expected": 403,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "27",
+          "cache-control": "no-store"
+        },
+        "body": {
+          "login": "{{test_username}}",
+          "password": "{{test_password}}"
+        },
+        "request_headers": {
+          "Host": "localhost:5189",
+          "Origin": "http://example.invalid"
+        }
+      },
+      {
+        "id": "ui-invalid-body",
+        "method": "POST",
+        "path": "/api/auth/login",
+        "operation_path": "/api/auth/login",
+        "query": null,
+        "status": 422,
+        "expected": 422,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "32",
+          "cache-control": "no-store"
+        },
+        "body": {
+          "login": "{{test_username}}",
+          "password": "{{test_password}}"
+        },
+        "request_headers": {
+          "Host": "localhost:5189",
+          "Origin": "http://localhost:5189"
+        }
+      },
+      {
+        "id": "ui-login",
+        "method": "POST",
+        "path": "/api/auth/login",
+        "operation_path": "/api/auth/login",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "66",
+          "cache-control": "no-store"
+        },
+        "body": {
+          "login": "{{test_username}}",
+          "password": "{{test_password}}"
+        },
+        "request_headers": {
+          "Host": "localhost:5189",
+          "Origin": "http://localhost:5189"
+        },
+        "set_cookie_attributes": [
+          {
+            "name": "paketa_ui_session",
+            "expires": null,
+            "path": "/",
+            "comment": null,
+            "domain": null,
+            "max-age": "1209600",
+            "secure": null,
+            "httponly": true,
+            "version": null,
+            "samesite": "lax"
+          }
+        ]
+      },
+      {
+        "id": "ui-session",
+        "method": "GET",
+        "path": "/api/auth/session",
+        "operation_path": "/api/auth/session",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "66",
+          "cache-control": "no-store"
+        },
+        "request_headers": {
+          "Host": "localhost:5189",
+          "Origin": "http://localhost:5189"
+        }
+      },
+      {
+        "id": "ui-cookie-only-ozon",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/products",
+        "operation_path": "/api/unit-economics-1c/ozon/products",
+        "query": null,
+        "status": 401,
+        "expected": 401,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "68",
+          "vary": "Accept-Encoding"
+        }
+      },
+      {
+        "id": "ui-logout",
+        "method": "POST",
+        "path": "/api/auth/logout",
+        "operation_path": "/api/auth/logout",
+        "query": null,
+        "status": 204,
+        "expected": 204,
+        "content_type": "",
+        "wire_headers": {
+          "cache-control": "no-store"
+        },
+        "request_headers": {
+          "Host": "localhost:5189",
+          "Origin": "http://localhost:5189"
+        },
+        "set_cookie_attributes": [
+          {
+            "name": "paketa_ui_session",
+            "expires": "Thu, 03 Dec 2026 20:03:31 GMT",
+            "path": "/",
+            "comment": null,
+            "domain": null,
+            "max-age": "0",
+            "secure": null,
+            "httponly": true,
+            "version": null,
+            "samesite": "lax"
+          }
+        ]
+      },
+      {
+        "id": "ui-session-after-logout",
+        "method": "GET",
+        "path": "/api/auth/session",
+        "operation_path": "/api/auth/session",
+        "query": null,
+        "status": 401,
+        "expected": 401,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "26",
+          "cache-control": "no-store"
+        },
+        "request_headers": {
+          "Host": "localhost:5189",
+          "Origin": "http://localhost:5189"
+        }
+      },
+      {
+        "id": "legacy-invalid-login",
+        "method": "POST",
+        "path": "/login",
+        "operation_path": "/login",
+        "query": null,
+        "status": 401,
+        "expected": 401,
+        "content_type": "text/html; charset=utf-8",
+        "wire_headers": {
+          "content-length": "1948"
+        },
+        "body": {
+          "login": "{{test_username}}",
+          "password": "{{test_password}}"
+        }
+      },
+      {
+        "id": "legacy-login",
+        "method": "POST",
+        "path": "/login",
+        "operation_path": "/login",
+        "query": null,
+        "status": 303,
+        "expected": 303,
+        "content_type": "",
+        "wire_headers": {
+          "content-length": "0",
+          "location": "/stock"
+        },
+        "body": {
+          "login": "{{test_username}}",
+          "password": "{{test_password}}"
+        },
+        "set_cookie_attributes": [
+          {
+            "name": "paketa_session",
+            "expires": null,
+            "path": "/",
+            "comment": null,
+            "domain": null,
+            "max-age": "1209600",
+            "secure": null,
+            "httponly": true,
+            "version": null,
+            "samesite": "lax"
+          }
+        ]
+      },
+      {
+        "id": "legacy-login-second",
+        "method": "POST",
+        "path": "/login",
+        "operation_path": "/login",
+        "query": null,
+        "status": 303,
+        "expected": 303,
+        "content_type": "",
+        "wire_headers": {
+          "content-length": "0",
+          "location": "/stock"
+        },
+        "body": {
+          "login": "{{test_username}}",
+          "password": "{{test_password}}"
+        },
+        "set_cookie_attributes": [
+          {
+            "name": "paketa_session",
+            "expires": null,
+            "path": "/",
+            "comment": null,
+            "domain": null,
+            "max-age": "1209600",
+            "secure": null,
+            "httponly": true,
+            "version": null,
+            "samesite": "lax"
+          }
+        ]
+      },
+      {
+        "id": "ui-context",
+        "method": "GET",
+        "path": "/api/ui/context",
+        "operation_path": "/api/ui/context",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-encoding": "gzip",
+          "content-length": "668",
+          "vary": "Accept-Encoding"
+        }
+      },
+      {
+        "id": "legacy-templates",
+        "method": "GET",
+        "path": "/api/ui/templates",
+        "operation_path": "/api/ui/templates",
+        "query": {
+          "modules": "common/ui"
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "406"
+        }
+      },
+      {
+        "id": "legacy-cross-origin-cors",
+        "method": "OPTIONS",
+        "path": "/api/unit-economics-1c/ozon/products",
+        "operation_path": "/api/unit-economics-1c/ozon/products",
+        "query": null,
+        "status": 405,
+        "expected": 405,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "31",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        },
+        "request_headers": {
+          "Origin": "http://example.invalid",
+          "Access-Control-Request-Method": "GET"
+        }
+      },
+      {
+        "id": "cabinet-list",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/cabinets",
+        "operation_path": "/api/unit-economics-1c/ozon/cabinets",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-encoding": "gzip",
+          "content-length": "641",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "product-list-default",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/products",
+        "operation_path": "/api/unit-economics-1c/ozon/products",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-encoding": "gzip",
+          "content-length": "1517",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "product-list-filtered",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/products",
+        "operation_path": "/api/unit-economics-1c/ozon/products",
+        "query": {
+          "store": "trusthome",
+          "date_from": "2026-11-26",
+          "date_to": "2026-12-02"
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-encoding": "gzip",
+          "content-length": "1457",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "list-unpaired-date",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/products",
+        "operation_path": "/api/unit-economics-1c/ozon/products",
+        "query": {
+          "date_from": "2026-11-26"
+        },
+        "status": 422,
+        "expected": 422,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "184",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "list-reversed-dates",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/products",
+        "operation_path": "/api/unit-economics-1c/ozon/products",
+        "query": {
+          "date_from": "2026-12-02",
+          "date_to": "2026-11-26"
+        },
+        "status": 422,
+        "expected": 422,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "191",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "list-wide-period",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/products",
+        "operation_path": "/api/unit-economics-1c/ozon/products",
+        "query": {
+          "date_from": "2025-12-01",
+          "date_to": "2026-12-02"
+        },
+        "status": 422,
+        "expected": 422,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "191",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "list-unknown-filter",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/products",
+        "operation_path": "/api/unit-economics-1c/ozon/products",
+        "query": {
+          "store": "trusthome",
+          "page": 2
+        },
+        "status": 422,
+        "expected": 422,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "113",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "unknown-store",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/products",
+        "operation_path": "/api/unit-economics-1c/ozon/products",
+        "query": {
+          "store": "outside-fixture"
+        },
+        "status": 403,
+        "expected": 403,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "22",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "products-full",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon",
+        "operation_path": "/api/unit-economics-1c/ozon",
+        "query": {
+          "store": "trusthome",
+          "date_from": "2026-11-26",
+          "date_to": "2026-12-02"
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-encoding": "gzip",
+          "content-length": "3797",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "product-detail",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon",
+        "operation_path": "/api/unit-economics-1c/ozon",
+        "query": {
+          "store": "trusthome",
+          "article": "one",
+          "date_from": "2026-11-26",
+          "date_to": "2026-12-02"
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-encoding": "gzip",
+          "content-length": "2682",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "same-article-other-store",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon",
+        "operation_path": "/api/unit-economics-1c/ozon",
+        "query": {
+          "store": "tris",
+          "article": "one",
+          "date_from": "2026-11-26",
+          "date_to": "2026-12-02"
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-encoding": "gzip",
+          "content-length": "2670",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "product-detail-without-store",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon",
+        "operation_path": "/api/unit-economics-1c/ozon",
+        "query": {
+          "article": "one"
+        },
+        "status": 403,
+        "expected": 403,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "22",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "product-detail-missing",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon",
+        "operation_path": "/api/unit-economics-1c/ozon",
+        "query": {
+          "store": "trusthome",
+          "article": "unknown"
+        },
+        "status": 404,
+        "expected": 404,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "22",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "warehouses",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/warehouses",
+        "operation_path": "/api/unit-economics-1c/ozon/warehouses",
+        "query": {
+          "store": "trusthome",
+          "article": "one"
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "721",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "warehouses-partial",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/warehouses",
+        "operation_path": "/api/unit-economics-1c/ozon/warehouses",
+        "query": {
+          "store": "trusthome",
+          "article": "partial"
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "724",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "warehouses-inactive",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/warehouses",
+        "operation_path": "/api/unit-economics-1c/ozon/warehouses",
+        "query": {
+          "store": "trusthome",
+          "article": "inactive"
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "603",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "warehouses-missing",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/warehouses",
+        "operation_path": "/api/unit-economics-1c/ozon/warehouses",
+        "query": {
+          "store": "trusthome",
+          "article": "missing"
+        },
+        "status": 404,
+        "expected": 404,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "22",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "warehouses-complete",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/warehouses",
+        "operation_path": "/api/unit-economics-1c/ozon/warehouses",
+        "query": {
+          "store": "trusthome",
+          "article": "one"
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-encoding": "gzip",
+          "content-length": "368",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "warehouses-stale",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/warehouses",
+        "operation_path": "/api/unit-economics-1c/ozon/warehouses",
+        "query": {
+          "store": "trusthome",
+          "article": "one"
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-encoding": "gzip",
+          "content-length": "378",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "history",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/history",
+        "operation_path": "/api/unit-economics-1c/ozon/history",
+        "query": {
+          "store": "trusthome",
+          "article": "one"
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-encoding": "gzip",
+          "content-length": "753",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "history-extra-period",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/history",
+        "operation_path": "/api/unit-economics-1c/ozon/history",
+        "query": {
+          "store": "trusthome",
+          "article": "one",
+          "days": 7
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-encoding": "gzip",
+          "content-length": "648",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "history-invalid-days",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/history",
+        "operation_path": "/api/unit-economics-1c/ozon/history",
+        "query": {
+          "store": "trusthome",
+          "article": "one",
+          "days": 9
+        },
+        "status": 422,
+        "expected": 422,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "132",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "chart-settings-default",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/history/settings",
+        "operation_path": "/api/unit-economics-1c/ozon/history/settings",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "4",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "chart-settings-save",
+        "method": "PUT",
+        "path": "/api/unit-economics-1c/ozon/history/settings",
+        "operation_path": "/api/unit-economics-1c/ozon/history/settings",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "92",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "order": [
+            "orders_count",
+            "stock_units"
+          ],
+          "visible": [
+            "orders_count"
+          ],
+          "enabled": true
+        }
+      },
+      {
+        "id": "chart-settings-invalid",
+        "method": "PUT",
+        "path": "/api/unit-economics-1c/ozon/history/settings",
+        "operation_path": "/api/unit-economics-1c/ozon/history/settings",
+        "query": null,
+        "status": 422,
+        "expected": 422,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "254",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "order": [
+            "orders_count",
+            "stock_units"
+          ],
+          "visible": [
+            "sales_units"
+          ],
+          "enabled": true
+        }
+      },
+      {
+        "id": "chart-settings-separate-user",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/history/settings",
+        "operation_path": "/api/unit-economics-1c/ozon/history/settings",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "4",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "target-price-all",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/reports/target-price",
+        "operation_path": "/api/unit-economics-1c/ozon/reports/target-price",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-encoding": "gzip",
+          "content-length": "1485",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "target-price-item",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/reports/target-price",
+        "operation_path": "/api/unit-economics-1c/ozon/reports/target-price",
+        "query": {
+          "store": "trusthome",
+          "article": "one"
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-encoding": "gzip",
+          "content-length": "953",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "target-preview",
+        "method": "POST",
+        "path": "/api/unit-economics-1c/ozon/reports/target-price/trusthome/preview",
+        "operation_path": "/api/unit-economics-1c/ozon/reports/target-price/{store}/preview",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-encoding": "gzip",
+          "content-length": "953",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "article": "one",
+          "target_roi_percent": 25,
+          "target_drr_percent": 5
+        }
+      },
+      {
+        "id": "target-save",
+        "method": "PUT",
+        "path": "/api/unit-economics-1c/ozon/reports/target-price/trusthome/targets",
+        "operation_path": "/api/unit-economics-1c/ozon/reports/target-price/{store}/targets",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "109",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "article": "one",
+          "target_roi_percent": 34
+        }
+      },
+      {
+        "id": "target-conflict",
+        "method": "PUT",
+        "path": "/api/unit-economics-1c/ozon/reports/target-price/trusthome/targets",
+        "operation_path": "/api/unit-economics-1c/ozon/reports/target-price/{store}/targets",
+        "query": null,
+        "status": 409,
+        "expected": 409,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "30",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "article": "one",
+          "target_roi_percent": 40
+        }
+      },
+      {
+        "id": "target-reset",
+        "method": "DELETE",
+        "path": "/api/unit-economics-1c/ozon/reports/target-price/trusthome/targets",
+        "operation_path": "/api/unit-economics-1c/ozon/reports/target-price/{store}/targets",
+        "query": {
+          "article": "one",
+          "revision": "2026-12-03T20:03:34.843682+00:00"
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "109",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "target-cabinet",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/reports/target-price/settings/trusthome",
+        "operation_path": "/api/unit-economics-1c/ozon/reports/target-price/settings/{store}",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "173",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "target-cabinet-save",
+        "method": "PUT",
+        "path": "/api/unit-economics-1c/ozon/reports/target-price/settings/trusthome",
+        "operation_path": "/api/unit-economics-1c/ozon/reports/target-price/settings/{store}",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "173",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "revision": 1,
+          "target_drr_percent": 6,
+          "target_roi_percent": 25.0,
+          "target_roi_by_code": {
+            "A": 20.0,
+            "B": 30.0,
+            "C": 50.0,
+            "D": 0.0,
+            "F": 50.0,
+            "NEW": 50.0,
+            "U": 20.0
+          }
+        }
+      },
+      {
+        "id": "target-xlsx",
+        "method": "POST",
+        "path": "/api/unit-economics-1c/ozon/reports/target-price.xlsx",
+        "operation_path": "/api/unit-economics-1c/ozon/reports/target-price.xlsx",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "wire_headers": {
+          "content-length": "5524",
+          "cache-control": "private, no-store",
+          "content-disposition": "attachment; filename=\"ozon_target_price_2026-12-03.xlsx\"; filename*=UTF-8''ozon_target_price_2026-12-03.xlsx"
+        },
+        "body": {
+          "rows": [
+            {
+              "store_slug": "trusthome",
+              "article": "one"
+            }
+          ]
+        },
+        "xlsx": {
+          "zip_members": 9,
+          "bytes": 5524,
+          "workbook_xml": true
+        }
+      },
+      {
+        "id": "profit",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/reports/unit-profit",
+        "operation_path": "/api/unit-economics-1c/ozon/reports/unit-profit",
+        "query": {
+          "store": "trusthome",
+          "date_from": "2026-11-26",
+          "date_to": "2026-12-02"
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-encoding": "gzip",
+          "content-length": "768",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "profit-filters",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/reports/unit-profit/filters",
+        "operation_path": "/api/unit-economics-1c/ozon/reports/unit-profit/filters",
+        "query": {
+          "store": "trusthome"
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "433",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "profit-partial-category",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/reports/unit-profit",
+        "operation_path": "/api/unit-economics-1c/ozon/reports/unit-profit",
+        "query": {
+          "store": "tris",
+          "date_from": "2026-11-26",
+          "date_to": "2026-12-02",
+          "page_size": 4
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-encoding": "gzip",
+          "content-length": "730",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "profit-with-pagination",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/reports/unit-profit",
+        "operation_path": "/api/unit-economics-1c/ozon/reports/unit-profit",
+        "query": [
+          [
+            "store",
+            "trusthome"
+          ],
+          [
+            "store",
+            "tris"
+          ],
+          [
+            "article",
+            "one"
+          ],
+          [
+            "page",
+            1
+          ],
+          [
+            "page_size",
+            20
+          ],
+          [
+            "daily_details",
+            "true"
+          ],
+          [
+            "date_from",
+            "2026-11-26"
+          ],
+          [
+            "date_to",
+            "2026-12-02"
+          ]
+        ],
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-encoding": "gzip",
+          "content-length": "1252",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "profit-xlsx",
+        "method": "GET",
+        "path": "/sales/unit-economics-1c/ozon/reports/unit-profit.xlsx",
+        "operation_path": "/sales/unit-economics-1c/ozon/reports/unit-profit.xlsx",
+        "query": {
+          "store": "trusthome",
+          "date_from": "2026-11-26",
+          "date_to": "2026-12-02"
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "wire_headers": {
+          "content-length": "7879",
+          "cache-control": "private, no-store",
+          "content-disposition": "attachment; filename=\"ozon_unit_profit_2026-11-26_2026-12-02.xlsx\"; filename*=UTF-8''ozon_unit_profit_2026-11-26_2026-12-02.xlsx"
+        },
+        "xlsx": {
+          "zip_members": 10,
+          "bytes": 7879,
+          "workbook_xml": true
+        }
+      },
+      {
+        "id": "cabinet",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/cabinets/trusthome",
+        "operation_path": "/api/unit-economics-1c/ozon/cabinets/{store}",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-encoding": "gzip",
+          "content-length": "367",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "cabinet-save",
+        "method": "PUT",
+        "path": "/api/unit-economics-1c/ozon/cabinets/trusthome",
+        "operation_path": "/api/unit-economics-1c/ozon/cabinets/{store}",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-encoding": "gzip",
+          "content-length": "369",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "revision": 2,
+          "expenses": {
+            "acquiring_percent": 1.1,
+            "unallocated_percent": 3.0,
+            "vat_percent": 5.0,
+            "usn_percent": 2.0
+          }
+        }
+      },
+      {
+        "id": "cabinet-conflict",
+        "method": "PUT",
+        "path": "/api/unit-economics-1c/ozon/cabinets/trusthome",
+        "operation_path": "/api/unit-economics-1c/ozon/cabinets/{store}",
+        "query": null,
+        "status": 409,
+        "expected": 409,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "30",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "revision": 2,
+          "expenses": {
+            "acquiring_percent": 1.1,
+            "unallocated_percent": 3.0,
+            "vat_percent": 5.0,
+            "usn_percent": 2.0
+          }
+        }
+      },
+      {
+        "id": "cabinet-no-section",
+        "method": "PUT",
+        "path": "/api/unit-economics-1c/ozon/cabinets/trusthome",
+        "operation_path": "/api/unit-economics-1c/ozon/cabinets/{store}",
+        "query": null,
+        "status": 422,
+        "expected": 422,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "154",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "revision": 2
+        }
+      },
+      {
+        "id": "tariffs",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/tariffs",
+        "operation_path": "/api/unit-economics-1c/ozon/tariffs",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-encoding": "gzip",
+          "content-length": "570870",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "logistics-tariffs",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/logistics/tariffs",
+        "operation_path": "/api/unit-economics-1c/ozon/logistics/tariffs",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-encoding": "gzip",
+          "content-length": "560",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "category",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/category",
+        "operation_path": "/api/unit-economics-1c/ozon/category",
+        "query": {
+          "store": "trusthome",
+          "article": "one"
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "157",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "related",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/related",
+        "operation_path": "/api/unit-economics-1c/ozon/related",
+        "query": {
+          "store": "trusthome",
+          "article": "one"
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "141",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "promotions-empty",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/promotions",
+        "operation_path": "/api/unit-economics-1c/ozon/promotions",
+        "query": {
+          "store": "trusthome",
+          "article": "one"
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "89",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "promotion-settings",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/promotions/settings",
+        "operation_path": "/api/unit-economics-1c/ozon/promotions/settings",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "129",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "promotion-settings-save",
+        "method": "PUT",
+        "path": "/api/unit-economics-1c/ozon/promotions/settings",
+        "operation_path": "/api/unit-economics-1c/ozon/promotions/settings",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "167",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "revision": 0,
+          "values": {
+            "minimum_percent": null,
+            "maximum_percent": null,
+            "static_percent": null
+          }
+        }
+      },
+      {
+        "id": "category-upstream-denied",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/category",
+        "operation_path": "/api/unit-economics-1c/ozon/category",
+        "query": {
+          "store": "rimili",
+          "article": "probe"
+        },
+        "status": 502,
+        "expected": 502,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "38",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "calculator-minimal",
+        "method": "POST",
+        "path": "/api/unit-economics-1c/ozon/calculator/calculate",
+        "operation_path": "/api/unit-economics-1c/ozon/calculator/calculate",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-encoding": "gzip",
+          "content-length": "383",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "values": {}
+        }
+      },
+      {
+        "id": "calculator-empty",
+        "method": "POST",
+        "path": "/api/unit-economics-1c/ozon/calculator/calculate",
+        "operation_path": "/api/unit-economics-1c/ozon/calculator/calculate",
+        "query": null,
+        "status": 422,
+        "expected": 422,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "89",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        },
+        "body": {}
+      },
+      {
+        "id": "commission",
+        "method": "POST",
+        "path": "/api/unit-economics-1c/ozon/commission/calculate",
+        "operation_path": "/api/unit-economics-1c/ozon/commission/calculate",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "52",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "price": "1000.00",
+          "percent": "15"
+        }
+      },
+      {
+        "id": "logistics",
+        "method": "POST",
+        "path": "/api/unit-economics-1c/ozon/logistics/calculate",
+        "operation_path": "/api/unit-economics-1c/ozon/logistics/calculate",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "72",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        },
+        "body": {}
+      },
+      {
+        "id": "price-calculator",
+        "method": "POST",
+        "path": "/api/unit-economics-1c/ozon/prices/calculate",
+        "operation_path": "/api/unit-economics-1c/ozon/prices/calculate",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "265",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "values": {
+            "seller_price": "1000",
+            "spp_percent": "10",
+            "wallet_percent": "5"
+          }
+        }
+      },
+      {
+        "id": "roi-incomplete",
+        "method": "POST",
+        "path": "/api/unit-economics-1c/ozon/calculator/roi",
+        "operation_path": "/api/unit-economics-1c/ozon/calculator/roi",
+        "query": null,
+        "status": 422,
+        "expected": 422,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "40",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "values": {},
+          "prices": {
+            "values": {}
+          },
+          "roi": 25
+        }
+      },
+      {
+        "id": "roi",
+        "method": "POST",
+        "path": "/api/unit-economics-1c/ozon/calculator/roi",
+        "operation_path": "/api/unit-economics-1c/ozon/calculator/roi",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-encoding": "gzip",
+          "content-length": "484",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "values": {
+            "seller_price": "1000",
+            "buyer_price": "900",
+            "wallet_price": "855",
+            "purchase": "200",
+            "fulfillment": "10",
+            "buyout_percent": "85",
+            "commission_amount": "150",
+            "logistics_amount": "80",
+            "storage_amount": "0",
+            "advertising_amount": "0",
+            "acquiring_amount": "0",
+            "team_amount": "0",
+            "unallocated_amount": "0",
+            "vat_amount": "0",
+            "usn_amount": "0",
+            "advertising_manual": true,
+            "acquiring_percent": "0",
+            "team_percent": "0",
+            "unallocated_percent": "0",
+            "vat_percent": "0",
+            "usn_percent": "0"
+          },
+          "prices": {
+            "values": {
+              "base_price": "1000",
+              "seller_price": "1000",
+              "spp_percent": "10",
+              "wallet_percent": "5",
+              "commission_percent": "15",
+              "commission_mode": "manual",
+              "regular_commission_percent": "15"
+            }
+          },
+          "roi": 25
+        }
+      },
+      {
+        "id": "target-calculator",
+        "method": "POST",
+        "path": "/api/unit-economics-1c/ozon/calculator/target",
+        "operation_path": "/api/unit-economics-1c/ozon/calculator/target",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-encoding": "gzip",
+          "content-length": "484",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "values": {
+            "seller_price": "1000",
+            "buyer_price": "900",
+            "wallet_price": "855",
+            "purchase": "200",
+            "fulfillment": "10",
+            "buyout_percent": "85",
+            "commission_amount": "150",
+            "logistics_amount": "80",
+            "storage_amount": "0",
+            "advertising_amount": "0",
+            "acquiring_amount": "0",
+            "team_amount": "0",
+            "unallocated_amount": "0",
+            "vat_amount": "0",
+            "usn_amount": "0",
+            "advertising_manual": true,
+            "acquiring_percent": "0",
+            "team_percent": "0",
+            "unallocated_percent": "0",
+            "vat_percent": "0",
+            "usn_percent": "0"
+          },
+          "prices": {
+            "values": {
+              "base_price": "1000",
+              "seller_price": "1000",
+              "spp_percent": "10",
+              "wallet_percent": "5",
+              "commission_percent": "15",
+              "commission_mode": "manual",
+              "regular_commission_percent": "15"
+            }
+          },
+          "target": "roi",
+          "value": 25
+        }
+      },
+      {
+        "id": "promotion-calculator",
+        "method": "POST",
+        "path": "/api/unit-economics-1c/ozon/promotions/calculate",
+        "operation_path": "/api/unit-economics-1c/ozon/promotions/calculate",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "305",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "product": {
+            "id": 1230
+          },
+          "currency": "RUB",
+          "values": {},
+          "prices": {
+            "values": {}
+          }
+        }
+      },
+      {
+        "id": "promotion-table",
+        "method": "POST",
+        "path": "/api/unit-economics-1c/ozon/promotions/table",
+        "operation_path": "/api/unit-economics-1c/ozon/promotions/table",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "2",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "items": [],
+          "currency": "RUB",
+          "values": {},
+          "prices": {
+            "values": {}
+          }
+        }
+      },
+      {
+        "id": "analytics-analyzer",
+        "method": "GET",
+        "path": "/api/analytics/ozon/analyzer",
+        "operation_path": "/api/analytics/ozon/analyzer",
+        "query": {
+          "week": "2026-11-30"
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "36559",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "analytics-ephemerides",
+        "method": "GET",
+        "path": "/api/analytics/ozon/ephemerides",
+        "operation_path": "/api/analytics/ozon/ephemerides",
+        "query": {
+          "week": "2026-11-30"
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "45043",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "analytics-sales",
+        "method": "GET",
+        "path": "/api/analytics/ozon/sales-api",
+        "operation_path": "/api/analytics/ozon/sales-api",
+        "query": {
+          "date_from": "2026-11-26",
+          "date_to": "2026-12-02"
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "8136",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "analytics-comments",
+        "method": "GET",
+        "path": "/api/analytics/ozon/ephemerides/comments",
+        "operation_path": "/api/analytics/ozon/ephemerides/comments",
+        "query": {
+          "week": "2026-11-30"
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "9057",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "analytics-comment-save",
+        "method": "PUT",
+        "path": "/api/analytics/ozon/ephemerides/comments",
+        "operation_path": "/api/analytics/ozon/ephemerides/comments",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "249",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "store": "trusthome",
+          "article": "one",
+          "week": "2026-11-30",
+          "kind": "competitor",
+          "text": "Тестовый комментарий",
+          "version": 0
+        }
+      },
+      {
+        "id": "analytics-comment-conflict",
+        "method": "PUT",
+        "path": "/api/analytics/ozon/ephemerides/comments",
+        "operation_path": "/api/analytics/ozon/ephemerides/comments",
+        "query": null,
+        "status": 409,
+        "expected": 409,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "21",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "store": "trusthome",
+          "article": "one",
+          "week": "2026-11-30",
+          "kind": "competitor",
+          "text": "Устаревшая версия",
+          "version": 0
+        }
+      },
+      {
+        "id": "comment-revisions",
+        "method": "GET",
+        "path": "/api/analytics/ozon/ephemerides/comments/revisions",
+        "operation_path": "/api/analytics/ozon/ephemerides/comments/revisions",
+        "query": {
+          "store": "trusthome",
+          "article": "one",
+          "week": "2026-11-30",
+          "kind": "competitor"
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "274",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "forecast",
+        "method": "GET",
+        "path": "/api/analytics/ozon/settings/trusthome",
+        "operation_path": "/api/analytics/ozon/settings/{store}",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "630",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "forecast-save",
+        "method": "PUT",
+        "path": "/api/analytics/ozon/settings/trusthome",
+        "operation_path": "/api/analytics/ozon/settings/{store}",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "630",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "hourly_d_coefficients": [
+            {
+              "hour": 0,
+              "value": null
+            },
+            {
+              "hour": 1,
+              "value": null
+            },
+            {
+              "hour": 2,
+              "value": null
+            },
+            {
+              "hour": 3,
+              "value": null
+            },
+            {
+              "hour": 4,
+              "value": null
+            },
+            {
+              "hour": 5,
+              "value": null
+            },
+            {
+              "hour": 6,
+              "value": null
+            },
+            {
+              "hour": 7,
+              "value": null
+            },
+            {
+              "hour": 8,
+              "value": null
+            },
+            {
+              "hour": 9,
+              "value": null
+            },
+            {
+              "hour": 10,
+              "value": null
+            },
+            {
+              "hour": 11,
+              "value": null
+            },
+            {
+              "hour": 12,
+              "value": null
+            },
+            {
+              "hour": 13,
+              "value": null
+            },
+            {
+              "hour": 14,
+              "value": null
+            },
+            {
+              "hour": 15,
+              "value": null
+            },
+            {
+              "hour": 16,
+              "value": null
+            },
+            {
+              "hour": 17,
+              "value": null
+            },
+            {
+              "hour": 18,
+              "value": null
+            },
+            {
+              "hour": 19,
+              "value": null
+            },
+            {
+              "hour": 20,
+              "value": null
+            },
+            {
+              "hour": 21,
+              "value": null
+            },
+            {
+              "hour": 22,
+              "value": null
+            },
+            {
+              "hour": 23,
+              "value": null
+            }
+          ],
+          "revision": 3
+        }
+      },
+      {
+        "id": "note-create",
+        "method": "POST",
+        "path": "/api/analytics/ozon/analyzer/notes",
+        "operation_path": "/api/analytics/ozon/analyzer/notes",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "273",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "store": "trusthome",
+          "article": "one",
+          "day": "2026-12-03",
+          "note": "Тестовая заметка"
+        }
+      },
+      {
+        "id": "note-edit",
+        "method": "PUT",
+        "path": "/api/analytics/ozon/analyzer/notes/1",
+        "operation_path": "/api/analytics/ozon/analyzer/notes/{note_id}",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "322",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "note": "Новая тестовая заметка",
+          "previous_note": "Тестовая заметка"
+        }
+      },
+      {
+        "id": "price-history",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/prices",
+        "operation_path": "/api/unit-economics-1c/ozon/prices",
+        "query": {
+          "store": "trusthome",
+          "article": "one"
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "12",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "price-negotiation-406",
+        "method": "POST",
+        "path": "/api/unit-economics-1c/ozon/prices/preview",
+        "operation_path": "/api/unit-economics-1c/ozon/prices/preview",
+        "query": null,
+        "status": 406,
+        "expected": 406,
+        "content_type": "",
+        "wire_headers": {
+          "content-length": "0",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "store": "trusthome",
+          "article": "one",
+          "target_field": "seller_price",
+          "target_price": "950.00"
+        },
+        "request_headers": {
+          "Accept-Encoding": "*;q=0"
+        }
+      },
+      {
+        "id": "price-preview",
+        "method": "POST",
+        "path": "/api/unit-economics-1c/ozon/prices/preview",
+        "operation_path": "/api/unit-economics-1c/ozon/prices/preview",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-encoding": "gzip",
+          "content-length": "505",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "store": "trusthome",
+          "article": "one",
+          "target_field": "seller_price",
+          "target_price": "950.00"
+        }
+      },
+      {
+        "id": "price-operation-other-user",
+        "method": "POST",
+        "path": "/api/unit-economics-1c/ozon/prices/b58f8601-e0c8-4544-a10f-3c9e8916eecc/check",
+        "operation_path": "/api/unit-economics-1c/ozon/prices/{operation_id}/check",
+        "query": {
+          "store": "trusthome"
+        },
+        "status": 404,
+        "expected": 404,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "22",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "price-confirm-mock",
+        "method": "POST",
+        "path": "/api/unit-economics-1c/ozon/prices/b58f8601-e0c8-4544-a10f-3c9e8916eecc/confirm",
+        "operation_path": "/api/unit-economics-1c/ozon/prices/{operation_id}/confirm",
+        "query": {
+          "store": "trusthome"
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-encoding": "gzip",
+          "content-length": "509",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "confirmed": true
+        }
+      },
+      {
+        "id": "price-confirm-same-id",
+        "method": "POST",
+        "path": "/api/unit-economics-1c/ozon/prices/b58f8601-e0c8-4544-a10f-3c9e8916eecc/confirm",
+        "operation_path": "/api/unit-economics-1c/ozon/prices/{operation_id}/confirm",
+        "query": {
+          "store": "trusthome"
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-encoding": "gzip",
+          "content-length": "744",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "confirmed": true
+        }
+      },
+      {
+        "id": "price-check-mock",
+        "method": "POST",
+        "path": "/api/unit-economics-1c/ozon/prices/b58f8601-e0c8-4544-a10f-3c9e8916eecc/check",
+        "operation_path": "/api/unit-economics-1c/ozon/prices/{operation_id}/check",
+        "query": {
+          "store": "trusthome"
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-encoding": "gzip",
+          "content-length": "744",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "full-overloaded",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon",
+        "operation_path": "/api/unit-economics-1c/ozon",
+        "query": {
+          "store": "tris",
+          "date_from": "2026-11-26",
+          "date_to": "2026-12-02"
+        },
+        "status": 503,
+        "expected": 503,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "43",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store",
+          "retry-after": "1"
+        }
+      },
+      {
+        "id": "product-comments-read",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/product-comments/OZON",
+        "operation_path": "/api/unit-economics-1c/product-comments/{marketplace}",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "15",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "product-comment-save",
+        "method": "PUT",
+        "path": "/api/unit-economics-1c/product-comments/OZON",
+        "operation_path": "/api/unit-economics-1c/product-comments/{marketplace}",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "106",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "store_slug": "trusthome",
+          "article": "one",
+          "text": "Комментарий тестового товара"
+        }
+      },
+      {
+        "id": "product-comment-import",
+        "method": "POST",
+        "path": "/api/unit-economics-1c/product-comments/OZON/import",
+        "operation_path": "/api/unit-economics-1c/product-comments/{marketplace}/import",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "61",
+          "cache-control": "private, no-store"
+        },
+        "body": {
+          "comments": [
+            {
+              "store_slug": "trusthome",
+              "article": "partial",
+              "text": "Тестовый импорт"
+            }
+          ]
+        }
+      },
+      {
+        "id": "legacy-html-page",
+        "method": "GET",
+        "path": "/sales/unit-economics-1c/ozon",
+        "operation_path": "/sales/unit-economics-1c/ozon",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "text/html; charset=utf-8",
+        "wire_headers": {
+          "content-length": "61180",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "legacy-settings-page",
+        "method": "GET",
+        "path": "/admin/integrations/ozon/cabinets",
+        "operation_path": "/admin/integrations/ozon/cabinets",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "text/html; charset=utf-8",
+        "wire_headers": {
+          "content-length": "7383",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "legacy-analytics-analyzer",
+        "method": "GET",
+        "path": "/analytics/ozon/analyzer",
+        "operation_path": "/analytics/ozon/analyzer",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "text/html; charset=utf-8",
+        "wire_headers": {
+          "content-length": "28603",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "legacy-analytics-ephemerides",
+        "method": "GET",
+        "path": "/analytics/ozon/ephemerides",
+        "operation_path": "/analytics/ozon/ephemerides",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "text/html; charset=utf-8",
+        "wire_headers": {
+          "content-length": "26113",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "legacy-analytics-ephemerides-comments",
+        "method": "GET",
+        "path": "/analytics/ozon/ephemerides/comments",
+        "operation_path": "/analytics/ozon/ephemerides/comments",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "text/html; charset=utf-8",
+        "wire_headers": {
+          "content-length": "26113",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "legacy-analytics-sales-api",
+        "method": "GET",
+        "path": "/analytics/ozon/sales-api",
+        "operation_path": "/analytics/ozon/sales-api",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "text/html; charset=utf-8",
+        "wire_headers": {
+          "content-length": "26310",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "legacy-report-target-price",
+        "method": "GET",
+        "path": "/sales/unit-economics-1c/ozon/reports/target-price",
+        "operation_path": "/sales/unit-economics-1c/ozon/reports/target-price",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "text/html; charset=utf-8",
+        "wire_headers": {
+          "content-length": "28612",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "legacy-report-unit-profit",
+        "method": "GET",
+        "path": "/sales/unit-economics-1c/ozon/reports/unit-profit",
+        "operation_path": "/sales/unit-economics-1c/ozon/reports/unit-profit",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "text/html; charset=utf-8",
+        "wire_headers": {
+          "content-length": "42134",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "boost-shared-second-user",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/promotions/settings",
+        "operation_path": "/api/unit-economics-1c/ozon/promotions/settings",
+        "query": null,
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "167",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "legacy-expired-session",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/products",
+        "operation_path": "/api/unit-economics-1c/ozon/products",
+        "query": null,
+        "status": 401,
+        "expected": 401,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "68",
+          "vary": "Accept-Encoding"
+        }
+      },
+      {
+        "id": "legacy-json-page",
+        "method": "GET",
+        "path": "/sales/unit-economics-1c/ozon",
+        "operation_path": "/sales/unit-economics-1c/ozon",
+        "query": {
+          "data": 1
+        },
+        "status": 200,
+        "expected": 200,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-encoding": "gzip",
+          "content-length": "4654",
+          "vary": "Accept-Encoding",
+          "cache-control": "private, no-store"
+        }
+      },
+      {
+        "id": "legacy-logout",
+        "method": "GET",
+        "path": "/logout",
+        "operation_path": "/logout",
+        "query": null,
+        "status": 303,
+        "expected": 303,
+        "content_type": "",
+        "wire_headers": {
+          "content-length": "0",
+          "location": "/login"
+        },
+        "set_cookie_attributes": [
+          {
+            "name": "paketa_session",
+            "expires": "Thu, 03 Dec 2026 20:03:38 GMT",
+            "path": "/",
+            "comment": null,
+            "domain": null,
+            "max-age": "0",
+            "secure": null,
+            "httponly": null,
+            "version": null,
+            "samesite": "lax"
+          }
+        ]
+      },
+      {
+        "id": "legacy-logout-api",
+        "method": "GET",
+        "path": "/api/unit-economics-1c/ozon/products",
+        "operation_path": "/api/unit-economics-1c/ozon/products",
+        "query": null,
+        "status": 401,
+        "expected": 401,
+        "content_type": "application/json",
+        "wire_headers": {
+          "content-length": "68",
+          "vary": "Accept-Encoding"
+        }
+      }
+    ],
+    "schema_checks": [
+      {
+        "id": "legacy-login-form",
+        "status": 200,
+        "operation_path": "/login",
+        "result": "headers_or_empty_body_verified"
+      },
+      {
+        "id": "public-no-session",
+        "status": 401,
+        "operation_path": "/api/unit-economics-1c/ozon/products",
+        "result": "runtime_status_not_declared"
+      },
+      {
+        "id": "html-no-session",
+        "status": 303,
+        "operation_path": "/api/unit-economics-1c/ozon/products",
+        "result": "runtime_status_not_declared"
+      },
+      {
+        "id": "ui-wrong-host",
+        "status": 404,
+        "operation_path": "/api/auth/session",
+        "result": "validated_json"
+      },
+      {
+        "id": "ui-no-session",
+        "status": 401,
+        "operation_path": "/api/auth/session",
+        "result": "validated_json"
+      },
+      {
+        "id": "ui-wrong-origin",
+        "status": 403,
+        "operation_path": "/api/auth/login",
+        "result": "validated_json"
+      },
+      {
+        "id": "ui-invalid-body",
+        "status": 422,
+        "operation_path": "/api/auth/login",
+        "result": "validated_json"
+      },
+      {
+        "id": "ui-login",
+        "status": 200,
+        "operation_path": "/api/auth/login",
+        "result": "validated_json"
+      },
+      {
+        "id": "ui-session",
+        "status": 200,
+        "operation_path": "/api/auth/session",
+        "result": "validated_json"
+      },
+      {
+        "id": "ui-cookie-only-ozon",
+        "status": 401,
+        "operation_path": "/api/unit-economics-1c/ozon/products",
+        "result": "runtime_status_not_declared"
+      },
+      {
+        "id": "ui-logout",
+        "status": 204,
+        "operation_path": "/api/auth/logout",
+        "result": "headers_or_empty_body_verified"
+      },
+      {
+        "id": "ui-session-after-logout",
+        "status": 401,
+        "operation_path": "/api/auth/session",
+        "result": "validated_json"
+      },
+      {
+        "id": "legacy-invalid-login",
+        "status": 401,
+        "operation_path": "/login",
+        "result": "runtime_status_not_declared"
+      },
+      {
+        "id": "legacy-login",
+        "status": 303,
+        "operation_path": "/login",
+        "result": "runtime_status_not_declared"
+      },
+      {
+        "id": "legacy-login-second",
+        "status": 303,
+        "operation_path": "/login",
+        "result": "runtime_status_not_declared"
+      },
+      {
+        "id": "ui-context",
+        "status": 200,
+        "operation_path": "/api/ui/context",
+        "result": "validated_json"
+      },
+      {
+        "id": "legacy-templates",
+        "status": 200,
+        "operation_path": "/api/ui/templates",
+        "result": "headers_or_empty_body_verified"
+      },
+      {
+        "id": "legacy-cross-origin-cors",
+        "result": "unlisted_method_probe"
+      },
+      {
+        "id": "cabinet-list",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/cabinets",
+        "result": "validated_json"
+      },
+      {
+        "id": "product-list-default",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/products",
+        "result": "validated_json"
+      },
+      {
+        "id": "product-list-filtered",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/products",
+        "result": "validated_json"
+      },
+      {
+        "id": "list-unpaired-date",
+        "status": 422,
+        "operation_path": "/api/unit-economics-1c/ozon/products",
+        "result": "validated_json"
+      },
+      {
+        "id": "list-reversed-dates",
+        "status": 422,
+        "operation_path": "/api/unit-economics-1c/ozon/products",
+        "result": "validated_json"
+      },
+      {
+        "id": "list-wide-period",
+        "status": 422,
+        "operation_path": "/api/unit-economics-1c/ozon/products",
+        "result": "validated_json"
+      },
+      {
+        "id": "list-unknown-filter",
+        "status": 422,
+        "operation_path": "/api/unit-economics-1c/ozon/products",
+        "result": "validated_json"
+      },
+      {
+        "id": "unknown-store",
+        "status": 403,
+        "operation_path": "/api/unit-economics-1c/ozon/products",
+        "result": "runtime_status_not_declared"
+      },
+      {
+        "id": "products-full",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon",
+        "result": "validated_json"
+      },
+      {
+        "id": "product-detail",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon",
+        "result": "validated_json"
+      },
+      {
+        "id": "same-article-other-store",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon",
+        "result": "validated_json"
+      },
+      {
+        "id": "product-detail-without-store",
+        "status": 403,
+        "operation_path": "/api/unit-economics-1c/ozon",
+        "result": "runtime_status_not_declared"
+      },
+      {
+        "id": "product-detail-missing",
+        "status": 404,
+        "operation_path": "/api/unit-economics-1c/ozon",
+        "result": "runtime_status_not_declared"
+      },
+      {
+        "id": "warehouses",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/warehouses",
+        "result": "runtime_json_differs",
+        "errors": [
+          {
+            "path": "$.groups[0].rows[0].orders",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].rows[0].orders",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].rows[0].orders",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].rows[0].orders",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].rows[0].orders",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].rows[0].orders",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          }
+        ]
+      },
+      {
+        "id": "warehouses-partial",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/warehouses",
+        "result": "runtime_json_differs",
+        "errors": [
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].rows[0].orders",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].rows[0].orders",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].rows[0].orders",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].rows[0].orders",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].rows[0].orders",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].rows[0].orders",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          }
+        ]
+      },
+      {
+        "id": "warehouses-inactive",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/warehouses",
+        "result": "runtime_json_differs",
+        "errors": [
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          }
+        ]
+      },
+      {
+        "id": "warehouses-missing",
+        "status": 404,
+        "operation_path": "/api/unit-economics-1c/ozon/warehouses",
+        "result": "runtime_status_not_declared"
+      },
+      {
+        "id": "warehouses-complete",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/warehouses",
+        "result": "runtime_json_differs",
+        "errors": [
+          {
+            "path": "$.groups[0].rows[0].orders",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].rows[0].orders",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].rows[0].orders",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].rows[0].orders",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].rows[0].orders",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].rows[0].orders",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].rows[1].orders",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].rows[1].orders",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].rows[1].orders",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].rows[1].orders",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].rows[1].orders",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].rows[1].orders",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].rows[0].orders",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].rows[0].orders",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].rows[0].orders",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].rows[0].orders",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].rows[0].orders",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].rows[0].orders",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].rows[1].orders",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].rows[1].orders",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].rows[1].orders",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].rows[1].orders",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].rows[1].orders",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].rows[1].orders",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].rows[0].orders",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].rows[0].orders",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].rows[0].orders",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].rows[0].orders",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].rows[0].orders",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].rows[0].orders",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].rows[1].orders",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].rows[1].orders",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].rows[1].orders",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].rows[1].orders",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].rows[1].orders",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].rows[1].orders",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          }
+        ]
+      },
+      {
+        "id": "warehouses-stale",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/warehouses",
+        "result": "runtime_json_differs",
+        "errors": [
+          {
+            "path": "$.groups[0].rows[0].orders",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].rows[0].orders",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].rows[0].orders",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].rows[0].orders",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].rows[0].orders",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].rows[0].orders",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].rows[1].orders",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].rows[1].orders",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].rows[1].orders",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].rows[1].orders",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].rows[1].orders",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].rows[1].orders",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].total.orders",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[0].covered_days",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].rows[0].orders",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].rows[0].orders",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].rows[0].orders",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].rows[0].orders",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].rows[0].orders",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].rows[0].orders",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].rows[1].orders",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].rows[1].orders",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].rows[1].orders",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].rows[1].orders",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].rows[1].orders",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].rows[1].orders",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].total.orders",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[1].covered_days",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].rows[0].orders",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].rows[0].orders",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].rows[0].orders",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].rows[0].orders",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].rows[0].orders",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].rows[0].orders",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].rows[1].orders",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].rows[1].orders",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].rows[1].orders",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].rows[1].orders",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].rows[1].orders",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].rows[1].orders",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].total.orders",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "type",
+            "description": "'7' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "enum",
+            "description": "'7' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "type",
+            "description": "'14' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "enum",
+            "description": "'14' is not one of [7, 14, 30]"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "type",
+            "description": "'30' is not of type 'integer'"
+          },
+          {
+            "path": "$.groups[2].covered_days",
+            "validator": "enum",
+            "description": "'30' is not one of [7, 14, 30]"
+          }
+        ]
+      },
+      {
+        "id": "history",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/history",
+        "result": "validated_json"
+      },
+      {
+        "id": "history-extra-period",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/history",
+        "result": "validated_json"
+      },
+      {
+        "id": "history-invalid-days",
+        "status": 422,
+        "operation_path": "/api/unit-economics-1c/ozon/history",
+        "result": "validated_json"
+      },
+      {
+        "id": "chart-settings-default",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/history/settings",
+        "result": "validated_json"
+      },
+      {
+        "id": "chart-settings-save",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/history/settings",
+        "result": "validated_json",
+        "request_body": "matches"
+      },
+      {
+        "id": "chart-settings-invalid",
+        "status": 422,
+        "operation_path": "/api/unit-economics-1c/ozon/history/settings",
+        "result": "validated_json",
+        "request_body": "matches"
+      },
+      {
+        "id": "chart-settings-separate-user",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/history/settings",
+        "result": "validated_json"
+      },
+      {
+        "id": "target-price-all",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/reports/target-price",
+        "result": "validated_json"
+      },
+      {
+        "id": "target-price-item",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/reports/target-price",
+        "result": "validated_json"
+      },
+      {
+        "id": "target-preview",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/reports/target-price/{store}/preview",
+        "result": "validated_json",
+        "request_body": "matches"
+      },
+      {
+        "id": "target-save",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/reports/target-price/{store}/targets",
+        "result": "validated_json",
+        "request_body": "matches"
+      },
+      {
+        "id": "target-conflict",
+        "status": 409,
+        "operation_path": "/api/unit-economics-1c/ozon/reports/target-price/{store}/targets",
+        "result": "runtime_status_not_declared",
+        "request_body": "matches"
+      },
+      {
+        "id": "target-reset",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/reports/target-price/{store}/targets",
+        "result": "validated_json"
+      },
+      {
+        "id": "target-cabinet",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/reports/target-price/settings/{store}",
+        "result": "validated_json"
+      },
+      {
+        "id": "target-cabinet-save",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/reports/target-price/settings/{store}",
+        "result": "validated_json",
+        "request_body": "matches"
+      },
+      {
+        "id": "target-xlsx",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/reports/target-price.xlsx",
+        "result": "runtime_media_differs",
+        "request_body": "matches"
+      },
+      {
+        "id": "profit",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/reports/unit-profit",
+        "result": "validated_json"
+      },
+      {
+        "id": "profit-filters",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/reports/unit-profit/filters",
+        "result": "validated_json"
+      },
+      {
+        "id": "profit-partial-category",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/reports/unit-profit",
+        "result": "validated_json"
+      },
+      {
+        "id": "profit-with-pagination",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/reports/unit-profit",
+        "result": "validated_json"
+      },
+      {
+        "id": "profit-xlsx",
+        "status": 200,
+        "operation_path": "/sales/unit-economics-1c/ozon/reports/unit-profit.xlsx",
+        "result": "runtime_media_differs"
+      },
+      {
+        "id": "cabinet",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/cabinets/{store}",
+        "result": "validated_json"
+      },
+      {
+        "id": "cabinet-save",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/cabinets/{store}",
+        "result": "validated_json",
+        "request_body": "matches"
+      },
+      {
+        "id": "cabinet-conflict",
+        "status": 409,
+        "operation_path": "/api/unit-economics-1c/ozon/cabinets/{store}",
+        "result": "runtime_status_not_declared",
+        "request_body": "matches"
+      },
+      {
+        "id": "cabinet-no-section",
+        "status": 422,
+        "operation_path": "/api/unit-economics-1c/ozon/cabinets/{store}",
+        "result": "validated_json",
+        "request_body": "matches"
+      },
+      {
+        "id": "tariffs",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/tariffs",
+        "result": "headers_or_empty_body_verified"
+      },
+      {
+        "id": "logistics-tariffs",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/logistics/tariffs",
+        "result": "validated_json"
+      },
+      {
+        "id": "category",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/category",
+        "result": "validated_json"
+      },
+      {
+        "id": "related",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/related",
+        "result": "validated_json"
+      },
+      {
+        "id": "promotions-empty",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/promotions",
+        "result": "validated_json"
+      },
+      {
+        "id": "promotion-settings",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/promotions/settings",
+        "result": "validated_json"
+      },
+      {
+        "id": "promotion-settings-save",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/promotions/settings",
+        "result": "validated_json",
+        "request_body": "matches"
+      },
+      {
+        "id": "category-upstream-denied",
+        "status": 502,
+        "operation_path": "/api/unit-economics-1c/ozon/category",
+        "result": "runtime_status_not_declared"
+      },
+      {
+        "id": "calculator-minimal",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/calculator/calculate",
+        "result": "validated_json",
+        "request_body": "matches"
+      },
+      {
+        "id": "calculator-empty",
+        "status": 422,
+        "operation_path": "/api/unit-economics-1c/ozon/calculator/calculate",
+        "result": "validated_json",
+        "request_body": "outside_declared_schema"
+      },
+      {
+        "id": "commission",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/commission/calculate",
+        "result": "validated_json",
+        "request_body": "matches"
+      },
+      {
+        "id": "logistics",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/logistics/calculate",
+        "result": "validated_json",
+        "request_body": "matches"
+      },
+      {
+        "id": "price-calculator",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/prices/calculate",
+        "result": "validated_json",
+        "request_body": "matches"
+      },
+      {
+        "id": "roi-incomplete",
+        "status": 422,
+        "operation_path": "/api/unit-economics-1c/ozon/calculator/roi",
+        "result": "runtime_json_differs",
+        "errors": [
+          {
+            "path": "$.detail",
+            "validator": "type",
+            "description": "'invalid_calculator_scenario' is not of type 'array'"
+          }
+        ],
+        "request_body": "matches"
+      },
+      {
+        "id": "roi",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/calculator/roi",
+        "result": "validated_json",
+        "request_body": "matches"
+      },
+      {
+        "id": "target-calculator",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/calculator/target",
+        "result": "validated_json",
+        "request_body": "matches"
+      },
+      {
+        "id": "promotion-calculator",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/promotions/calculate",
+        "result": "validated_json",
+        "request_body": "matches"
+      },
+      {
+        "id": "promotion-table",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/promotions/table",
+        "result": "validated_json",
+        "request_body": "matches"
+      },
+      {
+        "id": "analytics-analyzer",
+        "status": 200,
+        "operation_path": "/api/analytics/ozon/analyzer",
+        "result": "validated_json"
+      },
+      {
+        "id": "analytics-ephemerides",
+        "status": 200,
+        "operation_path": "/api/analytics/ozon/ephemerides",
+        "result": "validated_json"
+      },
+      {
+        "id": "analytics-sales",
+        "status": 200,
+        "operation_path": "/api/analytics/ozon/sales-api",
+        "result": "validated_json"
+      },
+      {
+        "id": "analytics-comments",
+        "status": 200,
+        "operation_path": "/api/analytics/ozon/ephemerides/comments",
+        "result": "validated_json"
+      },
+      {
+        "id": "analytics-comment-save",
+        "status": 200,
+        "operation_path": "/api/analytics/ozon/ephemerides/comments",
+        "result": "validated_json",
+        "request_body": "matches"
+      },
+      {
+        "id": "analytics-comment-conflict",
+        "status": 409,
+        "operation_path": "/api/analytics/ozon/ephemerides/comments",
+        "result": "runtime_status_not_declared",
+        "request_body": "matches"
+      },
+      {
+        "id": "comment-revisions",
+        "status": 200,
+        "operation_path": "/api/analytics/ozon/ephemerides/comments/revisions",
+        "result": "validated_json"
+      },
+      {
+        "id": "forecast",
+        "status": 200,
+        "operation_path": "/api/analytics/ozon/settings/{store}",
+        "result": "validated_json"
+      },
+      {
+        "id": "forecast-save",
+        "status": 200,
+        "operation_path": "/api/analytics/ozon/settings/{store}",
+        "result": "validated_json",
+        "request_body": "matches"
+      },
+      {
+        "id": "note-create",
+        "status": 200,
+        "operation_path": "/api/analytics/ozon/analyzer/notes",
+        "result": "validated_json",
+        "request_body": "matches"
+      },
+      {
+        "id": "note-edit",
+        "status": 200,
+        "operation_path": "/api/analytics/ozon/analyzer/notes/{note_id}",
+        "result": "validated_json",
+        "request_body": "matches"
+      },
+      {
+        "id": "price-history",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/prices",
+        "result": "validated_json"
+      },
+      {
+        "id": "price-negotiation-406",
+        "status": 406,
+        "operation_path": "/api/unit-economics-1c/ozon/prices/preview",
+        "result": "runtime_status_not_declared",
+        "request_body": "matches"
+      },
+      {
+        "id": "price-preview",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/prices/preview",
+        "result": "validated_json",
+        "request_body": "matches"
+      },
+      {
+        "id": "price-operation-other-user",
+        "status": 404,
+        "operation_path": "/api/unit-economics-1c/ozon/prices/{operation_id}/check",
+        "result": "runtime_status_not_declared"
+      },
+      {
+        "id": "price-confirm-mock",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/prices/{operation_id}/confirm",
+        "result": "validated_json",
+        "request_body": "matches"
+      },
+      {
+        "id": "price-confirm-same-id",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/prices/{operation_id}/confirm",
+        "result": "validated_json",
+        "request_body": "matches"
+      },
+      {
+        "id": "price-check-mock",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/prices/{operation_id}/check",
+        "result": "validated_json"
+      },
+      {
+        "id": "full-overloaded",
+        "status": 503,
+        "operation_path": "/api/unit-economics-1c/ozon",
+        "result": "runtime_status_not_declared"
+      },
+      {
+        "id": "product-comments-read",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/product-comments/{marketplace}",
+        "result": "validated_json"
+      },
+      {
+        "id": "product-comment-save",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/product-comments/{marketplace}",
+        "result": "validated_json",
+        "request_body": "matches"
+      },
+      {
+        "id": "product-comment-import",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/product-comments/{marketplace}/import",
+        "result": "validated_json",
+        "request_body": "matches"
+      },
+      {
+        "id": "legacy-html-page",
+        "status": 200,
+        "operation_path": "/sales/unit-economics-1c/ozon",
+        "result": "runtime_media_differs"
+      },
+      {
+        "id": "legacy-settings-page",
+        "status": 200,
+        "operation_path": "/admin/integrations/ozon/cabinets",
+        "result": "headers_or_empty_body_verified"
+      },
+      {
+        "id": "legacy-analytics-analyzer",
+        "status": 200,
+        "operation_path": "/analytics/ozon/analyzer",
+        "result": "headers_or_empty_body_verified"
+      },
+      {
+        "id": "legacy-analytics-ephemerides",
+        "status": 200,
+        "operation_path": "/analytics/ozon/ephemerides",
+        "result": "headers_or_empty_body_verified"
+      },
+      {
+        "id": "legacy-analytics-ephemerides-comments",
+        "status": 200,
+        "operation_path": "/analytics/ozon/ephemerides/comments",
+        "result": "headers_or_empty_body_verified"
+      },
+      {
+        "id": "legacy-analytics-sales-api",
+        "status": 200,
+        "operation_path": "/analytics/ozon/sales-api",
+        "result": "headers_or_empty_body_verified"
+      },
+      {
+        "id": "legacy-report-target-price",
+        "status": 200,
+        "operation_path": "/sales/unit-economics-1c/ozon/reports/target-price",
+        "result": "headers_or_empty_body_verified"
+      },
+      {
+        "id": "legacy-report-unit-profit",
+        "status": 200,
+        "operation_path": "/sales/unit-economics-1c/ozon/reports/unit-profit",
+        "result": "headers_or_empty_body_verified"
+      },
+      {
+        "id": "boost-shared-second-user",
+        "status": 200,
+        "operation_path": "/api/unit-economics-1c/ozon/promotions/settings",
+        "result": "validated_json"
+      },
+      {
+        "id": "legacy-expired-session",
+        "status": 401,
+        "operation_path": "/api/unit-economics-1c/ozon/products",
+        "result": "runtime_status_not_declared"
+      },
+      {
+        "id": "legacy-json-page",
+        "status": 200,
+        "operation_path": "/sales/unit-economics-1c/ozon",
+        "result": "validated_json"
+      },
+      {
+        "id": "legacy-logout",
+        "status": 303,
+        "operation_path": "/logout",
+        "result": "runtime_status_not_declared"
+      },
+      {
+        "id": "legacy-logout-api",
+        "status": 401,
+        "operation_path": "/api/unit-economics-1c/ozon/products",
+        "result": "runtime_status_not_declared"
+      }
+    ]
+  },
+  "not_run": [
+    "production",
+    "live Seller",
+    "Linux/Docker",
+    "nginx",
+    "PostgreSQL application runtime in stage 19",
+    "multi-worker or pressure above controlled test slot"
+  ]
+}

@@ -12,15 +12,20 @@ import { format, formatTime, marginLabels, readPreference, savePreference } from
 const tabs = [
   ['economics', 'Экономика'], ['promotions', 'Акции'], ['params', 'Параметры'], ['history', 'История'], ['related', 'Связанные товары'],
 ] as const
+const pausedTabs = tabs.filter(([key]) => key === 'economics' || key === 'history')
 type Tab = typeof tabs[number][0]
 
 export function ProductDrawer({product, period, userId, onClose, openProduct}: {
   product: Product; period: string; userId: number; onClose: () => void; openProduct: (article: string) => void
 }) {
-  const [tab, setTab] = useState<Tab>('economics')
+  const [requestedTab, setTab] = useState<Tab>('economics')
   const [calculation, setCalculation] = useState<Calculation | null>(null)
-  const detail = useResource<{product: Detail}>('detail', productUrl(ozon, product, Object.fromEntries(new URLSearchParams(period))))
+  const detail = useResource<{product: Detail}>('detail', product.stock_paused ? null
+    : productUrl(ozon, product, {...Object.fromEntries(new URLSearchParams(period)), stock: 'all'}))
   const current = detail.data?.product
+  const paused = product.stock_paused || current?.stock_paused === true
+  const availableTabs = paused ? pausedTabs : tabs
+  const tab = availableTabs.some(([key]) => key === requestedTab) ? requestedTab : 'economics'
   return <Modal className="ue1c-drawer is-open ozon-drawer" label={'Карточка товара · ' + product.name} onClose={onClose} sidePanel>
     <header className="ue1c-drawer-head">
       <Photo src={product.image_url} name={product.name} className="ue1c-drawer-thumb" />
@@ -32,7 +37,7 @@ export function ProductDrawer({product, period, userId, onClose, openProduct}: {
       <button className="ue1c-close" type="button" aria-label="Закрыть" onClick={onClose}>×</button>
     </header>
     <div className="ue1c-drawer-tabs" role="tablist" aria-label="Карточка товара">
-      {tabs.map(([key, label], index) => <button key={key} type="button" role="tab"
+      {availableTabs.map(([key, label], index) => <button key={key} type="button" role="tab"
         id={'ozon-tab-' + key} aria-controls="ozon-tab-panel" tabIndex={tab === key ? 0 : -1}
         className={'ue1c-drawer-tab' + (tab === key ? ' is-active' : '')} aria-selected={tab === key}
         onClick={() => setTab(key)}
@@ -40,7 +45,7 @@ export function ProductDrawer({product, period, userId, onClose, openProduct}: {
           if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
           event.preventDefault()
           const step = event.key === 'ArrowLeft' ? -1 : 1
-          const next = event.key === 'Home' ? tabs[0][0] : event.key === 'End' ? tabs.at(-1)?.[0] : tabs[(index + step + tabs.length) % tabs.length][0]
+          const next = event.key === 'Home' ? availableTabs[0][0] : event.key === 'End' ? availableTabs.at(-1)?.[0] : availableTabs[(index + step + availableTabs.length) % availableTabs.length][0]
           if (next) {
             setTab(next)
             document.getElementById('ozon-tab-' + next)?.focus()
@@ -50,18 +55,19 @@ export function ProductDrawer({product, period, userId, onClose, openProduct}: {
     <div className="ue1c-drawer-body" id="ozon-tab-panel" role="tabpanel" aria-labelledby={'ozon-tab-' + tab}>
       {detail.loading && !current && <Shimmer rows={10} label="Загружаем карточку товара" />}
       {detail.error && <Failure error={detail.error} retry={detail.retry} />}
-      {current && <>
+      {paused && tab === 'economics' && <p className="ue1c-placeholder-note">Остатки FBO, FBS и фулфилмента равны нулю. Расчёты возобновятся при поступлении товара.</p>}
+      {current && !paused && <>
         <div hidden={tab !== 'economics'}>
           <Calculator product={current} calculation={calculation} setCalculation={setCalculation} onApplied={() => void detail.retry()} />
-        </div>
-        <div hidden={tab !== 'economics' && tab !== 'history'}>
-          <History product={current} userId={userId} />
         </div>
         {tab === 'params' && <Parameters product={current} />}
         {tab === 'related' && <Related product={current} openProduct={openProduct} />}
         {tab === 'promotions' && <Promotions product={current} calculation={calculation ?? originalCalculation(current)}
           onApplied={() => void detail.retry()} />}
       </>}
+      {(paused || current) && <div hidden={tab !== 'economics' && tab !== 'history'}>
+        <History product={current ?? product} userId={userId} />
+      </div>}
     </div>
   </Modal>
 }
@@ -296,7 +302,7 @@ function PromotionDetails({item, product, calculation, onApplied}: {item: Promot
   async function calculate() {
     if (!valid || !item.product || busy) return
     setBusy(true); setError(null); setPreview(null)
-    try {setPreview(await write(ozon + '/promotions/calculate', {...scenario, product: item.product}))}
+    try {setPreview(await write(productUrl(ozon + '/promotions/calculate', product), {...scenario, product: item.product}))}
     catch (error) {setError(error as Error)}
     finally {setBusy(false)}
   }

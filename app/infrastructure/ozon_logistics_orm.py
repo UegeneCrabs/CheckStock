@@ -25,3 +25,11 @@ class OzonLogisticsRunRecord(OrmBase):
     completed_at: Mapped[str | None] = mapped_column(String, nullable=True)
     attempted_at: Mapped[str] = mapped_column(String, nullable=False)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class OzonFboHandoffRecord(OrmBase):
+    __tablename__ = "ozon_fbo_handoff"
+
+    store_slug: Mapped[str] = mapped_column(String, primary_key=True)
+    posting_number: Mapped[str] = mapped_column(String, primary_key=True)
+    observed_at: Mapped[str] = mapped_column(String, nullable=False)

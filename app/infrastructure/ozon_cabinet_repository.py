@@ -2,9 +2,10 @@ from collections import defaultdict
 from datetime import UTC, date, datetime
 
 from sqlalchemy import func, select, update
-from sqlalchemy.engine import ScalarResult
+from sqlalchemy.ext.asyncio import AsyncConnection
 
-from app.core.constants import OZON_CABINET, OZON_PROMOTIONS, Marketplace
+from app.core.constants import OZON_CABINET, OZON_PROMOTIONS, DatabaseDialect, Marketplace
+from app.core.request_profile import stage
 from app.core.stores import STORES
 from app.dto.ozon_buyout import OzonBuyoutLine
 from app.dto.ozon_cabinet import (
@@ -27,6 +28,9 @@ from app.infrastructure.orm import (
 )
 from app.infrastructure.ozon_cabinet_orm import OzonBuyoutDailyRecord, OzonBuyoutRunRecord
 from app.infrastructure.ozon_cabinet_orm import OzonCabinetRecord as CabinetTable
+from app.infrastructure.ozon_list_revision import advance_store_revision
+from app.infrastructure.ozon_product_scope import OzonProductKeys, product_key_filters
+from app.ozon.cabinet_normalizer import OzonCabinetParameters
 
 
 class OzonCabinetConflict(Exception):
@@ -35,6 +39,8 @@ class OzonCabinetConflict(Exception):
 
 def stored_cabinet_values(payload: str) -> OzonCabinetValues:
     values = OzonCabinetValues.model_validate_json(payload)
+    if values.buyout.period_days == OZON_CABINET.default_period_days:
+        return values
     return values.model_copy(
         update={"buyout": values.buyout.model_copy(update={"period_days": OZON_CABINET.default_period_days})}
     )
@@ -62,6 +68,23 @@ class OzonCabinetRepository:
             if row is not None
             else OzonBoostRecord()
         )
+
+    async def parameters(
+        self,
+        stores: tuple[str, ...],
+        day: date,
+        now: datetime,
+        *,
+        settings: tuple[OzonCabinetRecord, ...] | None = None,
+    ) -> dict[str, OzonCabinetParameters]:
+        if settings is None:
+            settings = await self.settings(stores)
+        buyouts = {item.store_slug: item for item in await self.buyouts(stores, day)}
+        with stage("settings.effective.prepare"):
+            return {
+                item.store_slug: OzonCabinetParameters(item.values, buyouts.get(item.store_slug), now)
+                for item in settings
+            }
 
     async def save_boost(self, command: OzonBoostSave) -> OzonBoostRecord:
         table = table_for(CabinetTable)
@@ -128,8 +151,18 @@ class OzonCabinetRepository:
             )
 
     async def settings(self, stores: tuple[str, ...]) -> tuple[OzonCabinetRecord, ...]:
-        table = table_for(CabinetTable)
+        if not stores:
+            return ()
         async with self.database.transaction() as connection:
+            return await self._settings(connection, stores)
+
+    async def _settings(
+        self, connection: AsyncConnection, stores: tuple[str, ...]
+    ) -> tuple[OzonCabinetRecord, ...]:
+        table = table_for(CabinetTable)
+        with stage("settings.cabinets.read"):
+            rows = await connection.execute(select(table).where(table.c.store_slug.in_(stores)))
+        with stage("settings.cabinets.decode"):
             records = {
                 row.store_slug: OzonCabinetRecord(
                     store_slug=row.store_slug,
@@ -138,9 +171,9 @@ class OzonCabinetRepository:
                     updated_at=row.updated_at,
                     updated_by=row.updated_by,
                 )
-                for row in await connection.execute(select(table).where(table.c.store_slug.in_(stores)))
+                for row in rows
             }
-        return tuple(records.get(store, OzonCabinetRecord(store_slug=store)) for store in stores)
+            return tuple(records.get(store) or OzonCabinetRecord(store_slug=store) for store in stores)
 
     async def save(self, command: OzonCabinetSave) -> OzonCabinetRecord:
         table = table_for(CabinetTable)
@@ -189,6 +222,7 @@ class OzonCabinetRepository:
             )
             if revision is None:
                 raise OzonCabinetConflict()
+            await advance_store_revision(connection, command.store_slug)
         return OzonCabinetRecord(
             store_slug=command.store_slug,
             values=values,
@@ -198,41 +232,51 @@ class OzonCabinetRepository:
         )
 
     async def views(self, stores: tuple[str, ...]) -> tuple[OzonCabinetView, ...]:
-        settings = await self.settings(stores)
+        if not stores:
+            return ()
         items = table_for(StockItemRecord)
         source = table_for(UnitEconomics1CSourceValueRecord)
-        rates: dict[str, set[float]] = defaultdict(set)
+        rates: dict[str, list[float]] = defaultdict(list)
         total: dict[str, int] = defaultdict(int)
         missing: dict[str, int] = defaultdict(int)
         times: dict[str, list[str]] = defaultdict(list)
+        collation = "C" if self.database.dialect == DatabaseDialect.POSTGRESQL else "BINARY"
         async with self.database.transaction() as connection:
-            rows = await connection.execute(
-                select(
-                    items.c.store_slug,
-                    source.c.team_commission_percent,
-                    source.c.synced_at,
+            settings = await self._settings(connection, stores)
+            with stage("settings.commissions.read"):
+                rows = await connection.execute(
+                    select(
+                        items.c.store_slug,
+                        source.c.team_commission_percent,
+                        func.count().label("products"),
+                        func.min(func.nullif(source.c.synced_at, "").collate(collation)).label("synced_at"),
+                    )
+                    .select_from(items.outerjoin(source, source.c.stock_item_id == items.c.id))
+                    .where(
+                        items.c.store_slug.in_(stores),
+                        items.c.marketplace == Marketplace.OZON,
+                        items.c.is_service == 0,
+                    )
+                    .group_by(items.c.store_slug, source.c.team_commission_percent)
                 )
-                .select_from(items.outerjoin(source, source.c.stock_item_id == items.c.id))
-                .where(
-                    items.c.store_slug.in_(stores),
-                    items.c.marketplace == Marketplace.OZON,
-                    items.c.is_service == 0,
-                )
-            )
-            for row in rows:
-                total[row.store_slug] += 1
-                if row.team_commission_percent is None:
-                    missing[row.store_slug] += 1
-                else:
-                    rates[row.store_slug].add(row.team_commission_percent)
-                if row.synced_at:
-                    times[row.store_slug].append(row.synced_at)
+        for row in rows:
+            total[row.store_slug] += row.products
+            if row.team_commission_percent is None:
+                missing[row.store_slug] += row.products
+            else:
+                rates[row.store_slug].append(row.team_commission_percent)
+            if row.synced_at:
+                times[row.store_slug].append(row.synced_at)
         return tuple(
             OzonCabinetView(
-                **item.model_dump(),
+                store_slug=item.store_slug,
+                revision=item.revision,
+                values=item.values,
+                updated_at=item.updated_at,
+                updated_by=item.updated_by,
                 store_name=STORES[item.store_slug].name,
                 team_commission=OzonTeamCommission(
-                    percent=next(iter(rates[item.store_slug])) if len(rates[item.store_slug]) == 1 else None,
+                    percent=rates[item.store_slug][0] if len(rates[item.store_slug]) == 1 else None,
                     values=tuple(sorted(rates[item.store_slug])),
                     products=total[item.store_slug],
                     missing_products=missing[item.store_slug],
@@ -244,22 +288,23 @@ class OzonCabinetRepository:
             for item in settings
         )
 
-    async def product_goals(self, stores: tuple[str, ...]) -> dict[tuple[str, str], OzonProductGoals]:
+    async def product_goals(
+        self, stores: tuple[str, ...], *, articles: OzonProductKeys | None = None
+    ) -> dict[tuple[str, str], OzonProductGoals]:
+        if not stores or (articles is not None and not articles):
+            return {}
         table = table_for(UnitEconomics1CProductSettingRecord)
+        statement = select(
+            table.c.store_slug, table.c.article, table.c.target_drr_percent, table.c.target_roi_percent
+        ).where(table.c.store_slug.in_(stores), table.c.marketplace == Marketplace.OZON)
+        result = {}
         async with self.database.transaction() as connection:
-            rows = await connection.execute(
-                select(table).where(
-                    table.c.store_slug.in_(stores),
-                    table.c.marketplace == Marketplace.OZON,
-                )
-            )
-            return {
-                (row.store_slug, row.article): OzonProductGoals(
-                    target_drr_percent=row.target_drr_percent,
-                    target_roi_percent=row.target_roi_percent,
-                )
-                for row in rows
-            }
+            for predicates in product_key_filters(table.c.store_slug, table.c.article, articles):
+                for row in await connection.execute(statement.where(*predicates)):
+                    result[row.store_slug, row.article] = OzonProductGoals(
+                        target_drr_percent=row.target_drr_percent, target_roi_percent=row.target_roi_percent
+                    )
+        return result
 
     async def save_buyout(self, snapshot: OzonBuyoutSnapshot) -> None:
         table = table_for(OzonBuyoutDailyRecord)
@@ -288,6 +333,7 @@ class OzonCabinetRepository:
                     ("store_slug", "day"),
                 )
             )
+            await advance_store_revision(connection, snapshot.store_slug)
 
     async def fail_buyout(self, store: str, error: str) -> None:
         async with self.database.transaction(write=True) as connection:
@@ -303,9 +349,13 @@ class OzonCabinetRepository:
                     ("store_slug",),
                 )
             )
+            await advance_store_revision(connection, store)
 
     async def buyouts(self, stores: tuple[str, ...], day: date) -> tuple[OzonBuyoutSnapshot, ...]:
+        if not stores:
+            return ()
         table = table_for(OzonBuyoutDailyRecord)
+        runs = table_for(OzonBuyoutRunRecord)
         latest = (
             select(table.c.store_slug, func.max(table.c.day).label("day"))
             .where(
@@ -315,17 +365,18 @@ class OzonCabinetRepository:
             .group_by(table.c.store_slug)
             .subquery()
         )
-        async with self.database.transaction() as connection:
-            rows: ScalarResult[str] = await connection.scalars(
-                select(table.c.payload).join(
-                    latest,
-                    (table.c.store_slug == latest.c.store_slug) & (table.c.day == latest.c.day),
+        with stage("settings.buyout.read"):
+            async with self.database.transaction() as connection:
+                rows = await connection.execute(
+                    select(table.c.payload, runs.c.error)
+                    .join(latest, (table.c.store_slug == latest.c.store_slug) & (table.c.day == latest.c.day))
+                    .outerjoin(runs, runs.c.store_slug == table.c.store_slug)
                 )
-            )
-            snapshots = tuple(OzonBuyoutSnapshot.model_validate_json(row) for row in rows)
-            runs = table_for(OzonBuyoutRunRecord)
-            errors = {
-                row.store_slug: row.error
-                for row in await connection.execute(select(runs).where(runs.c.store_slug.in_(stores)))
-            }
-            return tuple(item.model_copy(update={"error": errors.get(item.store_slug)}) for item in snapshots)
+        with stage("settings.buyout.decode"):
+            result = []
+            for row in rows:
+                item = OzonBuyoutSnapshot.model_validate_json(row.payload)
+                result.append(
+                    item if item.error == row.error else item.model_copy(update={"error": row.error})
+                )
+            return tuple(result)

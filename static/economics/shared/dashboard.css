@@ -281,6 +281,15 @@ body:has(.content--unit-1c) {
     padding: 0 34px 0 12px;
     cursor: pointer;
 }
+.ue1c-ozon-product-filter {
+    min-width: 0;
+    max-width: 224px;
+    text-overflow: ellipsis;
+}
+.ue1c-page.is-ozon-preview .ue1c-segments,
+.ue1c-ozon-product-filter[hidden] {
+    display: none;
+}
 .ue1c-ghost-button {
     padding: 0 14px;
     cursor: pointer;
@@ -1544,6 +1553,31 @@ body:has(.content--unit-1c) {
 }
 .ue1c-chart-controls .is-price input {
     accent-color: #267ac3;
+}
+.is-deliveries {
+    --ue-yandex-line: #417b79;
+}
+.is-salesBoost {
+    --ue-yandex-line: #ae4c35;
+}
+.is-impressionsBoost {
+    --ue-yandex-line: #81599a;
+}
+.ue1c-chart-line:is(.is-deliveries, .is-salesBoost, .is-impressionsBoost) {
+    stroke: var(--ue-yandex-line);
+}
+.ue1c-chart-point:is(.is-deliveries, .is-salesBoost, .is-impressionsBoost),
+.ue1c-chart-hover-point:is(.is-deliveries, .is-salesBoost, .is-impressionsBoost) {
+    fill: var(--ue-yandex-line);
+}
+.ue1c-chart-controls :is(.is-deliveries, .is-salesBoost, .is-impressionsBoost) {
+    color: var(--ue-yandex-line);
+}
+.ue1c-chart-controls :is(.is-deliveries, .is-salesBoost, .is-impressionsBoost) input {
+    accent-color: var(--ue-yandex-line);
+}
+.ue1c-chart-controls [data-yandex-series][hidden] {
+    display: none;
 }
 .ue1c-chart-line.is-stock {
     stroke: var(--ue-purple);

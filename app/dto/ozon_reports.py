@@ -207,6 +207,25 @@ class OzonTargetRecord(OzonProductGoals):
     revision: str = ""
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OzonTargetScope:
+    records: dict[tuple[str, str], OzonTargetRecord]
+    selected: frozenset[tuple[str, str]] | None = None
+
+    def includes(self, product: OzonProduct) -> bool:
+        return (self.selected is None or (product.store_slug, product.article) in self.selected) and (
+            (product.stock.total or 0) > 0
+            or (product.stock.inbound or 0) > 0
+            or (product.economics_7d.turnover or 0) > 0
+        )
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OzonTargetEvidence:
+    products: tuple[OzonProduct, ...]
+    scope: OzonTargetScope
+
+
 class OzonTargetConflict(Exception):
     pass
 

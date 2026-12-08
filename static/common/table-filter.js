@@ -282,9 +282,11 @@
         var pw = popover.offsetWidth;
         var ph = popover.offsetHeight;
 
-        var left = rect.left;
-        if (left + pw > window.innerWidth - 8) left = window.innerWidth - pw - 8;
-        if (left < 8) left = 8;
+        var boundary = button.closest('[data-filter-boundary]');
+        var bounds = boundary && boundary.getBoundingClientRect();
+        var leftEdge = Math.max(8, bounds ? bounds.left : 0);
+        var rightEdge = Math.min(window.innerWidth - 8, bounds ? bounds.right : window.innerWidth);
+        var left = Math.max(leftEdge, Math.min(rect.left, rightEdge - pw));
 
         var top = rect.bottom + 6;
         if (top + ph > window.innerHeight - 8) {

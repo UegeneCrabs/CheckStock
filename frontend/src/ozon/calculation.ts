@@ -4,7 +4,17 @@ export const priceLabels: Record<PriceField, string> = {
   black_price: 'Цена с СПП', green_price: 'Цена с Кошельком', base_price: 'Цена поставщика', seller_price: 'Цена с учётом акции',
 }
 
-export type Scenario = Record<string, unknown> & { result?: Result & {margin_percent: Amount | null; missing: string[]} }
+export const logisticsFields = ['forward', 'reverse', 'handling', 'last_mile', 'extra', 'markup', 'buyout_percent'] as const
+export type LogisticsOverrides = Partial<Record<(typeof logisticsFields)[number], Amount | null>>
+export interface LogisticsEstimate {inputs: LogisticsOverrides; total: Amount | null}
+
+export type Scenario = Record<string, unknown> & {
+  result?: Result & {margin_percent: Amount | null; missing: string[]}
+  advertising_week?: NonNullable<Detail['calculator']>['advertising_week']
+  new_product_costs?: Detail['new_product_costs']
+  new_logistics_estimate?: LogisticsEstimate | null
+  new_logistics_overrides?: LogisticsOverrides | null
+}
 export type Prices = Record<PriceField, Amount | null> & {
   commission_percent?: Amount | null; commission_amount?: Amount | null
   spp_percent?: Amount | null; wallet_percent?: Amount | null; action_discount_percent?: Amount | null
@@ -23,7 +33,8 @@ export function originalCalculation(product: Detail): Calculation {
     other_breakdown: product.calculator?.other_breakdown ?? null, turnover: product.calculator?.turnover ?? null,
     buyout_percent: product.calculator?.buyout_percent ?? null, click_spend: product.calculator?.click_spend ?? null,
     order_spend: product.calculator?.order_spend ?? null, click_drr: product.calculator?.clicks.drr ?? null,
-    order_drr: product.calculator?.orders.drr ?? null, purchase: product.details.purchase_cost,
+    order_drr: product.calculator?.orders.drr ?? null, total_drr: product.calculator?.total_drr ?? null,
+    other_drr: product.calculator?.other_drr ?? null, purchase: product.details.purchase_cost,
     fulfillment: product.details.fulfillment_cost, team_percent: product.details.team_commission_percent,
     ...product.cabinet?.expenses,
   }

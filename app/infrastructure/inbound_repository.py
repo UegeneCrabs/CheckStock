@@ -1,6 +1,7 @@
 import json
 from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
+from uuid import uuid4
 
 from sqlalchemy import or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -9,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.application.inbound_supplies import Target
-from app.core.constants import INBOUND_SCHEDULE, DatabaseDialect
+from app.core.constants import INBOUND_SCHEDULE, DatabaseDialect, Marketplace
 from app.dto.inbound_supplies import InboundSnapshot, InboundSupply
 from app.infrastructure.async_database import AsyncDatabase, table_for
 from app.infrastructure.orm import InboundSupplySnapshotRecord as SnapshotRecord
@@ -87,6 +88,8 @@ class AsyncSqlAlchemyInboundRepository:
                 ensure_ascii=False,
             )
             values["last_success"] = now.isoformat()
+            if target[1] == Marketplace.OZON:
+                values["payload_version"] = uuid4().hex
         async with self.database.transaction(write=True) as connection:
             saved = await connection.scalar(
                 update(table)
@@ -245,6 +248,8 @@ class SqlAlchemyInboundRepository:
                 ),
                 last_success=now.isoformat(),
             )
+            if target[1] == Marketplace.OZON:
+                values["payload_version"] = uuid4().hex
         with self.session_factory() as session:
             result = session.execute(
                 update(SnapshotRecord)

@@ -1,4 +1,4 @@
-from sqlalchemy import Index, Integer, String, Text
+from sqlalchemy import Float, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.orm import OrmBase
@@ -66,6 +66,13 @@ class OzonAnalyticsSourceStatusRecord(OrmBase):
     payload: Mapped[str] = mapped_column(Text, nullable=False)
 
 
+class OzonHistoryChartSettingsRecord(OrmBase):
+    __tablename__ = "ozon_history_chart_settings"
+
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    payload: Mapped[str] = mapped_column(Text, nullable=False)
+
+
 class OzonAnalyticsFunnelDailyRecord(OrmBase):
     __tablename__ = "ozon_analytics_funnel_daily"
 
@@ -102,6 +109,10 @@ class OzonAnalyticsFunnelStagingRecord(OrmBase):
     sku: Mapped[str] = mapped_column(String, primary_key=True)
     article: Mapped[str] = mapped_column(String, nullable=False)
     carts: Mapped[int] = mapped_column(Integer, nullable=False)
+    card_views: Mapped[int | None] = mapped_column(Integer)
+    total_views: Mapped[int | None] = mapped_column(Integer)
+    search_position: Mapped[float | None] = mapped_column(Float)
+    cart_conversion: Mapped[float | None] = mapped_column(Float)
 
 
 class OzonAnalyticsAttemptRecord(OrmBase):

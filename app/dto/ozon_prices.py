@@ -4,7 +4,7 @@ from typing import Annotated
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool
 
-from app.core.constants import OrderScheme, OzonPriceField, OzonPriceSource, OzonPriceState
+from app.core.constants import OZON_PRICES, OrderScheme, OzonPriceField, OzonPriceSource, OzonPriceState
 from app.dto.common import DtoModel
 from app.dto.ozon_commissions import CommissionPercent
 
@@ -77,6 +77,17 @@ class PriceSyncResult(DtoModel):
 
 class PriceApiModel(BaseModel):
     model_config = ConfigDict(extra="ignore", frozen=True)
+
+
+class SellerPriceFilter(DtoModel):
+    offer_id: tuple[str, ...] = Field(min_length=1, max_length=OZON_PRICES.page_size)
+    visibility: str = OZON_PRICES.visibility
+
+
+class SellerPriceRequest(DtoModel):
+    filter: SellerPriceFilter
+    limit: int = OZON_PRICES.page_size
+    cursor: str = ""
 
 
 class SellerPriceAmounts(PriceApiModel):

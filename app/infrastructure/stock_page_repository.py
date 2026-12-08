@@ -39,6 +39,7 @@ from app.dto.stock_pages import (
 from app.infrastructure.async_read_models import AsyncReadModels
 from app.repositories.core import get_connection
 from app.stock import cost_report, supply_planning, total
+from app.stock.fulfillment_policy import can_dispatch_from, outbound_fulfillments
 from app.stock.schemes import fbs_schemes_for, scheme_keys_for
 from app.yandex import sync as ya_sync
 from app.yandex.tokens import FBS_SCHEME_KEY, FBY_SCHEME_KEY
@@ -125,6 +126,7 @@ class StockPageRepository(AsyncReadModels):
                             "can_cancel": query.can_edit and not batch.managed_by_supply and view == "active",
                             "can_reopen": query.can_edit
                             and batch.kind != FBO_STOCK.batch_kind
+                            and can_dispatch_from(batch.to_fulfillment)
                             and batch.status in {FBO_STOCK.batch_accepted, FBO_STOCK.batch_partial}
                             and batch.received_units > 0
                             and batch.cancelled_units == 0,
@@ -182,13 +184,15 @@ class StockPageRepository(AsyncReadModels):
             totals = {scheme: sum(item.schemes[scheme] for item in items) for scheme in schemes}
             totals.update(ff=sum(item.ff_available for item in items), transit=sum(transit.values()))
             totals["grand"] = totals["ff"] + totals["transit"] + sum(totals[scheme] for scheme in schemes)
+            fulfillments = tuple(db.get_fulfillments())
             return StockStoreData(
                 store_slug=query.store,
                 marketplace=query.marketplace,
                 can_edit=query.can_edit,
                 ready=health.has_token(query.marketplace, query.store),
                 schemes=schemes,
-                fulfillments=tuple(db.get_fulfillments()),
+                fulfillments=fulfillments,
+                outbound_fulfillments=outbound_fulfillments(fulfillments),
                 items=tuple(items),
                 totals=totals,
             )

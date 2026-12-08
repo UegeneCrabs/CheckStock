@@ -1,5 +1,7 @@
 import json
+from itertools import batched
 
+from app.core.constants import DATABASE
 from app.dto.ozon_source import OzonSourceCatalogItem, OzonSourceValues
 from app.dto.unit_economics_1c import (
     UnitEconomics1CCabinetSettings,
@@ -8,6 +10,7 @@ from app.dto.unit_economics_1c import (
     UnitEconomics1CProductSettings,
     UnitEconomics1CProductSettingsRequest,
 )
+from app.infrastructure.ozon_product_scope import OzonProductKeys
 from app.repositories.core import WRITE_LOCK, get_connection
 
 DAILY_PRICE_COLUMNS = (
@@ -102,13 +105,13 @@ def list_ozon_source_items() -> tuple[OzonSourceCatalogItem, ...]:
     return tuple(OzonSourceCatalogItem.model_validate(dict(row)) for row in rows)
 
 
-def get_ozon_source_values(store_slugs: tuple[str, ...]) -> dict[tuple[str, str], dict]:
-    if not store_slugs:
+def get_ozon_source_values(
+    store_slugs: tuple[str, ...], *, articles: OzonProductKeys | None = None
+) -> dict[tuple[str, str], dict]:
+    if not store_slugs or (articles is not None and not articles):
         return {}
     placeholders = ", ".join("?" for _ in store_slugs)
-    with get_connection() as conn:
-        rows = conn.execute(
-            f"""SELECT items.store_slug, items.article,
+    statement = f"""SELECT items.store_slug, items.article,
                        source.purchase_price, source.fulfillment_cost,
                        source.team_commission_percent, source.manager,
                        source.tag_raw, source.goal_week, source.goal_day,
@@ -120,9 +123,28 @@ def get_ozon_source_values(store_slugs: tuple[str, ...]) -> dict[tuple[str, str]
                   LEFT JOIN unit_economics_1c_source_values source
                     ON source.stock_item_id=items.id
                  WHERE items.store_slug IN ({placeholders})
-                   AND items.marketplace='OZON' AND items.is_service=0""",
-            store_slugs,
-        ).fetchall()
+                   AND items.marketplace='OZON' AND items.is_service=0"""
+    with get_connection() as conn:
+        if articles is None:
+            rows = conn.execute(statement, store_slugs).fetchall()
+        else:
+            rows = []
+            for batch in batched(sorted(articles), DATABASE.product_key_batch_size, strict=False):
+                if len(batch) == 1:
+                    (key,) = batch
+                    rows.extend(
+                        conn.execute(
+                            statement + " AND items.store_slug=? AND items.article=?", (*store_slugs, *key)
+                        ).fetchall()
+                    )
+                else:
+                    marks = ", ".join("(?, ?)" for _ in batch)
+                    rows.extend(
+                        conn.execute(
+                            statement + f" AND (items.store_slug, items.article) IN (VALUES {marks})",
+                            (*store_slugs, *(value for pair in batch for value in pair)),
+                        ).fetchall()
+                    )
     return {(row["store_slug"], row["article"]): dict(row) for row in rows}
 
 

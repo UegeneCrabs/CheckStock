@@ -1,15 +1,18 @@
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import DecimalException
+from functools import partial
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import HTMLResponse
-from pydantic import ValidationError
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, Response
+from pydantic import TypeAdapter, ValidationError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 from app.access.economics_preview import require_preview
 from app.access.resources import accessible_stores
+from app.application.json_representation import JsonBytes
+from app.application.loading_cache import CacheBusy, CacheInvalidated, Lookup
 from app.application.ozon_logistics import with_new_product_volume
 from app.application.ozon_promotion_entry import OzonPromotionEntryService
 from app.container import (
@@ -20,9 +23,10 @@ from app.container import (
     ozon_promotions_service,
     ozon_related_service,
     ozon_tariff_service,
+    ozon_warehouse_service,
 )
-from app.core.constants import OZON_PROMOTIONS, TIME, HTTPStatus, Marketplace, WebErrorCode
-from app.core.export_journal import diagnostic
+from app.core.constants import OZON_PROMOTIONS, TIME, HTTPStatus, Marketplace, OzonStockView, WebErrorCode
+from app.core.request_profile import CacheState, cache_state, current_profile, stage
 from app.dto.ozon_cabinet import OzonCabinetRecord, OzonCabinets, OzonCabinetUpdate
 from app.dto.ozon_calculator import (
     OzonCalculatorPriceResult,
@@ -35,16 +39,18 @@ from app.dto.ozon_calculator import (
 from app.dto.ozon_commissions import OzonCommissionCalculation, OzonCommissionRequest
 from app.dto.ozon_economics import (
     OzonCatalog,
-    OzonProduct,
     OzonProductDetail,
+    OzonProductListRequest,
     OzonProducts,
+    OzonProductsQuery,
     OzonReportRequest,
     OzonTableMetrics,
 )
-from app.dto.ozon_history import OzonHistory, OzonHistoryQuery
+from app.dto.ozon_history import OzonChartSettings, OzonHistory, OzonHistoryQuery
 from app.dto.ozon_logistics import LogisticsCalculation, LogisticsScenario
 from app.dto.ozon_logistics_volume import LogisticsTariffOptions
 from app.dto.ozon_price_calculator import OzonPriceCalculation, OzonPriceCalculationRequest
+from app.dto.ozon_product_list import OzonProductList
 from app.dto.ozon_promotion_entry import (
     OzonEntryBusyError,
     OzonEntryConfirm,
@@ -59,23 +65,41 @@ from app.dto.ozon_promotions import (
     OzonPromotionCalculationRequest,
     OzonPromotions,
     OzonPromotionsQuery,
+    OzonPromotionTableRequest,
+    OzonPromotionTableRow,
 )
 from app.dto.ozon_related import OzonRelatedProducts, OzonRelatedQuery
 from app.dto.ozon_tariffs import OzonCategorySelection, OzonTariffCatalog, OzonTariffQuery
+from app.dto.ozon_warehouses import OzonWarehouseQuery, OzonWarehouses
 from app.economics import ozon_commissions
 from app.economics.ozon_calculator import calculate as calculate_scenario
 from app.economics.ozon_logistics_volume import calculate as calculate_logistics
 from app.economics.ozon_logistics_volume import tariff_options
 from app.economics.ozon_promotion_calculator import calculate as calculate_promotion
+from app.economics.ozon_promotion_calculator import calculate_table
 from app.economics.ozon_roi_calculator import calculate_roi, calculate_target
 from app.infrastructure.ozon_cabinet_repository import OzonCabinetConflict, OzonCabinetRepository
 from app.infrastructure.ozon_economics_repository import OzonEconomicsRepository
+from app.infrastructure.ozon_list_cache import DETAIL_NAMESPACE, FULL_NAMESPACE, METRICS_NAMESPACE
+from app.infrastructure.ozon_list_revision import RevisionUnavailable
 from app.infrastructure.ozon_logistics_tariffs import CATALOG as LOGISTICS_TARIFFS
+from app.infrastructure.ozon_products_report import load_products
 from app.infrastructure.ozon_promotion_entry_repository import OzonPromotionEntryRepository
 from app.ozon.api import OzonApiError
 from app.ozon.tokens import OzonCredentialsNotFoundError
 from app.web.client_page import client_page
 from app.web.dependencies import AsyncResourcesDependency
+from app.web.json_gzip import EncodingPreferences, require_json_write_response
+from app.web.ozon_cached_response import (
+    UncompressedReportResponse,
+    build_report,
+    build_report_json,
+    cached_json_response,
+    cached_response,
+    prepared_response,
+)
+from app.web.ozon_product_access import calculator_product, require_working_product
+from app.web.ozon_tariff_response import commission_tariff_response, logistics_tariff_response
 
 router = APIRouter()
 
@@ -91,6 +115,8 @@ async def entry_preview(
     request: Request, payload: OzonEntryRequest, resources: AsyncResourcesDependency
 ) -> OzonEntryView:
     entry_access(request, payload.store)
+    require_json_write_response(request)
+    await require_working_product(resources, payload.store, payload.article)
     try:
         return await ozon_promotion_entry_service(resources, payload.store).preview(
             payload, request.state.user.id, request.state.user.full_name
@@ -121,9 +147,11 @@ async def entry_confirm(
     resources: AsyncResourcesDependency,
 ) -> OzonEntryView:
     entry_access(request, store)
+    require_json_write_response(request)
     try:
         service = ozon_promotion_entry_service(resources, store)
         operation = await service.owned(operation_id, request.state.user.id, store)
+        await require_working_product(resources, store, operation.request.article)
         result = await service.begin(operation)
         if result.start:
             resources.spawn(
@@ -145,6 +173,7 @@ async def entry_check(
     request: Request, operation_id: UUID, store: str, resources: AsyncResourcesDependency
 ) -> OzonEntryView:
     entry_access(request, store)
+    require_json_write_response(request)
     try:
         service = ozon_promotion_entry_service(resources, store)
         return await service.check(await service.owned(operation_id, request.state.user.id, store))
@@ -156,20 +185,18 @@ async def entry_check(
         ) from None
 
 
-@router.post("/api/unit-economics-1c/ozon/calculator/calculate")
-async def calculator_scenario(request: Request, payload: OzonCalculatorRequest) -> OzonCalculatorValues:
-    require_preview(request.state.user)
+@router.post("/api/unit-economics-1c/ozon/calculator/calculate", dependencies=[Depends(calculator_product)])
+async def calculator_scenario(payload: OzonCalculatorRequest) -> OzonCalculatorValues:
     try:
         return calculate_scenario(payload)
     except (ValueError, DecimalException) as error:
         raise HTTPException(422, WebErrorCode.INVALID_CALCULATOR_SCENARIO) from error
 
 
-@router.post("/api/unit-economics-1c/ozon/calculator/roi")
+@router.post("/api/unit-economics-1c/ozon/calculator/roi", dependencies=[Depends(calculator_product)])
 async def calculator_roi(
-    request: Request, payload: OzonCalculatorRoiRequest, resources: AsyncResourcesDependency
+    payload: OzonCalculatorRoiRequest, resources: AsyncResourcesDependency
 ) -> OzonCalculatorRoiResult:
-    require_preview(request.state.user)
     try:
         return calculate_roi(payload, ozon_tariff_service(resources).calculate)
     except (ValueError, DecimalException) as error:
@@ -178,11 +205,10 @@ async def calculator_roi(
         ) from error
 
 
-@router.post("/api/unit-economics-1c/ozon/calculator/target")
+@router.post("/api/unit-economics-1c/ozon/calculator/target", dependencies=[Depends(calculator_product)])
 async def calculator_target(
-    request: Request, payload: OzonCalculatorTargetRequest, resources: AsyncResourcesDependency
+    payload: OzonCalculatorTargetRequest, resources: AsyncResourcesDependency
 ) -> OzonCalculatorPriceResult:
-    require_preview(request.state.user)
     try:
         return calculate_target(payload, ozon_tariff_service(resources).calculate)
     except (ValueError, DecimalException) as error:
@@ -191,10 +217,10 @@ async def calculator_target(
         ) from error
 
 
-@router.get("/api/unit-economics-1c/ozon/tariffs")
-async def tariffs(request: Request, resources: AsyncResourcesDependency) -> OzonTariffCatalog:
+@router.get("/api/unit-economics-1c/ozon/tariffs", response_model=OzonTariffCatalog)
+async def tariffs(request: Request, resources: AsyncResourcesDependency) -> OzonTariffCatalog | Response:
     require_preview(request.state.user)
-    return ozon_tariff_service(resources).catalog
+    return commission_tariff_response(request) or ozon_tariff_service(resources).catalog
 
 
 @router.get("/api/unit-economics-1c/ozon/category")
@@ -204,9 +230,17 @@ async def category(
     require_preview(request.state.user)
     if query.store not in accessible_stores(request.state.user, Marketplace.OZON):
         raise HTTPException(403, WebErrorCode.FORBIDDEN)
+    await require_working_product(resources, query.store, query.article)
     try:
         return await ozon_tariff_service(resources, query.store).category(query.article)
-    except (OzonApiError, OzonCredentialsNotFoundError, ValueError):
+    except (
+        OzonApiError,
+        OzonCredentialsNotFoundError,
+        ValueError,
+        CacheBusy,
+        CacheInvalidated,
+        TimeoutError,
+    ):
         raise HTTPException(502, WebErrorCode.OZON_CATEGORY_UNAVAILABLE) from None
 
 
@@ -224,23 +258,91 @@ async def related_products(
     require_preview(request.state.user)
     if query.store not in accessible_stores(request.state.user, Marketplace.OZON):
         raise HTTPException(403, WebErrorCode.FORBIDDEN)
+    await require_working_product(resources, query.store, query.article)
     try:
         return await ozon_related_service(resources, query.store).related(query.article)
     except LookupError:
         raise HTTPException(404, WebErrorCode.NOT_FOUND) from None
-    except (OzonApiError, OzonCredentialsNotFoundError, ValueError):
+    except (
+        OzonApiError,
+        OzonCredentialsNotFoundError,
+        ValueError,
+        CacheBusy,
+        CacheInvalidated,
+        TimeoutError,
+    ):
         raise HTTPException(502, WebErrorCode.OZON_RELATED_UNAVAILABLE) from None
 
 
-@router.get("/api/unit-economics-1c/ozon/history")
+@router.get("/api/unit-economics-1c/ozon/warehouses", response_model=OzonWarehouses)
+async def product_warehouses(
+    request: Request,
+    query: Annotated[OzonWarehouseQuery, Query()],
+    resources: AsyncResourcesDependency,
+) -> OzonWarehouses | Response:
+    require_preview(request.state.user)
+    stores = accessible_stores(request.state.user, Marketplace.OZON)
+    if query.store not in stores:
+        raise HTTPException(HTTPStatus.FORBIDDEN, WebErrorCode.FORBIDDEN)
+    service = ozon_warehouse_service(resources)
+    cache = resources.ozon_warehouse_cache
+
+    async def lookup(day: date, level: int | None) -> Lookup[JsonBytes]:
+        return await cache.lookup(stores, query, day, level, partial(service.read, query, day))
+
+    try:
+        if cache.enabled:
+            return await cached_json_response(request, cache.today, lookup)
+        return await cache.read_uncached(partial(service.read, query, cache.today()))
+    except (CacheBusy, CacheInvalidated, TimeoutError, PoolTimeout):
+        raise HTTPException(503, "report_temporarily_unavailable", headers={"Retry-After": "1"}) from None
+    except LookupError:
+        raise HTTPException(HTTPStatus.NOT_FOUND, WebErrorCode.NOT_FOUND) from None
+
+
+@router.get("/api/unit-economics-1c/ozon/history/settings")
+async def history_settings(request: Request, resources: AsyncResourcesDependency) -> OzonChartSettings | None:
+    require_preview(request.state.user)
+    return await ozon_history_service(resources).chart_settings(int(request.state.user["id"]))
+
+
+@router.put("/api/unit-economics-1c/ozon/history/settings")
+async def save_history_settings(
+    request: Request, payload: OzonChartSettings, resources: AsyncResourcesDependency
+) -> OzonChartSettings:
+    require_preview(request.state.user)
+    require_json_write_response(request)
+    return await ozon_history_service(resources).save_chart_settings(int(request.state.user["id"]), payload)
+
+
+@router.get("/api/unit-economics-1c/ozon/history", response_model=OzonHistory)
 async def product_history(
     request: Request, query: Annotated[OzonHistoryQuery, Query()], resources: AsyncResourcesDependency
-) -> OzonHistory:
+) -> OzonHistory | Response:
     require_preview(request.state.user)
-    if query.store not in accessible_stores(request.state.user, Marketplace.OZON):
+    access = accessible_stores(request.state.user, Marketplace.OZON)
+    if query.store not in access:
         raise HTTPException(403, WebErrorCode.FORBIDDEN)
+    capacity = resources.ozon_list_cache
+    service = ozon_history_service(resources)
+
+    async def lookup(day: date, level: int | None) -> Lookup[JsonBytes]:
+        return await capacity.lookup_history(access, query, day, level, partial(service.history, query, day))
+
     try:
-        return await ozon_history_service(resources).history(query, datetime.now(TIME.moscow_timezone).date())
+        if capacity.history_enabled:
+            return await cached_json_response(request, capacity.today, lookup)
+        cache_state("history", CacheState.BYPASS)
+        day = capacity.today()
+        selection = OzonProductsQuery(
+            stores=(query.store,),
+            article=query.article,
+            period_from=day - timedelta(days=query.days - 1),
+            period_to=day,
+        )
+        return await build_report(
+            capacity, partial(service.history, query, day), selection=selection, day=day
+        )
     except LookupError:
         raise HTTPException(404, WebErrorCode.NOT_FOUND) from None
 
@@ -252,6 +354,7 @@ async def product_promotions(
     require_preview(request.state.user)
     if query.store not in accessible_stores(request.state.user, Marketplace.OZON):
         raise HTTPException(HTTPStatus.FORBIDDEN, WebErrorCode.FORBIDDEN)
+    await require_working_product(resources, query.store, query.article)
     try:
         return await ozon_promotions_service(resources, query.store).promotions(query.article)
     except LookupError:
@@ -271,14 +374,27 @@ async def product_promotions(
         raise HTTPException(HTTPStatus.BAD_GATEWAY, WebErrorCode.OZON_PROMOTIONS_UNAVAILABLE) from None
 
 
-@router.post("/api/unit-economics-1c/ozon/promotions/calculate")
+@router.post("/api/unit-economics-1c/ozon/promotions/calculate", dependencies=[Depends(calculator_product)])
 async def promotion_scenario(
-    request: Request, payload: OzonPromotionCalculationRequest, resources: AsyncResourcesDependency
+    payload: OzonPromotionCalculationRequest, resources: AsyncResourcesDependency
 ) -> OzonPromotionCalculation:
-    require_preview(request.state.user)
     try:
         settings = await OzonCabinetRepository(resources.database).boost_settings()
         return calculate_promotion(payload, ozon_tariff_service(resources).calculate, settings.values)
+    except (ValueError, DecimalException) as error:
+        raise HTTPException(
+            HTTPStatus.UNPROCESSABLE_ENTITY, WebErrorCode.INVALID_CALCULATOR_SCENARIO
+        ) from error
+
+
+@router.post("/api/unit-economics-1c/ozon/promotions/table", dependencies=[Depends(calculator_product)])
+async def promotion_table(
+    request: Request, payload: OzonPromotionTableRequest, resources: AsyncResourcesDependency
+) -> tuple[OzonPromotionTableRow, ...]:
+    require_preview(request.state.user)
+    try:
+        settings = await OzonCabinetRepository(resources.database).boost_settings()
+        return calculate_table(payload, ozon_tariff_service(resources).calculate, settings.values)
     except (ValueError, DecimalException) as error:
         raise HTTPException(
             HTTPStatus.UNPROCESSABLE_ENTITY, WebErrorCode.INVALID_CALCULATOR_SCENARIO
@@ -296,6 +412,7 @@ async def save_promotion_settings(
     request: Request, payload: OzonBoostUpdate, resources: AsyncResourcesDependency
 ) -> OzonBoostRecord:
     require_preview(request.state.user)
+    require_json_write_response(request)
     try:
         return await ozon_cabinet_service(resources).save_boost(payload, request.state.user.full_name)
     except OzonCabinetConflict as error:
@@ -321,8 +438,11 @@ async def save_cabinet(
     require_preview(request.state.user)
     if store not in accessible_stores(request.state.user, Marketplace.OZON):
         raise HTTPException(403, WebErrorCode.FORBIDDEN)
+    require_json_write_response(request)
     try:
-        return await ozon_cabinet_service(resources).save(store, payload, request.state.user.full_name)
+        record = await ozon_cabinet_service(resources).save(store, payload, request.state.user.full_name)
+        resources.ozon_list_cache.invalidate_store(store)
+        return record
     except OzonCabinetConflict as error:
         raise HTTPException(409, WebErrorCode.SETTINGS_CONFLICT) from error
 
@@ -336,82 +456,249 @@ async def logistics_calculation(request: Request, payload: LogisticsScenario) ->
         raise HTTPException(422, WebErrorCode.INVALID_CALCULATOR_SCENARIO) from error
 
 
-@router.get("/api/unit-economics-1c/ozon/logistics/tariffs")
-async def logistics_tariffs(request: Request) -> LogisticsTariffOptions:
+@router.get("/api/unit-economics-1c/ozon/logistics/tariffs", response_model=LogisticsTariffOptions)
+async def logistics_tariffs(request: Request) -> LogisticsTariffOptions | Response:
     require_preview(request.state.user)
-    return tariff_options(LOGISTICS_TARIFFS, datetime.now(TIME.moscow_timezone).date())
+    day = datetime.now(TIME.moscow_timezone).date()
+    return logistics_tariff_response(day) or tariff_options(LOGISTICS_TARIFFS, day)
 
 
 @router.get("/api/unit-economics-1c/ozon/catalog")
-async def catalog(request: Request, resources: AsyncResourcesDependency) -> OzonCatalog:
+async def catalog(
+    request: Request, resources: AsyncResourcesDependency, stock: OzonStockView = OzonStockView.WORKING
+) -> OzonCatalog:
     require_preview(request.state.user)
     stores = accessible_stores(request.state.user, Marketplace.OZON)
-    return await OzonEconomicsRepository(resources.database).catalog(stores)
+    return await OzonEconomicsRepository(resources.database).catalog(stores, stock_view=stock)
 
 
-@router.get("/api/unit-economics-1c/ozon/metrics")
+@router.get("/api/unit-economics-1c/ozon/metrics", response_model=OzonTableMetrics)
 async def table_metrics(
     request: Request, query: Annotated[OzonReportRequest, Query()], resources: AsyncResourcesDependency
-) -> OzonTableMetrics:
+) -> OzonTableMetrics | Response:
     require_preview(request.state.user)
     stores = accessible_stores(request.state.user, Marketplace.OZON)
     if (query.store and query.store not in stores) or (query.article and not query.store):
         raise HTTPException(403, WebErrorCode.FORBIDDEN)
-    resolved = query.query(stores)
-    return await OzonEconomicsRepository(resources.database).metrics(
-        resolved,
-        datetime.now(TIME.moscow_timezone).date() - timedelta(days=1),
-        bool(query.date_from),
-    )
+    service = resources.ozon_list_cache
+    repo = OzonEconomicsRepository(resources.database, inbound=resources.inbound)
+    custom = bool(query.date_from)
+
+    async def load(selection: OzonProductsQuery, day: date) -> OzonTableMetrics:
+        last_complete_day = day - timedelta(days=1) if custom else selection.period_to
+        return await repo.metrics(selection, last_complete_day, custom, today=day)
+
+    if not service.enabled:
+        day = service.today()
+        selection = query.query_on(stores, day)
+        return await build_report_json(
+            service, _metrics_json, partial(load, selection, day), day=day, scope=selection.stores
+        )
+
+    async def lookup(selection: OzonProductsQuery, day: date, level: int | None) -> Lookup[JsonBytes]:
+        return await service.lookup_as(
+            service.cache,
+            METRICS_NAMESPACE,
+            _metrics_json,
+            stores,
+            selection,
+            custom,
+            day,
+            level,
+            partial(load, selection, day),
+        )
+
+    return await cached_response(request, query, stores, service, lookup)
 
 
-@router.get("/api/unit-economics-1c/ozon")
+@router.get(
+    "/api/unit-economics-1c/ozon/products",
+    response_model=OzonProductList,
+    summary="Строки таблицы юнит-экономики Ozon",
+)
+async def product_list(
+    request: Request, query: Annotated[OzonProductListRequest, Query()], resources: AsyncResourcesDependency
+) -> OzonProductList | Response:
+    require_preview(request.state.user)
+    stores = accessible_stores(request.state.user, Marketplace.OZON)
+    if query.store and query.store not in stores:
+        raise HTTPException(403, WebErrorCode.FORBIDDEN)
+    service = resources.ozon_list_cache
+
+    async def load(selection: OzonProductsQuery, day: date) -> OzonProductList:
+        report = await load_products(
+            resources, selection, custom=bool(query.date_from), list_only=True, today=day
+        )
+        with stage("products.project_list"):
+            return OzonProductList.model_validate(report)
+
+    if not service.enabled:
+        day = service.today()
+        selection = query.query_on(stores, day)
+        cache_state("product_list", CacheState.BYPASS)
+        return await build_report_json(
+            service, _list_json, partial(load, selection, day), day=day, scope=selection.stores
+        )
+
+    async def lookup(selection: OzonProductsQuery, day: date, level: int | None) -> Lookup[JsonBytes]:
+        return await service.lookup(
+            stores, selection, bool(query.date_from), day, level, partial(load, selection, day)
+        )
+
+    return await cached_response(request, query, stores, service, lookup)
+
+
+@router.get("/api/unit-economics-1c/ozon", response_model=OzonProducts | OzonProductDetail)
 async def products(
     request: Request, query: Annotated[OzonReportRequest, Query()], resources: AsyncResourcesDependency
-) -> OzonProducts | OzonProductDetail:
+) -> OzonProducts | OzonProductDetail | Response:
     require_preview(request.state.user)
     stores = accessible_stores(request.state.user, Marketplace.OZON)
     if (query.store and query.store not in stores) or (query.article and not query.store):
         raise HTTPException(403, WebErrorCode.FORBIDDEN)
-    result = await OzonEconomicsRepository(resources.database).products(
-        query.query(stores),
-        datetime.now(TIME.moscow_timezone).date() - timedelta(days=1),
-        bool(query.date_from),
-    )
-    await run_in_threadpool(_journal_product_issues, result.products)
-    if query.article:
-        if not result.products:
-            raise HTTPException(404, WebErrorCode.NOT_FOUND)
-        product = result.products[0]
-        costs = product.new_product_costs
-        if costs is not None and costs.logistics is not None and costs.logistics.volume_l is None:
+
+    load = partial(load_products, resources, custom=bool(query.date_from))
+
+    async def standard_response() -> Response:
+        preferences = EncodingPreferences.read(request.headers)
+        standard = resources.ozon_products_cache
+        compressed = preferences.prefers_gzip and (
+            standard.revision is None or standard.gzip_enabled and "range" not in request.headers
+        )
+        if not compressed and not preferences.permits("identity"):
+            raise HTTPException(406, headers={"Vary": "Accept-Encoding"})
+        request.state.ozon_products_representation = True
+        for _ in range(2):
             try:
-                costs = await with_new_product_volume(
-                    costs, product.article, ozon_logistics_client(resources, product.store_slug).dimensions
-                )
-            except (OzonApiError, OzonCredentialsNotFoundError, ValueError):
-                pass
-            product = product.model_copy(update={"new_product_costs": costs})
-        return OzonProductDetail(product=product)
-    return result
-
-
-def _journal_product_issues(products: tuple[OzonProduct, ...]) -> None:
-    for product in products:
-        if product.data_issues:
-            diagnostic(
-                "product_data_incomplete",
-                marketplace=Marketplace.OZON,
-                store=product.store_slug,
-                article=product.article,
-                detail=[issue.model_dump(exclude_none=True) for issue in product.data_issues],
+                entry = await standard.get(query.query(stores), load, accepts_gzip=compressed)
+                break
+            except CacheInvalidated:
+                continue
+            except (CacheBusy, TimeoutError, PoolTimeout, RevisionUnavailable):
+                raise HTTPException(
+                    503, "report_temporarily_unavailable", headers={"Retry-After": "1"}
+                ) from None
+        else:
+            raise HTTPException(503, "report_revision_changed", headers={"Retry-After": "1"})
+        if (profile := current_profile.get()) is not None and standard.revision is not None:
+            profile.cache_metrics.update(
+                entry_bytes=len(entry.body) + len(entry.gzip_body),
+                legacy_bytes=standard.size,
+                report_bytes=resources.ozon_list_cache.legacy_size()
+                + sum(c.stats.size for c in resources.ozon_list_cache.caches),
             )
+        return prepared_response(
+            request,
+            JsonBytes(entry.body, entry.gzip_body, entry.identity_size),
+            compressed=compressed,
+            vary=True,
+            identity_streams=getattr(resources.ozon_list_cache, "identity_streams", None),
+        )
+
+    if query == OzonReportRequest():
+        standard = resources.ozon_products_cache
+        if standard.revision is not None and not standard.gzip_enabled:
+            preferences = EncodingPreferences.read(request.headers)
+            if not preferences.permits("identity"):
+                raise HTTPException(406, headers={"Vary": "Accept-Encoding"})
+            return UncompressedReportResponse(resources.ozon_list_cache.identity_streams, standard_response)
+        return await standard_response()
+
+    service = resources.ozon_list_cache
+
+    async def detail(selection: OzonProductsQuery, day: date) -> OzonProductDetail:
+        return await product_detail(resources, await load(selection, today=day))
+
+    if not service.full_enabled:
+        cache_state("products", CacheState.BYPASS)
+        day = service.today()
+        selection = query.query_on(stores, day)
+        if selection.article:
+            return await build_report(service, partial(detail, selection, day), selection=selection, day=day)
+        if not EncodingPreferences.read(request.headers).permits("identity"):
+            policy = getattr(request.state, "json_gzip_policy", None)
+            if (
+                policy is None
+                or "range" in request.headers
+                or not EncodingPreferences.read(request.headers).prefers_gzip
+            ):
+                raise HTTPException(406, headers={"Vary": "Accept-Encoding"})
+        prepare = partial(
+            build_report_json,
+            service,
+            _report_json,
+            partial(load, selection, today=day),
+            day=day,
+            scope=selection.stores,
+        )
+        return UncompressedReportResponse(service.identity_streams, prepare)
+
+    async def lookup(selection: OzonProductsQuery, day: date, level: int | None) -> Lookup[JsonBytes]:
+        custom = bool(query.date_from)
+        if selection.article:
+
+            def lifetime(item: OzonProductDetail) -> float:
+                costs = item.product.new_product_costs
+                if costs is not None and costs.logistics is not None and costs.logistics.volume_l is None:
+                    return service.dimensions_retry
+                return service.detail_cache.limits.ttl
+
+            return await service.lookup_as(
+                service.detail_cache,
+                DETAIL_NAMESPACE,
+                _detail_json,
+                stores,
+                selection,
+                custom,
+                day,
+                level,
+                partial(detail, selection, day),
+                lifetime=lifetime,
+            )
+        return await service.lookup_as(
+            service.full_cache,
+            FULL_NAMESPACE,
+            _report_json,
+            stores,
+            selection,
+            custom,
+            day,
+            level,
+            partial(load, selection, today=day),
+        )
+
+    prepare = partial(cached_response, request, query, stores, service, lookup)
+    if not query.article and getattr(request.state, "json_gzip_policy", None) is None:
+        return UncompressedReportResponse(service.identity_streams, prepare)
+    return await prepare()
+
+
+_report_json = TypeAdapter(OzonProducts)
+_detail_json = TypeAdapter(OzonProductDetail)
+_list_json = TypeAdapter(OzonProductList)
+_metrics_json = TypeAdapter(OzonTableMetrics)
+
+
+async def product_detail(resources: AsyncResourcesDependency, result: OzonProducts) -> OzonProductDetail:
+    if not result.products:
+        raise HTTPException(404, WebErrorCode.NOT_FOUND)
+    product = result.products[0]
+    costs = product.new_product_costs
+    if costs is not None and costs.logistics is not None and costs.logistics.volume_l is None:
+        try:
+            costs = await with_new_product_volume(
+                costs, product.article, ozon_logistics_client(resources, product.store_slug).dimensions
+            )
+        except (OzonApiError, OzonCredentialsNotFoundError, ValueError):
+            pass
+        product = product.model_copy(update={"new_product_costs": costs})
+    return OzonProductDetail(product=product)
 
 
 @router.get("/sales/unit-economics-1c/ozon", response_model=None)
 async def page(
     request: Request, resources: AsyncResourcesDependency
-) -> HTMLResponse | OzonProducts | OzonProductDetail:
+) -> Response | OzonProducts | OzonProductDetail:
     if request.query_params.get("data") == "1":
         try:
             query = OzonReportRequest.model_validate(
@@ -420,14 +707,13 @@ async def page(
         except ValidationError as error:
             raise HTTPException(422, WebErrorCode.INVALID_PERIOD) from error
         return await products(request, query, resources)
-    return HTMLResponse(client_page("economics/shared/dashboard.html"))
+    return HTMLResponse(client_page("economics/ozon/dashboard.html"))
 
 
-@router.post("/api/unit-economics-1c/ozon/prices/calculate")
+@router.post("/api/unit-economics-1c/ozon/prices/calculate", dependencies=[Depends(calculator_product)])
 async def calculate_prices(
-    request: Request, payload: OzonPriceCalculationRequest, resources: AsyncResourcesDependency
+    payload: OzonPriceCalculationRequest, resources: AsyncResourcesDependency
 ) -> OzonPriceCalculation:
-    require_preview(request.state.user)
     try:
         return ozon_tariff_service(resources).calculate(payload)
     except ValueError as error:

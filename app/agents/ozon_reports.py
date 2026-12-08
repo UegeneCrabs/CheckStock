@@ -1,4 +1,5 @@
 from datetime import datetime
+from functools import partial
 
 from fastapi import HTTPException, Request
 from pydantic import JsonValue
@@ -78,6 +79,7 @@ async def execute(
     name: str, request: Request, user: User, query: ReportQuery, *, paginate: bool = True
 ) -> dict[str, JsonValue]:
     from app.container import agent_ozon_service
+    from app.web.ozon_cached_response import build_report
 
     if name not in AGENT_OZON.supported:
         raise HTTPException(422, "Метод не поддерживает Ozon")
@@ -87,7 +89,14 @@ async def execute(
         raise HTTPException(422, "История Ozon поддерживает days=7,14,30 без произвольных дат")
     if query.week and query.week > datetime.now(TIME.moscow_timezone).date():
         raise HTTPException(422, "Будущая неделя недоступна")
-    data = await agent_ozon_service(request.app.state.async_resources).load(name, query, user)
+    resources = request.app.state.async_resources
+    load = partial(agent_ozon_service(resources).load, name, query, user)
+    scope = (query.store,) if query.store is not None else ()
+    data = (
+        await load()
+        if name == "data-status"
+        else await build_report(resources.ozon_list_cache, load, scope=scope)
+    )
     daily_advertising = name == "advertising" and query.group_by == "day"
     rows = reports.filtered(
         data.rows, query.model_copy(update={"article": None}) if daily_advertising else query

@@ -231,6 +231,10 @@ class OzonAnalyticsFunnelValue(OzonAnalyticsModel):
     sku: str
     article: str
     carts: AnalyticsCounter
+    card_views: AnalyticsCounter | None = None
+    total_views: AnalyticsCounter | None = None
+    search_position: AnalyticsNumber | None = None
+    cart_conversion: AnalyticsNumber | None = None
 
 
 class OzonAnalyticsFunnelDay(OzonAnalyticsModel):
@@ -613,21 +617,30 @@ class OzonAnalyticsDimension(OzonAnalyticsApiModel):
 
 class OzonAnalyticsApiRow(OzonAnalyticsApiModel):
     dimensions: tuple[OzonAnalyticsDimension, ...] = Field(min_length=1, max_length=1)
-    metrics: tuple[AnalyticsNumber, ...] = Field(min_length=1, max_length=1)
+    metrics: tuple[AnalyticsNumber | None, ...] = Field(
+        min_length=1, max_length=len(OZON_ANALYTICS.funnel_metrics)
+    )
 
     @field_validator("metrics", mode="before")
     @classmethod
     def valid_counter(cls, value: object) -> object:
         if not isinstance(value, (tuple, list)) or any(
-            isinstance(item, bool) or not isinstance(item, (int, float)) for item in value
+            item is not None and (isinstance(item, bool) or not isinstance(item, (int, float)))
+            for item in value
         ):
             raise ValueError(OzonAnalyticsReason.MALFORMED_SOURCE)
         return value
 
     @model_validator(mode="after")
     def integer_counter(self) -> Self:
-        if any(
-            item < 0 or item > OZON_ANALYTICS.max_counter or not item.is_integer() for item in self.metrics
+        if (
+            self.metrics[0] is None
+            or len(self.metrics) not in (1, len(OZON_ANALYTICS.funnel_metrics))
+            or any(
+                item is not None and (item < 0 or item > OZON_ANALYTICS.max_counter or not item.is_integer())
+                for item in self.metrics[:3]
+            )
+            or any(item is not None and item < 0 for item in self.metrics[3:])
         ):
             raise ValueError(OzonAnalyticsReason.MALFORMED_SOURCE)
         return self

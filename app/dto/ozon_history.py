@@ -1,16 +1,58 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
+from typing import Literal, Self
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from app.core.constants import OZON_HISTORY, OzonHistoryField, OzonHistoryPeriod
 from app.dto.common import DtoModel
 from app.dto.ozon_advertising import AdvertisingSourceStatus
+from app.dto.ozon_analytics import OzonAnalyticsFunnelValue
 from app.dto.ozon_cabinet import OzonBuyoutSnapshot, OzonEffectiveBuyout
 from app.dto.ozon_economics import OzonTurnoverData
 from app.dto.ozon_margin import OzonMarginSnapshot
 from app.dto.ozon_prices import PriceValue
+
+ChartMetric = Literal[
+    "orders_count",
+    "sales_units",
+    "card_views",
+    "total_views",
+    "carts",
+    "search_position",
+    "cart_conversion",
+    "advertising_rub",
+    "ad_ctr",
+    "margin_percent",
+    "planned_margin",
+    "supplier_price",
+    "order_price",
+    "coinvest_percent",
+    "price_with_spp_rub",
+    "margin_rub",
+    "stock_units",
+    "drr_percent",
+    "previous_orders",
+]
+
+
+class OzonChartSettings(DtoModel):
+    order: tuple[ChartMetric, ...] = ()
+    visible: tuple[ChartMetric, ...] = ()
+    days: OzonHistoryPeriod = OZON_HISTORY.visible_days
+    enabled: bool = True
+
+    @model_validator(mode="after")
+    def valid_selection(self) -> Self:
+        if (
+            len(set(self.order)) != len(self.order)
+            or len(set(self.visible)) != len(self.visible)
+            or not set(self.visible).issubset(self.order)
+            or "planned_margin" in self.visible
+        ):
+            raise ValueError("Некорректный набор показателей графика")
+        return self
 
 
 class OzonHistoryQuery(DtoModel):
@@ -29,6 +71,8 @@ class OzonStockDay(DtoModel):
 class OzonPriceDay(DtoModel):
     day: date
     value: PriceValue
+    base: PriceValue | None = None
+    seller: PriceValue | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -39,6 +83,9 @@ class OzonHistoryEvidence:
     prices: tuple[OzonPriceDay, ...]
     buyouts: tuple[OzonBuyoutSnapshot, ...] = ()
     margins: tuple[OzonMarginSnapshot, ...] = ()
+    sales: dict[date, int] = field(default_factory=dict)
+    complete_funnel_days: frozenset[date] = frozenset()
+    funnel: dict[date, tuple[OzonAnalyticsFunnelValue, ...]] = field(default_factory=dict)
 
 
 class OzonHistoryDay(DtoModel):
@@ -55,6 +102,17 @@ class OzonHistoryDay(DtoModel):
     fulfillment_units: int | None
     price_with_spp_rub: Decimal | None
     margin_rub: Decimal | None = None
+    margin_percent: Decimal | None = None
+    sales_units: int | None = None
+    carts: int | None = None
+    card_views: int | None = None
+    total_views: int | None = None
+    search_position: float | None = None
+    cart_conversion: float | None = None
+    ad_ctr: float | None = None
+    supplier_price: Decimal | None = None
+    order_price: Decimal | None = None
+    coinvest_percent: Decimal | None = None
     partial_fields: tuple[OzonHistoryField, ...] = ()
     stale_fields: tuple[OzonHistoryField, ...] = ()
 

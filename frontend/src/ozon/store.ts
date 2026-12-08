@@ -1,7 +1,7 @@
 import { useCallback, useEffect } from 'react'
 import { create } from 'zustand'
 import { useSession } from '../auth/session'
-import { ozon, request } from './api'
+import { request } from './api'
 
 interface Resource<T> {
   path: string
@@ -76,9 +76,9 @@ export function useResource<T>(slot: string, path: string | null, revision = 0) 
   }
 }
 
-export function refreshMetrics(period: string) {
-  void load('catalog', ozon + '/catalog', true)
-  return load('metrics', ozon + '/metrics?' + period, true)
+export function refreshMetrics(catalogPath: string, metricsPath: string) {
+  void load('catalog', catalogPath, true)
+  return load('metrics', metricsPath, true)
 }
 
 export function updateResource<T>(slot: string, update: (data: T) => T) {

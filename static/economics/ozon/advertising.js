@@ -161,78 +161,9 @@ window.OzonAdvertisingUI = (() => {
     function renderCalculator(root, product) {
         const calculator = root.querySelector('#ue1c-panel-economics > .ue1c-calculator:not(.ue1c-placeholder-calculator)');
         if (!calculator) return;
-        const inputs = calculator.querySelector('.ue1c-calculator-inputs');
-        const anchor = calculator.querySelector('#ue1c-subject-select').closest('.ue1c-calculator-row');
-        ['drr', 'advertisingRub'].forEach(key => {
-            const input = calculator.querySelector('[data-calculator-input="' + key + '"]');
-            if (input) input.closest('.ue1c-calculator-row').hidden = true;
-        });
-        const data = product.calculator || {};
-        const buyout = data.buyout || {};
-        const stamp = value => value ? 'Обновлено ' + timestamps.format(new Date(value)) + ' МСК' : 'Данные ещё не загружены';
-        const period = data.day ? 'Реклама за ' + dayLabel(data.day) + ' · МСК.' : 'Сегодняшние данные рекламы ещё не загружены.';
-        const buyoutPeriod = buyout.period_from && buyout.period_to ?
-            'Выкуп за ' + dayLabel(buyout.period_from) + ' — ' + dayLabel(buyout.period_to) + ' · без сегодняшнего дня.' :
-            'Период выкупа ещё не загружен.';
-        const buyoutDetails = [buyoutPeriod, 'Период и значение по умолчанию — в параметрах кабинета Ozon. Обновление каждые 4 часа.',
-            'Выкупленные без возвратов / (выкупленные без возвратов + отмены + возвраты) × 100%.',
-            buyout.retained == null ? '' : 'Выкуплено без возвратов: ' + buyout.retained + '; отменено: ' + buyout.cancelled + '; возвращено: ' + buyout.returned + '.',
-            buyout.default_applied ? 'Применён выкуп по умолчанию: ' + percent(buyout.percent) + '. Фактический: ' + percent(buyout.actual_percent) + '.' : '',
-            buyout.stale ? 'Сохранённые данные устарели. Ожидается обновление.' : '',
-            stamp(buyout.observed_at)].filter(Boolean).join('\n');
-        const fields = [
-            { key: 'buyoutPercent', label: 'Процент выкупа', unit: '%', value: data.buyout_percent, details: buyoutDetails,
-                missing: 'Нет полного расчёта выкупа за выбранный период и значения по умолчанию.' },
-        ];
-        [['clicks', 'клики', 'click'], ['orders', 'заказы', 'order']].forEach(([key, label, prefix]) => {
-            const value = data[key] || {};
-            const missing = !value.coverage || !value.coverage.days ? 'Нет совместной выгрузки заказов и рекламы.' :
-                value.buyout_percent == null ? 'Нет процента выкупа за период кабинета или значения по умолчанию.' :
-                Number(value.buyout_percent) <= 0 ? 'Нет положительного выкупа для расчёта ДРР.' :
-                Number(value.turnover) <= 0 ? 'Нет положительного ТО для расчёта ДРР.' : '';
-            fields.push(
-                { key: key + 'Spend', label: 'Расходы за ' + label, unit: '₽', value: data[prefix + '_spend'],
-                    updatedAt: data[prefix + '_updated_at'], missing: 'Данные рекламных расходов за сегодня ещё не загружены.' },
-                { key: key + 'Drr', label: 'ДРР за ' + label, unit: '%', value: value.drr,
-                    updatedAt: value.updated_at, details: period + '\n' + stamp(value.updated_at) + '\n' + buyoutDetails, missing },
-            );
-        });
-        fields.forEach(spec => {
-            let row = calculator.querySelector('[data-ozon-metric-row="' + spec.key + '"]');
-            if (!row && spec.key === 'buyoutPercent') {
-                row = calculator.querySelector('[data-calculator-input="buyoutPercent"]').closest('.ue1c-calculator-row');
-            }
-            if (!row) {
-                row = document.createElement('label');
-                row.className = 'ue1c-calculator-row';
-                const caption = document.createElement('span');
-                caption.textContent = spec.label;
-                const field = document.createElement('span');
-                field.className = 'ue1c-calculator-field';
-                const unit = document.createElement('b');
-                unit.textContent = spec.unit;
-                field.append(document.createElement('input'), unit);
-                row.append(caption, field);
-            }
-            row.dataset.ozonMetricRow = spec.key;
-            row.hidden = false;
-            row.classList.toggle('ue1c-calculator-row--expanded', spec.key !== 'buyoutPercent');
-            row.style.setProperty('--compact-order', '3');
-            row.style.setProperty('--expanded-order', '8');
-            const input = row.querySelector('input');
-            input.type = 'number';
-            input.step = '0.01';
-            if (spec.key === 'buyoutPercent') input.min = '0';
-            input.readOnly = true;
-            input.disabled = false;
-            input.placeholder = '—';
-            input.setAttribute('aria-label', spec.label);
-            const value = spec.value == null ? null : Number(spec.value);
-            const known = value !== null && Number.isFinite(value);
-            input.value = known ? String(Math.round(value * 100) / 100) : '';
-            row.title = [spec.label, spec.details || period + '\n' + stamp(spec.updatedAt), known ? '' : spec.missing].filter(Boolean).join('\n');
-            inputs.insertBefore(row, anchor);
-        });
+        const row = calculator.querySelector('[data-calculator-input="buyoutPercent"]').closest('.ue1c-calculator-row');
+        row.dataset.ozonMetricRow = 'buyoutPercent';
+        row.hidden = false;
     }
 
     return { spendColumnIndex, spendValue, spendPartial, spendContent, spendTooltip, spendTotal, cellValue, trafficContent, trafficTooltip, drrTooltip, drrContent, otherBreakdownLines, renderCalculator };
