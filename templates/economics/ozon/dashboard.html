@@ -1,3 +1,10 @@
+<template id="ozon-report-publication-template">
+    <div class="ue1c-report-publication" id="ue1c-report-publication" hidden>
+        <time id="ue1c-report-published-at"></time>
+        <span id="ue1c-report-update-available" role="status" hidden>Доступно обновление</span>
+        <button type="button" id="ue1c-report-refresh" hidden>Обновить таблицу</button>
+    </div>
+</template>
 <template id="ozon-profit-prices-template">
     <div class="ozon-profit-prices" role="group" aria-label="Цены и скидки">
         <label class="ue1c-calculator-row ozon-price-row">
@@ -36,60 +43,59 @@
                 <input type="number" data-ozon-calculator-input="wallet_percent" max="100" step="0.00000001" aria-label="Скидка Ozon Банка" placeholder="—" /><b>%</b>
             </span>
         </label>
-        <div class="ozon-calculator-status" data-ozon-calculator-status role="status" hidden></div>
     </div>
 </template>
 <template id="ozon-profit-costs-template">
     <label class="ue1c-calculator-row"><span>Закупка</span><span data-ozon-existing-field="purchase"></span></label>
     <label class="ue1c-calculator-row"><span>Затр. ФФ</span><span data-ozon-existing-field="fulfillment"></span></label>
     <div class="ozon-profit-costs" role="group" aria-label="Подробный расчёт">
-        <label class="ue1c-calculator-row">
-            <span>Расходы за клики</span>
-            <span class="ue1c-calculator-field"><input data-ozon-scenario-input="click_spend" type="number" /><b>₽</b></span>
-        </label>
-        <label class="ue1c-calculator-row">
-            <span>ДРР за клики</span>
-            <span class="ue1c-calculator-field"><input data-ozon-scenario-input="click_drr" type="number" /><b>%</b></span>
-        </label>
-        <label class="ue1c-calculator-row">
-            <span>Расходы за заказы</span>
-            <span class="ue1c-calculator-field"><input data-ozon-scenario-input="order_spend" type="number" /><b>₽</b></span>
-        </label>
-        <label class="ue1c-calculator-row">
-            <span>ДРР за заказы</span>
-            <span class="ue1c-calculator-field"><input data-ozon-scenario-input="order_drr" type="number" /><b>%</b></span>
-        </label>
-        <div class="ue1c-calculator-row ozon-profit-pair" role="group" aria-label="Комиссия компании">
-            <span>Комиссия компании</span>
-            <span data-ozon-existing-field="team"></span>
-            <span data-ozon-existing-field="teamRub"></span>
+        <div class="ozon-cost-column">
+            <div class="ue1c-calculator-row ozon-ad-costs" role="group" aria-label="Расходы за клики">
+                <span>Расх. клик</span>
+                <span class="ue1c-calculator-field"><input data-ozon-scenario-input="click_drr" type="number" /><b>%</b></span>
+                <span class="ue1c-calculator-field"><input data-ozon-scenario-input="click_per_unit" type="number" /><b>₽</b></span>
+                <span class="ue1c-calculator-field"><input data-ozon-scenario-input="click_spend" type="number" /><b>₽</b></span>
+            </div>
+            <div class="ue1c-calculator-row ozon-ad-costs" role="group" aria-label="Расходы за заказы">
+                <span>Расх. заказ</span>
+                <span class="ue1c-calculator-field"><input data-ozon-scenario-input="order_drr" type="number" /><b>%</b></span>
+                <span class="ue1c-calculator-field"><input data-ozon-scenario-input="order_per_unit" type="number" /><b>₽</b></span>
+                <span class="ue1c-calculator-field"><input data-ozon-scenario-input="order_spend" type="number" /><b>₽</b></span>
+            </div>
+            <div class="ue1c-calculator-row ozon-profit-pair" role="group" aria-label="Комиссия компании">
+                <span>Комиссия компании</span>
+                <span data-ozon-existing-field="team"></span>
+                <span data-ozon-existing-field="teamRub"></span>
+            </div>
+            <div class="ue1c-calculator-row ozon-profit-pair" role="group" aria-label="Комиссия Ozon">
+                <span>Комиссия Ozon</span>
+                <span data-ozon-existing-field="commission"></span>
+                <span data-ozon-existing-field="commissionRub"></span>
+            </div>
+            <label class="ue1c-calculator-row ozon-profit-pair"><span>Хранение на штуку</span><span data-ozon-existing-field="storageTotal"></span></label>
         </div>
-        <div class="ue1c-calculator-row ozon-profit-pair" role="group" aria-label="Прочие расходы">
-            <span>Прочие расходы</span>
-            <span class="ue1c-calculator-field"><input data-ozon-scenario-input="unallocated_percent" type="number" /><b>%</b></span>
-            <span class="ue1c-calculator-field"><input data-ozon-scenario-input="unallocated_amount" type="number" /><b>₽</b></span>
+        <div class="ozon-cost-column" data-ozon-secondary-costs>
+            <div class="ue1c-calculator-row ozon-profit-pair" role="group" aria-label="Прочие расходы">
+                <span>Прочие расходы</span>
+                <span class="ue1c-calculator-field"><input data-ozon-scenario-input="unallocated_percent" type="number" /><b>%</b></span>
+                <span class="ue1c-calculator-field"><input data-ozon-scenario-input="unallocated_amount" type="number" /><b>₽</b></span>
+            </div>
+            <div class="ue1c-calculator-row ozon-profit-pair" role="group" aria-label="Эквайринг">
+                <span>Эквайринг</span>
+                <span data-ozon-existing-field="acquiringPercent"></span>
+                <span data-ozon-existing-field="acquiringRub"></span>
+            </div>
+            <div class="ue1c-calculator-row ozon-profit-pair" role="group" aria-label="НДС">
+                <span>НДС</span>
+                <span class="ue1c-calculator-field"><input data-ozon-scenario-input="vat_percent" type="number" /><b>%</b></span>
+                <span data-ozon-existing-field="vatRub"></span>
+            </div>
+            <div class="ue1c-calculator-row ozon-profit-pair" role="group" aria-label="УСН">
+                <span>УСН</span>
+                <span class="ue1c-calculator-field"><input data-ozon-scenario-input="usn_percent" type="number" /><b>%</b></span>
+                <span data-ozon-existing-field="secondaryTaxRub"></span>
+            </div>
         </div>
-        <div class="ue1c-calculator-row ozon-profit-pair" role="group" aria-label="Комиссия Ozon">
-            <span>Комиссия Ozon</span>
-            <span data-ozon-existing-field="commission"></span>
-            <span data-ozon-existing-field="commissionRub"></span>
-        </div>
-        <div class="ue1c-calculator-row ozon-profit-pair" role="group" aria-label="Эквайринг">
-            <span>Эквайринг</span>
-            <span data-ozon-existing-field="acquiringPercent"></span>
-            <span data-ozon-existing-field="acquiringRub"></span>
-        </div>
-        <div class="ue1c-calculator-row ozon-profit-pair" role="group" aria-label="НДС">
-            <span>НДС</span>
-            <span class="ue1c-calculator-field"><input data-ozon-scenario-input="vat_percent" type="number" /><b>%</b></span>
-            <span data-ozon-existing-field="vatRub"></span>
-        </div>
-        <div class="ue1c-calculator-row ozon-profit-pair" role="group" aria-label="УСН">
-            <span>УСН</span>
-            <span class="ue1c-calculator-field"><input data-ozon-scenario-input="usn_percent" type="number" /><b>%</b></span>
-            <span data-ozon-existing-field="secondaryTaxRub"></span>
-        </div>
-        <label class="ue1c-calculator-row ozon-profit-pair"><span>Хранение на штуку</span><span data-ozon-existing-field="storageTotal"></span></label>
     </div>
 </template>
 <template id="ozon-profit-results-template">
@@ -97,7 +103,6 @@
     <div data-ozon-result="margin_percent"><span>Маржа</span><strong class="ozon-roi-field"><input type="number" step="any" min="-1000000000000" max="1000000000000" class="ozon-target-input" data-ozon-margin-percent-input aria-label="Маржа, %" placeholder="—" /><b>%</b></strong></div>
     <div data-ozon-result="roi"><span>ROI</span><strong class="ozon-roi-field"><input type="number" step="any" min="-1000000000000" max="1000000000000" class="ozon-target-input" data-ozon-roi-input aria-label="ROI, %" placeholder="—" /><b>%</b></strong></div>
     <div data-ozon-result="target"><span>Целевая цена</span><button type="button" class="ozon-target-price-button" disabled>—</button></div>
-    <p class="ozon-scenario-note" role="status" hidden></p>
 </template>
 <template id="ozon-price-history-template">
     <button class="ue1c-calculator-reset ozon-price-history-toggle" type="button" aria-expanded="false" aria-controls="ozon-price-history">Журнал цен</button>
@@ -111,17 +116,15 @@
         <summary><span>Акции Ozon</span><span class="ozon-action-count" data-participation></span></summary>
         <div class="ozon-action-content">
             <div role="status" data-table-status></div>
+            <div class="ozon-action-menu" popover="auto" aria-label="Действия с выбранными акциями">
+                <button type="button">Отправить цену</button>
+            </div>
             <div class="ozon-action-scroll" tabindex="0" role="region" aria-label="Текущие и доступные акции">
                 <table class="ozon-action-table" aria-label="Акции выбранного товара">
                     <colgroup><col /><col /><col /></colgroup>
                     <colgroup><col /><col /></colgroup>
                     <colgroup><col /><col /><col /></colgroup>
                     <thead>
-                        <tr class="ozon-action-groups">
-                            <th scope="colgroup" colspan="3">Условия акции</th>
-                            <th scope="colgroup" colspan="2">Цены</th>
-                            <th scope="colgroup" colspan="3">При максимальной цене входа</th>
-                        </tr>
                         <tr data-column-headings></tr>
                     </thead>
                     <tbody></tbody>
@@ -144,8 +147,8 @@
             <table aria-label="Остатки и заказы по складам">
                 <thead><tr>
                     <th scope="col">Склад</th><th scope="col">Доступно, шт.</th>
-                    <th scope="col">Заказы, шт.</th><th scope="col" title="Осталось принять на складе назначения">В поставке, шт.</th>
-                    <th scope="col" title="Доступно ÷ средние заказы за 30 завершённых дней">Хватит на, дн.</th>
+                    <th scope="col" title="Сумма штук в заказах за выбранный период по вчера включительно">Заказано, шт.</th><th scope="col" title="Осталось принять на складе назначения">В поставке, шт.</th>
+                    <th scope="col" title="Текущий доступный остаток ÷ среднее число заказанных штук в день за выбранный период">Хватит на, дн.</th>
                 </tr></thead>
             </table>
         </div>
@@ -153,4 +156,6 @@
         <button class="ue1c-calculator-reset" type="button" data-retry hidden>Повторить загрузку</button>
     </section>
 </template>
+<script src="/static/economics/ozon/table-layout.js?v=20261210-column-filter"></script>
 <!-- include: economics/shared/dashboard.html -->
+<link rel="stylesheet" href="/static/economics/ozon/dashboard-layout.css?v=20261210-column-filter" />

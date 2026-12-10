@@ -14,6 +14,7 @@ from app.dto.ozon_cabinet import OzonEffectiveBuyout
 from app.dto.ozon_calculator import OzonCalculatorAdvertisingWeek
 from app.dto.ozon_economics import OzonCalculatorMetrics, OzonCoverage, OzonDrrMetrics, OzonTurnoverData
 from app.ozon.advertising_normalizer import daily_expense, kind_source, period_days, spend_summary
+from app.ozon.margin_normalizer import advertising_per_unit
 
 
 def expected_turnover(turnover: Decimal | None, buyout: Decimal | None) -> Decimal | None:
@@ -98,6 +99,7 @@ def calculator_advertising_week(
         period=period,
         spend=summary.amount if summary.complete and not summary.stale else None,
         orders_count=sum(row.ordered + row.cancelled_after for row in rows) if not missing_orders else None,
+        net_order_units=sum(row.ordered for row in rows) if not missing_orders else None,
         complete=not missing and not partial and not unknown,
         missing_dates=missing,
         partial_dates=partial,
@@ -330,7 +332,9 @@ def calculator(
         clicks=clicks,
         orders=orders,
         click_spend=clicks.spend,
+        click_per_unit=advertising_per_unit(clicks.spend, week.net_order_units, percent),
         order_spend=orders.spend,
+        order_per_unit=advertising_per_unit(orders.spend, week.net_order_units, percent),
         click_updated_at=clicks.updated_at,
         order_updated_at=orders.updated_at,
     )

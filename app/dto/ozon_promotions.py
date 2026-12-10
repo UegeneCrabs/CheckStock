@@ -7,12 +7,13 @@ from pydantic import BeforeValidator, Field, StrictBool, model_validator
 from app.core.constants import OZON_PROMOTIONS, OzonPromotionIssue, OzonPromotionStatus
 from app.dto.common import DtoModel
 from app.dto.ozon_calculator import OzonCalculatorValues, ScenarioNumber, ScenarioPercent
-from app.dto.ozon_margin import OzonMarginResult
+from app.dto.ozon_margin import MarginNumber, OzonMarginResult
 from app.dto.ozon_orders import OzonPayload, optional_date
 from app.dto.ozon_price_calculator import OzonPriceCalculationRequest
 from app.dto.ozon_prices import WebsitePrices
 
 PromotionDate = Annotated[datetime | None, BeforeValidator(optional_date)]
+PromotionPrice = Annotated[ScenarioNumber, Field(gt=0, decimal_places=OZON_PROMOTIONS.price_decimal_places)]
 
 
 class OzonPromotionsIncompleteError(ValueError):
@@ -111,6 +112,7 @@ class OzonPromotionCalculation(DtoModel):
 class OzonPromotionTableItem(DtoModel):
     action_id: int = Field(gt=0)
     product: OzonActionProduct
+    price: PromotionPrice | None = None
 
 
 class OzonPromotionTableRequest(DtoModel):
@@ -126,6 +128,7 @@ class OzonPromotionTableRow(DtoModel):
     eligible: bool | None
     boost_percent: ScenarioPercent | None
     result: OzonMarginResult | None
+    roi_at_limit: MarginNumber | None = None
 
 
 class OzonBoostSettings(DtoModel):

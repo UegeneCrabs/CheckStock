@@ -6,12 +6,14 @@ import { Failure, Shimmer } from './ui'
 import './ozon.css'
 
 const styles = [
-  'shared/dashboard.css?v=20261204-ozon-product-filter',
+  'shared/dashboard.css?v=20261210-product-ids',
   'shared/categories.css?v=20261020',
   'shared/logistics.css?v=20261020-volume',
-  'ozon/prices.css?v=20261116-ozon-columns',
+  'ozon/prices.css?v=20261210-narrow-card',
   'ozon/calculator-help.css?v=20261029-click',
-  'ozon/promotions.css?v=20261029-entry',
+  'ozon/history-chart.css?v=20261210-narrow-card',
+  'ozon/promotions.css?v=20261210-narrow-card',
+  'ozon/dashboard-layout.css?v=20261210-column-filter',
 ]
 
 export default function OzonEconomics({userId}: {userId: number}) {

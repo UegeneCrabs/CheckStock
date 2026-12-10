@@ -117,7 +117,11 @@ class OzonHistoryRepository:
                 )
             price_days = tuple(
                 OzonPriceDay(
-                    day=row.day, value=values.black_price, seller=values.seller_price, base=values.base_price
+                    day=row.day,
+                    value=values.black_price,
+                    seller=values.seller_price,
+                    base=values.base_price,
+                    wallet=values.green_price,
                 )
                 for row in await connection.execute(
                     select(prices.c.day, prices.c.last_payload).where(

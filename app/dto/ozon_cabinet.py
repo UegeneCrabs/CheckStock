@@ -1,9 +1,17 @@
 from datetime import date, datetime
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated, Self
 
 from pydantic import Field, model_validator
 
-from app.core.constants import OZON_ANALYTICS, OZON_CABINET, OzonAnalyticsReason, OzonBuyoutState, OzonRoiCode
+from app.core.constants import (
+    OZON_ANALYTICS,
+    OZON_CABINET,
+    OZON_SCENARIO,
+    OzonAnalyticsReason,
+    OzonBuyoutState,
+    OzonRoiCode,
+)
 from app.dto.common import DtoModel
 
 Percent = Annotated[float, Field(ge=0, le=100, allow_inf_nan=False)]
@@ -114,8 +122,31 @@ class OzonCabinetSave(DtoModel):
     saved_at: datetime
 
 
+class OzonFboCostBasis(DtoModel):
+    ordered: int = Field(ge=0)
+    cancelled: int = Field(ge=0)
+    buyout_percent: Percent | None
+
+    @property
+    def expected_units(self) -> Decimal | None:
+        orders = self.ordered - self.cancelled
+        if orders == 0:
+            return Decimal(0)
+        if orders < 0 or self.buyout_percent is None:
+            return None
+        return orders * Decimal(str(self.buyout_percent)) / OZON_CABINET.percent_factor
+
+    def unit_cost(self, expenses: Decimal) -> Decimal | None:
+        units = self.expected_units
+        if units is None or units <= 0:
+            return None
+        return (expenses / units).quantize(Decimal(OZON_SCENARIO.money_quantum), rounding=ROUND_HALF_UP)
+
+
 class OzonBuyoutProduct(DtoModel):
     article: str
+    fbo_ordered: int | None = None
+    fbo_cancelled: int | None = None
     received: int
     cancelled: int
     unknown_cancelled: int = 0

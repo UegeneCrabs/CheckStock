@@ -40,25 +40,6 @@ window.OzonCategoriesUI = (() => {
 
     function source(root, session) {
         const state = session.category;
-        const node = root.querySelector('[data-ozon-category-note]');
-        if (!node || !state) return;
-        node.replaceChildren();
-        const message = document.createElement('span');
-        if (state.error) message.textContent = state.error;
-        else if (state.mode === 'manual') message.textContent = 'Комиссия задана вручную. Следующая правка цены или скидки вернёт автоматический тариф. Выбор типа включит тариф справочника.';
-        else if (state.mode === 'catalog') message.textContent = 'Комиссия FBO по справочнику от ' + new Date(state.catalog.effective_from + 'T12:00:00Z').toLocaleDateString('ru-RU') + '. Диапазон определяется ценой с учётом акции. Без региональных коэффициентов и индивидуальных скидок.';
-        else message.textContent = 'Комиссия автоматически учитывает цену с учётом акции: до 100 ₽ — 17%, свыше 100 до 300 ₽ — 23%, с исключениями из справочника категории. Выше 300 ₽ используется обычная ставка товара; если она неизвестна — ставка категории. Выбор типа включает все ставки выбранной категории.';
-        if (state.error) node.append(message);
-        root.querySelectorAll('[data-ozon-commission-api-title]').forEach(row => {
-            row.title = state.mode === 'api' ? row.dataset.ozonCommissionApiTitle
-                : message.textContent + '\nЦена с учётом акции × комиссия FBO / 100. Сценарий открытой карточки.';
-        });
-        if (state.categoryError) {
-            const warning = document.createElement('span');
-            warning.textContent = 'Категорию карточки получить не удалось. Можно выбрать тип из справочника вручную.';
-            node.append(warning);
-        }
-        node.hidden = !node.childElementCount;
         root.querySelector('#ue1c-subject-select').title = state.text;
         const heading = root.querySelector('[data-ozon-categories] .ym-category-heading');
         if (heading) window.OzonCalculatorHelp.bind(heading, () => window.OzonCalculatorHelpContent.category(session));
@@ -109,15 +90,7 @@ window.OzonCategoriesUI = (() => {
             row = document.createElement('div');
             row.className = 'ym-categories ozon-category-row ue1c-calculator-row--expanded';
             row.dataset.ozonCategories = '';
-            root.querySelector('.ozon-profit-costs').append(row);
-        }
-        let note = root.querySelector('[data-ozon-category-note]');
-        if (!note) {
-            note = document.createElement('div');
-            note.className = 'ozon-category-note ue1c-expanded-only';
-            note.dataset.ozonCategoryNote = '';
-            note.setAttribute('role', 'status');
-            row.after(note);
+            root.querySelector('[data-ozon-secondary-costs]').append(row);
         }
         source(root, session);
         if (state.started) return;

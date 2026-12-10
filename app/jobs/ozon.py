@@ -11,7 +11,6 @@ from app.core.constants import (
     OZON_MARGIN,
     OZON_ORDERS,
     OZON_PRICES,
-    OZON_STORAGE,
     TIME,
     Marketplace,
 )
@@ -117,7 +116,7 @@ def jobs(ready: asyncio.Event | None = None) -> tuple[AsyncBackgroundJob, ...]:
             if metadata == JOBS.ozon_ephemerides_stock
             else morning_funnel_startup_delay()
             if metadata == JOBS.ozon_chart_funnel
-            else ozon_storage_schedule.delay()
+            else ozon_storage_schedule.delay(startup=True)
             if metadata == JOBS.ozon_storage
             else 0,
             is_enabled=partial(enabled, metadata.name),
@@ -139,7 +138,7 @@ def jobs(ready: asyncio.Event | None = None) -> tuple[AsyncBackgroundJob, ...]:
             (JOBS.ozon_prices, OZON_PRICES.interval_seconds),
             (JOBS.ozon_prices_close, TIME.seconds_per_day),
             (JOBS.ozon_logistics, TIME.seconds_per_day),
-            (JOBS.ozon_storage, TIME.seconds_per_day * OZON_STORAGE.days_per_week),
+            (JOBS.ozon_storage, TIME.seconds_per_day),
             (JOBS.ozon_buyout, OZON_CABINET.interval_seconds),
             (JOBS.ozon_margin, OZON_MARGIN.interval_seconds),
             (JOBS.ozon_analytics_sources, OZON_ANALYTICS.interval_seconds),

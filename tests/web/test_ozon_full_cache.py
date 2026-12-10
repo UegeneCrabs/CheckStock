@@ -1487,7 +1487,13 @@ class WarehouseCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([g["group"] for g in (fbo, fbs, ff)], ["fbo", "fbs", "ff"])
         self.assertEqual(
             fbo["total"],
-            dict(available=12, orders={"7": 12, "14": 15, "30": 20}, inbound=6, coverage_days=18),
+            dict(
+                available=12,
+                orders={"7": 12, "14": 15, "30": 20},
+                inbound=6,
+                coverage_days=18,
+                coverage_days_by_period={"7": 7, "14": 11.2, "30": 18},
+            ),
         )
         self.assertEqual(
             [(r["warehouse"].casefold(), r["cluster"], r["inbound"]) for r in fbo["rows"]],

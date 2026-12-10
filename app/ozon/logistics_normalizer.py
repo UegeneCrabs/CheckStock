@@ -1,8 +1,10 @@
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 
 from app.core.constants import OZON_LOGISTICS, OzonLogisticsPart, OzonLogisticsState
+from app.dto.ozon_cabinet import OzonFboCostBasis
 from app.dto.ozon_logistics import (
     LogisticsCalculation,
     LogisticsCharge,
@@ -56,7 +58,11 @@ class ChargedItem:
 
 
 def normalize(
-    store: str, evidence: LogisticsEvidence, articles: tuple[str, ...], now: datetime
+    store: str,
+    evidence: LogisticsEvidence,
+    articles: tuple[str, ...],
+    now: datetime,
+    cost_basis: Callable[[str], OzonFboCostBasis | None],
 ) -> LogisticsStoreSnapshot:
     types = {item.id: item.name for item in evidence.types}
     if len(types) != len(evidence.types):
@@ -206,20 +212,15 @@ def normalize(
             extra=totals[OzonLogisticsPart.EXTRA] / retained if retained else None,
             buyout_percent=Decimal(retained) / paid * 100 if paid else None,
         )
-        state = OzonLogisticsState.AVAILABLE
-        if not retained:
-            state = OzonLogisticsState.INSUFFICIENT
-        elif issues - {"volume_unavailable"}:
-            state = OzonLogisticsState.PARTIAL
         products.append(
             LogisticsSnapshot(
                 store_slug=store,
                 article=article,
                 period=evidence.period,
                 observed_at=now,
-                state=state,
+                state=OzonLogisticsState.INSUFFICIENT,
                 inputs=inputs,
-                actual_per_unit=total / retained if retained else None,
+                actual_per_unit=None,
                 modeled_per_unit=modeled_cost(inputs) if paid == forward_units else None,
                 total_expenses=total,
                 volume_l=volumes.get(article),
@@ -246,7 +247,7 @@ def normalize(
                     for type_id, amount in sorted(charge_amounts.items())
                 ),
                 issues=tuple(sorted(issues)),
-            )
+            ).with_cost_basis(cost_basis(article))
         )
     return LogisticsStoreSnapshot(
         store_slug=store,

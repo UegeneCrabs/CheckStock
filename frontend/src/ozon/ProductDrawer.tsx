@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ozon, productUrl, write } from './api'
 import type { Amount, Detail, Product, Result } from './api'
 import { useResource } from './store'
@@ -91,21 +91,53 @@ function Parameters({product}: {product: Detail}) {
 }
 
 interface HistoryDay {
-  date: string; orders_count: number | null; turnover_rub: Amount | null; advertising_rub: Amount | null
+  date: string; orders_count: number | null; sales_units: number | null; turnover_rub: Amount | null; advertising_rub: Amount | null
   drr_percent: number | null; stock_units: number | null; price_with_spp_rub: Amount | null; margin_rub: Amount | null
-  partial_fields: string[]; stale_fields: string[]
+  coinvest_percent: Amount | null; partial_fields: string[]; stale_fields: string[]
 }
 interface HistoryData {today: string; period_from: string; period_to: string; days: HistoryDay[]}
-const series = [
-  ['orders', 'orders_count', 'Заказы ×10'],
-  ['stock', 'stock_units', 'Остатки'],
-  ['margin', 'margin_rub', 'Прибыль'],
-  ['ads', 'advertising_rub', 'Реклама'],
-  ['drr', 'drr_percent', 'ДРР с выкупом'],
-  ['price', 'price_with_spp_rub', 'Цена с СПП, ₽'],
+const barSeries = [
+  ['orders', 'orders_count', 'Заказы API', 'шт.'],
+  ['sales', 'sales_units', 'Продажи API', 'шт.'],
 ] as const
-type Series = typeof series[number][0]
-interface ChartPreference {days: number; series: Series[]; compare: boolean; priceSeriesVersion: 1}
+const optionalSeries = [
+  ['stock', 'stock_units', 'Остатки', 'шт.'],
+  ['margin', 'margin_rub', 'Прибыль', '₽'],
+  ['ads', 'advertising_rub', 'Реклама', '₽'],
+  ['drr', 'drr_percent', 'ДРР с выкупом', '%'],
+  ['price', 'price_with_spp_rub', 'Цена с СПП', '₽'],
+  ['coinvest', 'coinvest_percent', 'Соинвест Ozon', '%'],
+] as const
+const series = [...barSeries, ...optionalSeries] as const
+type BarKey = typeof barSeries[number][1]
+type Series = typeof optionalSeries[number][0]
+interface ChartPreference {days: number; bars: BarKey[]; series: Series[]; compare: boolean; priceSeriesVersion: 1}
+interface ChartLine {key: string; unit: string; values: (Amount | null | undefined)[]}
+interface ChartScale {min: number; max: number}
+interface UnitChartLayout {
+  left: number; right: number; top: number; bottom: number; width: number; minWidth: number
+  axis: ChartScale | null; lineScales: Record<string, ChartScale>
+}
+
+declare global {
+  interface Window {
+    OzonHistoryBars: {
+      layout: (days: HistoryDay[], bars: BarKey[], lines: ChartLine[], height?: number) => UnitChartLayout
+      defaultHeight: number
+      bindHeightHandle: (handle: HTMLElement, plot: HTMLElement, onHeight: (height: number) => void) => void
+      draw: (group: SVGGElement, days: HistoryDay[], bounds: UnitChartLayout) => void
+      y: (bounds: UnitChartLayout, value: Amount, scale: ChartScale) => number
+    }
+  }
+}
+
+function HistoryBars({days, bounds}: {days: HistoryDay[]; bounds: UnitChartLayout}) {
+  const group = useRef<SVGGElement>(null)
+  useLayoutEffect(() => {
+    if (group.current) window.OzonHistoryBars.draw(group.current, days, bounds)
+  }, [days, bounds])
+  return <g ref={group} />
+}
 
 function weekEarlier(date: string) {
   const day = new Date(date + 'T00:00:00Z')
@@ -117,106 +149,104 @@ function History({product, userId}: {product: Product; userId: number}) {
   const key = 'checkstock.unit-economics-ozon.chart.' + userId
   const [prefs, setPrefs] = useState<ChartPreference>(() => {
     const saved = readPreference<Partial<ChartPreference>>(key, {})
-    const enabled = Array.isArray(saved.series) ? saved.series.filter((key) => series.some(([name]) => key === name)) : series.map(([key]) => key)
-    if (saved.priceSeriesVersion !== 1 && !enabled.includes('price')) enabled.push('price')
+    const enabled = Array.isArray(saved.series) ? saved.series.filter((key) => optionalSeries.some(([name]) => key === name)) : []
+    if (Array.isArray(saved.series) && saved.priceSeriesVersion !== 1 && !enabled.includes('price')) enabled.push('price')
     return {days: [7, 14, 30].includes(saved.days ?? 0) ? saved.days ?? 14 : 14,
-      series: enabled.length ? enabled : ['orders', 'stock'], compare: saved.compare === true, priceSeriesVersion: 1}
+      bars: barSeries.map(([, field]) => field).filter(field => !Array.isArray(saved.bars) || saved.bars.includes(field)),
+      series: enabled, compare: saved.compare === true, priceSeriesVersion: 1}
   })
   const [focusedDay, setFocusedDay] = useState<string | null>(null)
+  const [parametersOpen, setParametersOpen] = useState(false)
+  const [chartHeight, setChartHeight] = useState(window.OzonHistoryBars.defaultHeight)
+  const plotId = useId()
+  const plot = useRef<HTMLDivElement>(null)
+  const heightHandle = useRef<HTMLDivElement>(null)
   const data = useResource<HistoryData>('history', productUrl(ozon + '/history', product, {days: prefs.days}))
-  const index = new Map(data.data?.days.map((day) => [day.date, day]))
-  const visible = data.data?.days.filter((day) => data.data && day.date >= data.data.period_from && day.date <= data.data.period_to) ?? []
+  const index = useMemo(() => new Map(data.data?.days.map((day) => [day.date, day])), [data.data])
+  const visible = useMemo(() => {
+    const history = data.data
+    return history?.days.filter((day) => day.date >= history.period_from && day.date <= history.period_to) ?? []
+  }, [data.data])
   const available = (field: typeof series[number][1]) => visible.some((item) => item[field] != null)
-  const comparable = visible.some((item) => item.orders_count != null && index.get(weekEarlier(item.date))?.orders_count != null)
-  const active = series.filter(([key, field]) => prefs.series.includes(key) && available(field))
+  const comparable = visible.some((item) => index.get(weekEarlier(item.date))?.orders_count != null)
   const compare = prefs.compare && comparable
+  const lines = useMemo(() => {
+    const result: ChartLine[] = optionalSeries.filter(([id]) => prefs.series.includes(id))
+      .map(([id, field, , unit]) => ({key: id, unit, values: visible.map(day => day[field])}))
+    if (compare) result.push({key: 'previous_orders', unit: 'шт.', values: visible.map(day => index.get(weekEarlier(day.date))?.orders_count)})
+    return result
+  }, [visible, prefs.series, compare, index])
   const selected = visible.find((day) => day.date === focusedDay)
-  const plotWidth = 388
-  const plotHeight = 136
+  const unitsBounds = useMemo(() => window.OzonHistoryBars.layout(visible, prefs.bars, lines, chartHeight), [visible, prefs.bars, lines, chartHeight])
+  const hasPlot = Boolean(unitsBounds.axis)
+  useLayoutEffect(() => {
+    if (plot.current && heightHandle.current) window.OzonHistoryBars.bindHeightHandle(heightHandle.current, plot.current, setChartHeight)
+  }, [hasPlot])
+  const {left, bottom} = unitsBounds
+  const plotWidth = unitsBounds.right - left
   const step = plotWidth / Math.max(1, visible.length)
-  const left = 35
-  const top = 16
-  const money = active.filter(([key]) => ['margin', 'ads', 'price'].includes(key)).flatMap(([, field]) =>
-    visible.flatMap((day) => day[field] == null ? [] : [Number(day[field])]))
-  const moneyBounds = [Math.min(0, ...money), Math.max(1, ...money)]
-  function scale(values: (Amount | null | undefined)[]) {
-    const observed = values.filter((value) => value != null).map(Number)
-    return [Math.min(0, ...observed), Math.max(1, ...observed)]
-  }
-  function y(value: Amount, bounds: number[]) {
-    return top + plotHeight * (1 - (Number(value) - bounds[0]) / (bounds[1] - bounds[0]))
-  }
+  const x = (i: number) => left + (i + .5) * step
   function update(next: ChartPreference) {
     setPrefs(next)
     savePreference(key, next)
-  }
-  function plotPoints(field: typeof series[number][1], compareOrders = false) {
-    return visible.map((day, indexOfDay) => ({
-      day,
-      x: left + (indexOfDay + .5) * step,
-      value: compareOrders ? index.get(weekEarlier(day.date))?.orders_count : day[field],
-    }))
   }
 
   return <section className="ue1c-drawer-section ue1c-calculator ozon-history"><header className="ue1c-calculator-head">
     <h3>Динамика за {prefs.days} дней</h3>
     <div className="ozon-history-periods" role="group" aria-label="Период графика Ozon">
+      <button type="button" aria-expanded={parametersOpen} onClick={() => setParametersOpen(!parametersOpen)}>Параметры</button>
       {[7, 14, 30].map((days) => <button key={days} type="button" aria-pressed={prefs.days === days}
         onClick={() => {setFocusedDay(null); update({...prefs, days})}}>{days} дней</button>)}
     </div>
   </header>
     <div className="ue1c-chart-card">
-      <div className="ue1c-chart-controls" aria-label="Показатели графика">
-        {series.map(([id, field, label]) => <label className={'is-' + id} key={id}><input type="checkbox" checked={prefs.series.includes(id) && available(field)}
+      {parametersOpen && <div className="ue1c-chart-controls" aria-label="Показатели графика">
+        {barSeries.map(([id, field, label]) => <label className={'is-' + id} key={id}><input type="checkbox" checked={prefs.bars.includes(field)}
+          onChange={event => update({...prefs, bars: event.target.checked
+            ? [...prefs.bars, field] : prefs.bars.filter(key => key !== field)})} />{label}</label>)}
+        {optionalSeries.map(([id, field, label]) => <label className={'is-' + id} key={id}><input type="checkbox" checked={prefs.series.includes(id) && available(field)}
           disabled={!available(field)} onChange={(event) => update({...prefs, series: event.target.checked
             ? [...prefs.series, id] : prefs.series.filter((key) => key !== id)})} />{label}</label>)}
-        <label className="is-previous"><input type="checkbox" checked={compare} disabled={!comparable || !prefs.series.includes('orders')}
+        <label className="is-previous"><input type="checkbox" checked={compare} disabled={!comparable}
           onChange={(event) => update({...prefs, compare: event.target.checked})} />Заказы неделей ранее</label>
-      </div>
+      </div>}
       {data.loading && !data.data && <Shimmer rows={7} label="Загружаем историю" />}
       {data.error && <Failure error={data.error} retry={data.retry} />}
       {data.data && <>
-        <svg className="ue1c-chart ozon-chart" viewBox="0 0 440 178" role="img" aria-label={'Динамика товара за ' + prefs.days + ' дней'} onMouseLeave={() => setFocusedDay(null)}>
-          {[0, .25, .5, .75, 1].map((tick) => <line key={tick} className="ue1c-chart-grid" x1={left} x2={left + plotWidth}
-            y1={top + plotHeight * tick} y2={top + plotHeight * tick} />)}
-          {active.map(([id, field]) => {
-            const points = plotPoints(field)
-            const old = id === 'orders' && compare ? plotPoints(field, true) : []
-            const bounds = ['margin', 'ads', 'price'].includes(id) ? moneyBounds : scale([...points, ...old].map((point) => point.value))
-            if (id === 'orders') return <g key={id}>
-              {[{items: old, previous: true}, {items: points, previous: false}].flatMap(({items, previous}) =>
-                items.map(({x, value, day}) => value == null ? null : <rect key={day.date + previous}
-                  className={'ue1c-chart-bar' + (previous ? ' is-previous' : '')}
-                  x={x + (previous ? -step / 4 : compare ? 0 : -step / 8)} y={y(value, bounds)}
-                  width={Math.max(2, step / 4)} height={Math.max(1, y(0, bounds) - y(value, bounds))} rx="2" />))}
-            </g>
+        {unitsBounds.axis && <div className="oz-history-plot" ref={plot} id={plotId}><svg viewBox={'0 0 ' + unitsBounds.width + ' ' + (bottom + 30)} style={{minWidth: unitsBounds.minWidth}} role="group" aria-label={'Динамика товара за ' + prefs.days + ' дней'} onMouseLeave={() => setFocusedDay(null)}>
+          <HistoryBars days={visible} bounds={unitsBounds} />
+          {lines.map(({key, values}) => {
+            const id = key === 'previous_orders' ? 'previous' : key
+            const y = (value: Amount) => window.OzonHistoryBars.y(unitsBounds, value, unitsBounds.lineScales[key])
             return <g key={id}>
-              {points.map(({x, value, day}, i) => {
+              {values.map((value, i) => {
                 if (value == null) return null
-                const prior = points[i - 1]
-                return <g key={day.date}>
-                  {prior?.value != null && <line className={'ue1c-chart-line is-' + id} x1={prior.x} x2={x} y1={y(prior.value, bounds)} y2={y(value, bounds)} />}
-                  <circle className={'ue1c-chart-point is-' + id} cx={x} cy={y(value, bounds)} r="2" />
+                const prior = values[i - 1]
+                return <g key={visible[i].date}>
+                  {prior != null && <line className={'ue1c-chart-line is-' + id} x1={x(i - 1)} x2={x(i)} y1={y(prior)} y2={y(value)} />}
+                  <circle className={'ue1c-chart-point is-' + id} cx={x(i)} cy={y(value)} r="2" />
                 </g>
               })}
             </g>
           })}
           {visible.map((day, i) => <g key={day.date}>
             {(visible.length <= 14 || i % 3 === 0 || i === visible.length - 1) && <text className="ue1c-chart-x"
-              x={left + (i + .5) * step} y={168} textAnchor="middle">{day.date.slice(8)}</text>}
-            <rect className="ue1c-chart-hit" x={left + i * step} y={top} width={step} height={plotHeight}
+              x={left + (i + .5) * step} y={bottom + 21} textAnchor="middle">{day.date.slice(8)}</text>}
+            <rect className="ue1c-chart-hit" x={left + i * step} y={unitsBounds.top} width={step} height={bottom - unitsBounds.top}
               tabIndex={0} aria-label={day.date} onMouseEnter={() => setFocusedDay(day.date)}
               onFocus={() => setFocusedDay(day.date)} onBlur={() => setFocusedDay(null)} />
           </g>)}
-        </svg>
-        {selected && <div className="ozon-chart-values"><strong>{selected.date}</strong>{active.map(([key, field, label]) =>
-          <span key={key}>{label} · {format(selected[field])}{selected.partial_fields.includes(key) ? ' · неполные данные' : ''}
+        </svg></div>}
+        {unitsBounds.axis && <div className="oz-history-resize" ref={heightHandle} />}
+        {unitsBounds.axis && selected && <div className="ozon-chart-values"><strong>{selected.date}</strong>{series.filter(([key, field]) =>
+          field === 'orders_count' || field === 'sales_units' ? prefs.bars.includes(field) : lines.some(line => line.key === key)).map(([key, field, label, unit]) =>
+          <span key={key}>{label} · {format(selected[field], ' ' + unit)}{selected.partial_fields.includes(key) ? ' · неполные данные' : ''}
             {selected.stale_fields.includes(key) ? ' · данные устарели' : ''}</span>)}
-          {compare && <span>Заказы неделей ранее · {format(index.get(weekEarlier(selected.date))?.orders_count)}</span>}
+          {compare && <span>Заказы неделей ранее · {format(index.get(weekEarlier(selected.date))?.orders_count, ' шт.')}</span>}
         </div>}
-        {!active.length && <p>Данных для выбранных показателей пока нет.</p>}
+        {!unitsBounds.axis && <p>{prefs.bars.length || prefs.series.length || prefs.compare ? 'Данных для выбранных показателей пока нет.' : 'Выберите показатели графика.'}</p>}
         <details><summary>Данные по дням</summary><table className="ozon-detail-table">
-          <thead><tr><th>Дата</th>{series.map(([key, , label]) => <th key={key}>{key === 'orders' ? 'Заказы' : label}</th>)}</tr></thead>
+          <thead><tr><th>Дата</th>{series.map(([key, , label]) => <th key={key}>{label}</th>)}</tr></thead>
           <tbody>{visible.map((day) => <tr key={day.date}><th scope="row">{day.date}</th>{series.map(([key, field]) =>
             <td key={key}>{format(day[field])}</td>)}</tr>)}</tbody>
         </table></details>

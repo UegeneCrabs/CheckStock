@@ -79,5 +79,9 @@ window.OzonPromotionsUI = (() => {
         }
     }
 
-    return { render, clear };
+    function resetPrices(root) {
+        sessions.get(root)?.table.resetPrices();
+    }
+
+    return { render, clear, resetPrices };
 })();

@@ -6,6 +6,7 @@ from app.dto.ozon_advertising import AdvertisingPeriod
 from app.dto.ozon_history import OzonHistoryDay, OzonHistoryEvidence, OzonHistoryQuery, OzonStockDay
 from app.dto.ozon_prices import PriceValue
 from app.economics.ozon_margin import calculate_day
+from app.economics.ozon_price_calculator import discount_percent
 from app.ozon.advertising_normalizer import period_days, source_days, spend_summary, traffic_metrics
 from app.ozon.advertising_read_index import AdvertisingReadIndex
 from app.ozon.cabinet_normalizer import effective_buyout
@@ -17,6 +18,10 @@ def observed_price(value: PriceValue | None, day: date) -> Decimal | None:
     if value is None or value.state == OzonPriceState.CONFLICT or not value.received_at:
         return None
     return value.amount if value.received_at.astimezone(TIME.moscow_timezone).date() == day else None
+
+
+def stale_price(value: PriceValue | None) -> bool:
+    return value is not None and (value.stale or value.state != OzonPriceState.AVAILABLE)
 
 
 def counter_sum(values: tuple[int | None, ...], complete: bool) -> int | None:
@@ -119,6 +124,20 @@ def history_days(
         price_amount = observed_price(price, day)
         supplier = observed_price(price_day.base, day) if price_day else None
         seller = observed_price(price_day.seller, day) if price_day else None
+        wallet = observed_price(price_day.wallet, day) if price_day else None
+        spp_percent = discount_percent(seller, price_amount)
+        bank_percent = discount_percent(price_amount, wallet)
+        coinvest = (
+            money(spp_percent + bank_percent)
+            if spp_percent is not None and bank_percent is not None
+            else None
+        )
+        if (
+            coinvest is not None
+            and price_day is not None
+            and any(stale_price(value) for value in (price_day.seller, price_day.value, price_day.wallet))
+        ):
+            stale.append(OzonHistoryField.COINVEST)
         items = evidence.funnel.get(day, ())
         complete_funnel = day in evidence.complete_funnel_days
         if items and not complete_funnel:
@@ -128,11 +147,7 @@ def history_days(
             partial.append(OzonHistoryField.AD_CTR)
         if traffic.coverage.stale:
             stale.append(OzonHistoryField.AD_CTR)
-        if (
-            price_amount is not None
-            and price is not None
-            and (price.stale or price.state != OzonPriceState.AVAILABLE)
-        ):
+        if price_amount is not None and stale_price(price):
             stale.append(OzonHistoryField.PRICE)
         result.append(
             OzonHistoryDay(
@@ -159,9 +174,7 @@ def history_days(
                 ad_ctr=traffic.ctr,
                 supplier_price=supplier,
                 order_price=money(order.amount / order.ordered) if order and order.ordered > 0 else None,
-                coinvest_percent=money((seller - price_amount) * 100 / seller)
-                if seller and price_amount is not None
-                else None,
+                coinvest_percent=coinvest,
                 partial_fields=tuple(partial),
                 stale_fields=tuple(dict.fromkeys(stale)),
             )

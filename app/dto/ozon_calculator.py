@@ -7,6 +7,7 @@ from pydantic import Field, model_validator
 from app.core.constants import (
     OZON_ADVERTISING,
     OZON_SCENARIO,
+    OzonAdvertisingBasis,
     OzonCalculatorTarget,
     OzonScenarioBasis,
     OzonScenarioField,
@@ -45,6 +46,7 @@ class OzonCalculatorAdvertisingWeek(DtoModel):
     unknown_cancelled: int = 0
     spend: ScenarioSignedNumber | None = None
     orders_count: int | None = Field(default=None, ge=0)
+    net_order_units: int | None = Field(default=None, ge=0)
     complete: bool = False
     missing_dates: tuple[date, ...] = ()
     partial_dates: tuple[date, ...] = ()
@@ -83,6 +85,8 @@ class OzonCalculatorValues(DtoModel):
     buyout_percent: ScenarioPercent | None = None
     click_spend: ScenarioSignedNumber | None = None
     click_drr: ScenarioSignedNumber | None = None
+    click_per_unit: ScenarioSignedNumber | None = None
+    order_per_unit: ScenarioSignedNumber | None = None
     order_spend: ScenarioSignedNumber | None = None
     order_drr: ScenarioSignedNumber | None = None
     total_drr: ScenarioSignedNumber | None = None
@@ -101,8 +105,8 @@ class OzonCalculatorValues(DtoModel):
     vat_amount: ScenarioNumber | None = None
     usn_percent: ScenarioPercent | None = None
     usn_amount: ScenarioNumber | None = None
-    click_basis: OzonScenarioBasis = OzonScenarioBasis.AMOUNT
-    order_basis: OzonScenarioBasis = OzonScenarioBasis.AMOUNT
+    click_basis: OzonAdvertisingBasis = OzonAdvertisingBasis.AMOUNT
+    order_basis: OzonAdvertisingBasis = OzonAdvertisingBasis.AMOUNT
     acquiring_basis: OzonScenarioBasis = OzonScenarioBasis.PERCENT
     team_basis: OzonScenarioBasis = OzonScenarioBasis.PERCENT
     unallocated_basis: OzonScenarioBasis = OzonScenarioBasis.PERCENT

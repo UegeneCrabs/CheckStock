@@ -19,12 +19,12 @@ window.CheckStockUI = (() => {
         });
     }
 
-    function fallbackCopy(value) {
+    function fallbackCopy(value, container) {
         const input = document.createElement('textarea');
         input.value = value;
         input.className = 'clipboard-buffer';
         input.setAttribute('readonly', '');
-        document.body.appendChild(input);
+        container.appendChild(input);
         try {
             input.select();
             if (!document.execCommand('copy')) throw new Error('copy failed');
@@ -33,11 +33,11 @@ window.CheckStockUI = (() => {
         }
     }
 
-    function copyText(value) {
+    function copyText(value, container = document.body) {
         if (navigator.clipboard && window.isSecureContext) {
-            return navigator.clipboard.writeText(value).catch(() => fallbackCopy(value));
+            return navigator.clipboard.writeText(value).catch(() => fallbackCopy(value, container));
         }
-        return Promise.resolve().then(() => fallbackCopy(value));
+        return Promise.resolve().then(() => fallbackCopy(value, container));
     }
 
     async function request(url, options = {}) {

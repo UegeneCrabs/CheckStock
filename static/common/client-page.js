@@ -88,7 +88,7 @@ window.CheckStockPage = (() => {
             }
             colors();
             for (const name of commonScripts.filter(name => name !== 'modal')) {
-                const version = { navigation: '20261113-analytics-menu', 'table-filter': '20261201-bounds' }[name] || '20261014';
+                const version = { navigation: '20261113-analytics-menu', 'table-filter': '20261210-column-filter' }[name] || '20261014';
                 await script('/static/common/' + name + '.js?v=' + version);
             }
             if (page.ready) await page.ready(root);

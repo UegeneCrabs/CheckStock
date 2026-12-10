@@ -1,7 +1,7 @@
 from decimal import Decimal
 from typing import Annotated
 
-from pydantic import Field
+from pydantic import AliasChoices, Field
 
 from app.dto.common import DtoModel
 from app.dto.ozon_logistics import LogisticsInputs, LogisticsPeriod, Money
@@ -30,11 +30,11 @@ class OzonNewLogisticsSource(DtoModel):
 class OzonNewStorageEstimate(DtoModel):
     period: StoragePeriod
     expenses: Money
-    retained_units: int = Field(gt=0)
+    expected_units: Money = Field(gt=0, validation_alias=AliasChoices("expected_units", "retained_units"))
 
     @property
     def per_unit(self) -> Decimal:
-        return self.expenses / self.retained_units
+        return self.expenses / self.expected_units
 
 
 class OzonNewProductCosts(DtoModel):

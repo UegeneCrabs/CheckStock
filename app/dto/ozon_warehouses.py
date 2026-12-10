@@ -17,6 +17,7 @@ class WarehouseFigures(DtoModel):
     orders: dict[OzonHistoryPeriod, int | None]
     inbound: int | None
     coverage_days: float | None
+    coverage_days_by_period: dict[OzonHistoryPeriod, float | None]
 
 
 class WarehouseRow(WarehouseFigures):

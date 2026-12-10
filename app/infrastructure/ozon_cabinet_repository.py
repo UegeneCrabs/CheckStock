@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from app.core.constants import OZON_CABINET, OZON_PROMOTIONS, DatabaseDialect, Marketplace
+from app.core.constants import OZON_CABINET, OZON_PROMOTIONS, TIME, DatabaseDialect, Marketplace
 from app.core.request_profile import stage
 from app.core.stores import STORES
 from app.dto.ozon_buyout import OzonBuyoutLine
@@ -85,6 +85,10 @@ class OzonCabinetRepository:
                 item.store_slug: OzonCabinetParameters(item.values, buyouts.get(item.store_slug), now)
                 for item in settings
             }
+
+    async def cost_parameters(self, store: str, now: datetime) -> OzonCabinetParameters:
+        day = now.astimezone(TIME.moscow_timezone).date()
+        return (await self.parameters((store,), day, now))[store]
 
     async def save_boost(self, command: OzonBoostSave) -> OzonBoostRecord:
         table = table_for(CabinetTable)

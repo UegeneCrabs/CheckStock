@@ -36,14 +36,18 @@ def unit_margin(inputs: OzonMarginInputs) -> OzonMarginResult:
     )
 
 
+def expected_order_units(orders: int | Decimal | None, buyout: Decimal | None) -> Decimal | None:
+    return (
+        orders * buyout / OZON_SCENARIO.percent_factor if orders is not None and buyout is not None else None
+    )
+
+
 def advertising_per_unit(
-    spend: Decimal | None, orders: Decimal | None, buyout: Decimal | None
+    spend: Decimal | None, orders: int | Decimal | None, buyout: Decimal | None
 ) -> Decimal | None:
     if spend == 0:
         return Decimal(0)
-    expected = (
-        orders * buyout / OZON_SCENARIO.percent_factor if orders is not None and buyout is not None else None
-    )
+    expected = expected_order_units(orders, buyout)
     return money(spend / expected) if spend is not None and expected is not None and expected > 0 else None
 
 

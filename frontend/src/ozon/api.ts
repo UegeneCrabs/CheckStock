@@ -106,12 +106,15 @@ export interface Context { economics_preview: boolean; stores: Store[] }
 export interface Comment extends Identity { text: string }
 export type PriceField = 'base_price' | 'seller_price' | 'black_price' | 'green_price'
 interface CalculatorAdvertisingWeek {
+  net_order_units: number | null
   period: {start: string; end: string}
   missing_dates: string[]
   partial_dates: string[]
   unknown_cancelled: number
 }
 interface CalculatorMetrics {
+  click_per_unit: Amount | null
+  order_per_unit: Amount | null
   buyout?: {unknown_cancelled: number}
   orders_count: number | null
   turnover: Amount | null
@@ -126,14 +129,18 @@ interface CalculatorMetrics {
   clicks: {drr: number | null}
   orders: {drr: number | null}
 }
+export interface FboCostSnapshot {
+  period: {start: string; end: string}
+  cost_basis: {ordered: number; cancelled: number; buyout_percent: number | null} | null
+}
 export interface Detail extends Omit<Metrics, 'period_issues'> {
   price: Record<PriceField, {amount: Amount | null; currency: string | null; stale: boolean; state: string; received_at: string | null}>
   details: {purchase_cost: number | null; fulfillment_cost: number | null; team_commission_percent: number | null; source_sheet_title: string | null; source_row: number | null; source_synced_at: string | null}
   commission: {amount: Amount | null; percent: Amount | null}
   cabinet: {expenses: Record<string, Amount | null>; target_drr_percent: number; target_roi_percent: number} | null
   calculator: CalculatorMetrics | null
-  logistics: {snapshot: {inputs: MarginInputs; actual_per_unit: Amount | null; modeled_per_unit: Amount | null} | null; stale: boolean}
-  storage: {snapshot: {per_unit: Amount | null} | null; stale: boolean}
+  logistics: {snapshot: FboCostSnapshot & {total_expenses: Amount; inputs: MarginInputs; actual_per_unit: Amount | null; modeled_per_unit: Amount | null} | null; stale: boolean}
+  storage: {snapshot: FboCostSnapshot & {expenses: Amount; per_unit: Amount | null} | null; stale: boolean}
   new_product_costs: {logistics: {volume_l: Amount | null} | null} | null
 }
 export interface Operation {

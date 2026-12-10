@@ -4,7 +4,6 @@ window.OzonWarehousesUI = (() => {
     const names = {fbo: 'FBO', fbs: 'FBS', ff: 'Фулфилмент'};
     const number = new Intl.NumberFormat('ru-RU', {maximumFractionDigits: 1});
     const format = value => value == null ? '—' : number.format(value);
-    const date = value => value ? value.slice(0, 10).split('-').reverse().join('.') : '';
     let sequence = 0;
 
     function clear(root) {
@@ -15,12 +14,9 @@ window.OzonWarehousesUI = (() => {
         sessions.delete(root);
     }
 
-    function figures(row, data, group, period) {
-        const orders = data.orders[period];
-        const partial = group.covered_days[period] < period && orders != null;
-        for (const value of [format(data.available), (partial ? '≥ ' : '') + format(orders),
-            format(data.inbound), format(data.coverage_days)]) {
-            row.insertCell().textContent = value;
+    function figures(row, data, period) {
+        for (const value of [data.available, data.orders[period], data.inbound, data.coverage_days_by_period[period]]) {
+            row.insertCell().textContent = format(value);
         }
     }
 
@@ -50,37 +46,27 @@ window.OzonWarehousesUI = (() => {
             toggle.onclick = () => expand(rows.hidden);
             title.append(toggle);
             total.append(title);
-            figures(total, group.total, group, period);
-            for (const item of group.rows) {
+            figures(total, group.total, period);
+            const visibleRows = group.rows.filter(item => item.available > 0);
+            for (const item of visibleRows) {
                 const row = rows.insertRow();
                 const name = document.createElement('th');
                 name.scope = 'row';
                 name.textContent = item.cluster ? 'Кластер · ' + item.warehouse : item.warehouse || 'Склад не указан';
                 row.append(name);
-                figures(row, item, group, period);
+                figures(row, item, period);
             }
-            if (!group.rows.length) {
+            if (!visibleRows.length) {
                 const empty = rows.insertRow().insertCell();
                 empty.colSpan = 5;
-                empty.textContent = 'По этому артикулу нет строк по складам';
+                empty.textContent = 'Нет складов для отображения';
             }
             fragment.append(body, rows);
         }
         for (const body of Array.from(table.tBodies)) body.remove();
         table.append(fragment);
-        const notes = [];
-        if (result.stock_checked_at) notes.push('Остатки проверены ' + date(result.stock_checked_at) + '.');
-        if (result.groups.some(g => g.group !== 'ff' && g.covered_days[period] < period)) {
-            notes.push('В выгрузке заказов за выбранный период есть пропуски.');
-        }
-        if (result.groups.some(g => g.group !== 'ff' && g.covered_days[30] < 30)) {
-            notes.push('Для расчёта запаса в днях нужны 30 полных дней заказов.');
-        }
-        if (!result.inbound_complete) {
-            notes.push(result.inbound_updated_at ? 'Поставки по неполному или устаревшему снимку от ' +
-                date(result.inbound_updated_at) + '.' : 'Выгрузка поставок пока недоступна.');
-        }
-        section.querySelector('[data-note]').textContent = notes.join(' ');
+        section.querySelector('[data-note]').textContent = !result.inbound_complete && !result.inbound_updated_at
+            ? 'Выгрузка поставок пока недоступна.' : '';
         section.querySelector('.oz-warehouse-scroll').hidden = false;
     }
 

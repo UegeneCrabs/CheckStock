@@ -11,10 +11,9 @@ window.OzonProductChart = (() => {
         advertising_rub: ['Реклама по артикулу', '₽', '#19867f', 'ads'],
         ad_ctr: ['CTR рекламный', '%', '#a03c70', 'ad_ctr'],
         margin_percent: ['Факт. маржа', '%', '#6e4abe', 'margin'],
-        planned_margin: ['План. маржа', '%', '#b33443'],
         supplier_price: ['Цена поставщика', '₽', '#586536'],
         order_price: ['Цена заказа', '₽', '#a74f5d', 'orders'],
-        coinvest_percent: ['Соинвест Ozon', '%', '#496ba8'],
+        coinvest_percent: ['Соинвест Ozon', '%', '#496ba8', 'coinvest'],
         price_with_spp_rub: ['Цена витрины', '₽', '#1d7180', 'price'],
         margin_rub: ['Прибыль за день', '₽', '#87377d', 'margin'],
         stock_units: ['Остатки', 'шт.', '#84613c', 'stock'],
@@ -22,6 +21,7 @@ window.OzonProductChart = (() => {
         previous_orders: ['Заказы неделей ранее', 'шт.', '#6986c2', 'orders'],
     };
     const number = new Intl.NumberFormat('ru-RU', {maximumFractionDigits: 2});
+    const pinned = ['orders_count', 'sales_units'];
     const ns = 'http://www.w3.org/2000/svg';
     const users = new Map();
     let tooltipId = 0;
@@ -45,11 +45,12 @@ window.OzonProductChart = (() => {
         return node;
     }
     function normalized(value) {
-        const keys = Object.keys(metrics);
+        const keys = Object.keys(metrics).filter(k => !pinned.includes(k));
         const order = Array.isArray(value?.order) ? value.order.filter(k => keys.includes(k)) : [];
         return {
-            order: [...new Set([...order, ...keys])],
-            visible: (Array.isArray(value?.visible) ? value.visible : ['orders_count', 'advertising_rub', 'margin_percent']).filter(k => keys.includes(k) && k !== 'planned_margin'),
+            order: [...pinned, ...new Set([...order, ...keys])],
+            visible: Array.isArray(value?.visible)
+                ? [...new Set(value.visible.filter(k => Object.hasOwn(metrics, k)))] : [...pinned],
             days: [7, 14, 30].includes(value?.days) ? value.days : 14,
             enabled: value?.enabled !== false,
         };
@@ -63,8 +64,9 @@ window.OzonProductChart = (() => {
             if (!local) {
                 const previous = JSON.parse(localStorage.getItem('checkstock.unit-economics-ozon.chart.' + user));
                 if (Array.isArray(previous?.series)) {
-                    const fields = {orders:'orders_count', stock:'stock_units', margin:'margin_rub', ads:'advertising_rub', drr:'drr_percent', price:'price_with_spp_rub'};
-                    const visible = previous.series.map(key => fields[key]).filter(Boolean);
+                    const fields = {orders:'orders_count', stock:'stock_units', margin:'margin_rub', ads:'advertising_rub', drr:'drr_percent', price:'price_with_spp_rub', coinvest:'coinvest_percent'};
+                    const bars = Array.isArray(previous.bars) ? previous.bars : pinned;
+                    const visible = [...bars, ...previous.series.map(key => fields[key]).filter(Boolean)];
                     if (previous.compare) visible.push('previous_orders');
                     local = {visible};
                 }
@@ -100,6 +102,8 @@ window.OzonProductChart = (() => {
         const bar = element('div', '', 'oz-history-actions');
         const controls = element('div', '', 'oz-history-controls');
         const plot = element('div', '', 'oz-history-plot');
+        const heightHandle = element('div', '', 'oz-history-resize');
+        heightHandle.hidden = true;
         const notice = element('small', '', 'oz-history-notice');
         notice.setAttribute('role', 'status');
         const prefNotice = element('small', '', 'oz-history-notice');
@@ -108,13 +112,19 @@ window.OzonProductChart = (() => {
         const panel = element('details', '', 'oz-history-panel');
         const summary = element('summary');
         panel.open = state.value.enabled;
-        host.append(bar, controls, plot, notice, prefNotice, status);
+        host.append(bar, controls, plot, notice, prefNotice, status, heightHandle);
         header.replaceWith(panel);
         summary.append(heading);
         panel.append(summary, host);
-        let allRows = [], message = '', parametersOpen = true, dayIndex = null;
+        let allRows = [], message = '', parametersOpen = false, dayIndex = null;
         const detail = element('div', '', 'oz-history-values');
         detail.id = 'oz-history-day-' + (++tooltipId);
+        plot.id = 'oz-history-plot-' + tooltipId;
+        let chartHeight = window.OzonHistoryBars.defaultHeight;
+        window.OzonHistoryBars.bindHeightHandle(heightHandle, plot, height => {
+            chartHeight = height;
+            draw();
+        });
         detail.setAttribute('role', 'tooltip');
         detail.hidden = true;
         document.body.append(detail);
@@ -201,10 +211,52 @@ window.OzonProductChart = (() => {
         function move(key, target) {
             const order = cfg().order;
             const source = order.indexOf(key), dest = order.indexOf(target);
-            if (source < 0 || dest < 0 || source === dest) return;
+            if (source < pinned.length || dest < pinned.length || source === dest) return;
             order.splice(source, 1); order.splice(dest, 0, key);
             commit(); sync();
             controls.querySelector('[data-metric="' + key + '"] button').focus({preventScroll:true});
+        }
+        function addGrip(row, key, index, name) {
+            const grip = button('☰');
+            grip.className = 'oz-history-grip';
+            grip.setAttribute('aria-label', 'Переместить «' + name + '»');
+            grip.title = 'Перетащите или используйте клавиши со стрелками';
+            let destination = null;
+            function markDestination(e) {
+                const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-metric]');
+                const next = hit && hit !== row && controls.contains(hit) && !pinned.includes(hit.dataset.metric) ? hit : null;
+                if (next !== destination) {
+                    if (destination) delete destination.dataset.dropLabel;
+                    destination = next;
+                    if (destination) destination.dataset.dropLabel = name;
+                }
+            }
+            function endDrag() {
+                if (destination) delete destination.dataset.dropLabel;
+                destination = null;
+                row.classList.remove('is-moving');
+            }
+            grip.onpointerdown = e => {
+                if (e.button !== 0 || !e.isPrimary) return;
+                grip.setPointerCapture(e.pointerId);
+                row.classList.add('is-moving');
+            };
+            grip.onpointermove = e => {
+                if (grip.hasPointerCapture(e.pointerId)) markDestination(e);
+            };
+            grip.onpointerup = e => {
+                if (!grip.hasPointerCapture(e.pointerId)) return;
+                markDestination(e);
+                const target = destination?.dataset.metric;
+                endDrag();
+                if (target) move(key, target);
+            };
+            grip.onpointercancel = grip.onlostpointercapture = endDrag;
+            grip.onkeydown = e => {
+                const shift = {ArrowUp:-1, ArrowLeft:-1, ArrowDown:1, ArrowRight:1}[e.key];
+                if (shift) { e.preventDefault(); move(key, cfg().order[index + shift]); }
+            };
+            row.append(grip);
         }
         function sync() {
             params.setAttribute('aria-expanded', parametersOpen);
@@ -218,49 +270,10 @@ window.OzonProductChart = (() => {
                 const [name,,color] = metrics[key];
                 const row = element('div', '', 'oz-history-metric');
                 row.dataset.metric = key;
-                const grip = button('☰');
-                grip.className = 'oz-history-grip';
-                grip.setAttribute('aria-label', 'Переместить «' + name + '»');
-                grip.title = 'Перетащите или используйте клавиши со стрелками';
-                let destination = null;
-                function markDestination(e) {
-                    const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-metric]');
-                    const next = hit && hit !== row && controls.contains(hit) ? hit : null;
-                    if (next !== destination) {
-                        if (destination) delete destination.dataset.dropLabel;
-                        destination = next;
-                        if (destination) destination.dataset.dropLabel = name;
-                    }
-                }
-                function endDrag() {
-                    if (destination) delete destination.dataset.dropLabel;
-                    destination = null;
-                    row.classList.remove('is-moving');
-                }
-                grip.onpointerdown = e => {
-                    if (e.button !== 0 || !e.isPrimary) return;
-                    grip.setPointerCapture(e.pointerId);
-                    row.classList.add('is-moving');
-                };
-                grip.onpointermove = e => {
-                    if (grip.hasPointerCapture(e.pointerId)) markDestination(e);
-                };
-                grip.onpointerup = e => {
-                    if (!grip.hasPointerCapture(e.pointerId)) return;
-                    markDestination(e);
-                    const target = destination?.dataset.metric;
-                    endDrag();
-                    if (target) move(key, target);
-                };
-                grip.onpointercancel = grip.onlostpointercapture = endDrag;
-                grip.onkeydown = e => {
-                    const shift = {ArrowUp:-1, ArrowLeft:-1, ArrowDown:1, ArrowRight:1}[e.key];
-                    if (shift) { e.preventDefault(); move(key, cfg().order[index + shift]); }
-                };
+                if (!pinned.includes(key)) addGrip(row, key, index, name);
                 const label = element('label');
                 const input = element('input');
                 input.type = 'checkbox'; input.checked = cfg().visible.includes(key);
-                input.disabled = key === 'planned_margin';
                 input.style.accentColor = color;
                 input.onchange = () => {
                     cfg().visible = input.checked ? [...cfg().visible, key] : cfg().visible.filter(k => k !== key);
@@ -270,8 +283,7 @@ window.OzonProductChart = (() => {
                 if (metrics[key][3] === 'funnel') label.title = 'День отчёта Ozon по UTC';
                 if (key === 'ad_ctr') label.title = 'Клики / показы в товарной рекламе за день × 100';
                 if (key === 'supplier_price') label.title = 'Предельная цена продавца без акций';
-                if (input.disabled) { label.title = 'Ожидает формулы'; label.className = 'is-planned'; }
-                row.append(grip, label); controls.append(row);
+                row.append(label); controls.append(row);
             });
             draw();
         }
@@ -279,7 +291,7 @@ window.OzonProductChart = (() => {
             hideDetail();
             guide = null;
             plot.replaceChildren(); notice.textContent = '';
-            if (!cfg().enabled) return;
+            if (!cfg().enabled) { heightHandle.hidden = true; return; }
             const days = cfg().days;
             const rows = allRows.slice(-days);
             const active = cfg().order.filter(k => cfg().visible.includes(k));
@@ -293,29 +305,28 @@ window.OzonProductChart = (() => {
                 return raw == null || !Number.isFinite(Number(raw)) ? null : Number(raw);
             }
             if (message || !rows.length || !active.length) {
+                heightHandle.hidden = true;
                 notice.textContent = message || (active.length ? 'За период нет данных.' : 'Выберите показатели графика.');
                 return;
             }
-            const graph = svg('svg', {viewBox:'0 0 640 178', role:'group', tabindex:0,
+            const lines = active.filter(key => !pinned.includes(key)).map(key => ({
+                key, unit: metrics[key][1], values: rows.map((_, i) => value(i, key)),
+            }));
+            const units = window.OzonHistoryBars.layout(rows, active, lines, chartHeight);
+            heightHandle.hidden = !units.axis;
+            if (!units.axis) { notice.textContent = 'За период нет данных.'; return; }
+            const {left, right, bottom} = units;
+            const step = (right - left) / rows.length;
+            const x = i => left + (i + 0.5) * step;
+            const graph = svg('svg', {viewBox:'0 0 ' + units.width + ' ' + (bottom + 30), role:'group', tabindex:0,
                 'aria-label':'Динамика по дням. Стрелки вправо и влево переключают дату.'}, plot);
-            const x = i => 33 + i * 588 / Math.max(1,rows.length-1);
-            const signed = active.some(k => rows.some((_,i) => value(i,k) < 0));
-            const bottom = signed ? -100 : 0;
-            const y = percent => 148 - (percent-bottom)/(100-bottom)*138;
-            (signed ? [-100,0,100] : [0,50,100]).forEach(tick => {
-                svg('line',{x1:32,x2:623,y1:y(tick),y2:y(tick),class:'oz-grid'},graph);
-                svg('text',{x:28,y:y(tick)+3,'text-anchor':'end'},graph).textContent=tick+'%';
-            });
-            let hasData = false;
-            active.forEach(key => {
-                const values = rows.map((_,i) => value(i,key));
-                if (!values.some(v => v !== null)) return;
-                hasData = true;
-                const max = Math.max(1e-10,...values.map(v => Math.abs(v || 0)));
+            graph.style.minWidth = units.minWidth + 'px';
+            window.OzonHistoryBars.draw(svg('g', {}, graph), rows, units);
+            lines.forEach(({key, values}) => {
                 let path='', gap=true;
                 values.forEach((v,i) => {
                     if (v === null) { gap=true; return; }
-                    const px=x(i), py=y(100*v/max);
+                    const px=x(i), py=window.OzonHistoryBars.y(units, v, units.lineScales[key]);
                     path+=(gap?'M':'L')+px+' '+py+' '; gap=false;
                     svg('circle',{cx:px,cy:py,r:2.1,fill:metrics[key][2]},graph);
                 });
@@ -323,9 +334,9 @@ window.OzonProductChart = (() => {
             });
             rows.forEach((r,i) => {
                 if (i===rows.length-1 || (i % Math.ceil(rows.length/7) === 0 && rows.length-i>2))
-                    svg('text',{x:x(i),y:169,'text-anchor':'middle'},graph).textContent=r.label;
+                    svg('text',{x:x(i),y:bottom+21,'text-anchor':'middle'},graph).textContent=r.label;
             });
-            guide = svg('line',{x1:0,x2:0,y1:7,y2:151,class:'oz-cursor',visibility:'hidden'},graph);
+            guide = svg('line',{x1:0,x2:0,y1:7,y2:bottom+3,class:'oz-cursor',visibility:'hidden'},graph);
             function show(i) {
                 clearTimeout(hideTimer);
                 if (dayIndex === i && !detail.hidden) return;
@@ -349,7 +360,7 @@ window.OzonProductChart = (() => {
             }
             graph.onpointermove = graph.onpointerdown = e => {
                 const point = new DOMPoint(e.clientX,e.clientY).matrixTransform(graph.getScreenCTM().inverse());
-                show(Math.max(0,Math.min(rows.length-1,Math.round((point.x-33)*(rows.length-1)/588))));
+                show(Math.max(0,Math.min(rows.length-1,Math.floor((point.x-left)/step))));
             };
             graph.onpointerleave = e => { if (e.pointerType !== 'touch') leaveDetail(); };
             graph.onpointercancel = hideDetail;
@@ -360,7 +371,6 @@ window.OzonProductChart = (() => {
                 e.preventDefault();
                 show(Math.max(0,Math.min(rows.length-1,(dayIndex ?? rows.length-1)+(e.key==='ArrowRight'?1:-1))));
             };
-            notice.textContent = hasData ? '100% — максимум каждого показателя по модулю за период. Наведите на дату для просмотра значений.' : 'По выбранным показателям нет данных за период.';
         }
         sync();
         return {

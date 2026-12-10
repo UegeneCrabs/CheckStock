@@ -73,6 +73,7 @@ class OzonPriceDay(DtoModel):
     value: PriceValue
     base: PriceValue | None = None
     seller: PriceValue | None = None
+    wallet: PriceValue | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

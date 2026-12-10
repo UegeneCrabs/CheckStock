@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { ozon, productUrl, write } from './api'
-import type { Amount, Detail, PriceField } from './api'
+import type { Amount, Detail, FboCostSnapshot, PriceField } from './api'
 import { useResource } from './store'
 import { Failure, Modal, Shimmer } from './ui'
 import { format, formatTime, marginLabels, reason } from './format'
@@ -12,29 +12,42 @@ import type { Calculation, LogisticsEstimate, LogisticsOverrides, PriceRequest, 
 const priceFields = Object.keys(priceLabels) as PriceField[]
 const advertisingFields: Record<string, string> = {
   orders_count: 'Заказы без ранних отмен · 7 дней', turnover: 'ТО без ранних отмен · 7 дней',
-  click_spend: 'Расходы CPC · 7 дней', click_drr: 'ДРР CPC · 7 дней, %',
-  order_spend: 'Расходы CPO · 7 дней', order_drr: 'ДРР CPO · 7 дней, %',
-  other_spend: 'Прочая реклама · 7 дней', other_drr: 'ДРР прочей рекламы · 7 дней, %',
-  total_drr: 'Общий ДРР с выкупом · 7 дней, %',
+  total_drr: 'Общий ДРР %',
 }
 const drrFormula = 'ДРР = расходы за период / (ТО без ранних отмен за тот же период × выкуп / 100) × 100%.'
+const adCostTitles = {click: 'Расходы за клики', order: 'Расходы за заказы'}
+const adCostFields = [
+  {key: 'drr', label: 'ДРР', unit: '%'},
+  {key: 'per_unit', label: 'На штуку', unit: '₽'},
+  {key: 'spend', label: 'Всего', unit: '₽'},
+] as const
 const dayLabel = (day: string) => day.split('-').reverse().join('.')
 const scenarioFields: Record<string, string> = {
-  purchase: marginLabels.purchase, fulfillment: marginLabels.fulfillment, commission_amount: marginLabels.commission_amount,
-  logistics_amount: marginLabels.logistics_amount, storage_amount: marginLabels.storage_amount,
+  purchase: marginLabels.purchase, fulfillment: marginLabels.fulfillment, logistics_amount: marginLabels.logistics_amount,
   buyout_percent: 'Выкуп, %', ...advertisingFields, advertising_amount: marginLabels.advertising_amount,
-  acquiring_percent: 'Эквайринг, %', acquiring_amount: marginLabels.acquiring_amount, team_percent: 'Комиссия компании, %',
-  team_amount: marginLabels.team_amount, unallocated_percent: 'Прочие расходы, %', unallocated_amount: marginLabels.unallocated_amount,
+}
+const secondaryCosts = {
+  unallocated_percent: 'Прочие расходы, %', unallocated_amount: marginLabels.unallocated_amount,
+  acquiring_percent: 'Эквайринг, %', acquiring_amount: marginLabels.acquiring_amount,
   vat_percent: 'НДС, %', vat_amount: marginLabels.vat_amount, usn_percent: 'УСН, %', usn_amount: marginLabels.usn_amount,
 }
 const compact = ['purchase', 'fulfillment', 'total_drr', 'buyout_percent']
-const logisticsInputFormat = new Intl.NumberFormat('en-US', {useGrouping: false, maximumFractionDigits: 2})
+const decimalInputFormat = new Intl.NumberFormat('en-US', {useGrouping: false, maximumFractionDigits: 2})
 type Edit = {field: string; value: Amount | null}
 interface Tariff {id: string; group: string; category: string; type_name: string}
 interface Quote {store_slug: string; article: string; target_price: Amount | null}
 
 function numericInput(value: unknown) {
   return typeof value === 'number' || typeof value === 'string' ? String(value) : ''
+}
+
+function fboCostHint(snapshot: FboCostSnapshot | null, expenses?: Amount) {
+  if (!snapshot) return 'Нет снимка за последние 30 завершённых дней.'
+  const dates = dayLabel(snapshot.period.start) + ' — ' + dayLabel(snapshot.period.end)
+  const basis = snapshot.cost_basis
+  if (!basis || basis.buyout_percent == null) return dates + ' · Недостаточно данных для расчёта.'
+  return dates + ' · ' + format(expenses ?? null, ' ₽') + ' / ((' + format(basis.ordered) + ' − ' +
+    format(basis.cancelled) + ') × ' + format(basis.buyout_percent, '%') + ')'
 }
 
 function setEdit(edits: Edit[], field: string, value: string) {
@@ -62,7 +75,7 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
   const [targetField, setTargetField] = useState<PriceField>('base_price')
   const [targetPrice, setTargetPrice] = useState('')
   const [logistics, setLogistics] = useState(false)
-  const [help, setHelp] = useState(false)
+  const [help, setHelp] = useState<'general' | keyof typeof adCostTitles | null>(null)
   const lock = useRef(false)
   const category = useResource<{tariff_id: string | null}>('category', expanded ? productUrl(ozon + '/category', product) : null)
   const tariffs = useResource<{items: Tariff[]; effective_from: string}>('tariffs', expanded ? ozon + '/tariffs' : null)
@@ -88,8 +101,6 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
   const advertisingHint = [
     advertisingPeriod,
     week?.missing_dates?.length ? 'Нет полных данных за ' + week.missing_dates.map(dayLabel).join(', ') + '.' : '',
-    week?.unknown_cancelled ? 'Из расчёта рекламы за неделю исключено ' + week.unknown_cancelled + ' шт. с неизвестным моментом отмены.' : '',
-    product.calculator?.buyout?.unknown_cancelled ? 'Из базы выкупа за 30 дней исключено ' + product.calculator.buyout.unknown_cancelled + ' шт. с неизвестным моментом отмены.' : '',
     week?.partial_dates?.length ? 'Неполные или устаревшие данные за ' + week.partial_dates.map(dayLabel).join(', ') + '.' : '',
   ].filter(Boolean).join('\n')
 
@@ -153,17 +164,59 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
   const marginPercent = result && 'margin_percent' in result ? result.margin_percent as Amount | null : null
   const calculating = pending || dirty && !error
 
+  function scenarioInput(field: string, label: string) {
+    const value = numericInput(shownValues[field])
+    const display = field.endsWith('_drr') && value !== '' && !scenarioEdits.some((edit) => edit.field === field)
+      ? format(value) : value
+    return <label className="ue1c-calculator-row" key={field}><span>{label}</span><span className="ue1c-calculator-field">
+      <input inputMode="decimal" value={display} placeholder="—"
+        onChange={(event) => setScenarioEdits(setEdit(scenarioEdits, field, event.target.value))} />
+    </span></label>
+  }
+
+  function priceInput(field: string, label: string) {
+    return <label className="ue1c-calculator-row" key={field}><span>{label}</span>
+      <input inputMode="decimal" value={numericInput(shownPrices[field])} placeholder="—"
+        onChange={(event) => setPriceEdits(setEdit(priceEdits, field, event.target.value))} /></label>
+  }
+
+  function adCosts(channel: keyof typeof adCostTitles, shortTitle: string) {
+    const title = adCostTitles[channel]
+    return <div className="ue1c-calculator-row ozon-ad-costs" role="group" aria-label={title}>
+      <span>{shortTitle}<button type="button" className="ozon-calculator-help-toggle" aria-label={'Пояснение: ' + title}
+        aria-expanded={help === channel} onClick={() => setHelp(channel)}>?</button></span>
+      {adCostFields.map(({key, label, unit}) => {
+        const field = channel + '_' + key
+        const edit = scenarioEdits.find((item) => item.field === field)
+        const value = applied.values[field]
+        return <span key={field} className="ue1c-calculator-field">
+          <input inputMode="decimal" placeholder="—" aria-label={title + ' · ' + label}
+            value={edit ? numericInput(edit.value) : value == null ? '' : decimalInputFormat.format(Number(value))}
+            onChange={(event) => setScenarioEdits(setEdit(scenarioEdits, field, event.target.value))} /><b>{unit}</b>
+        </span>
+      })}
+    </div>
+  }
+
   return <section className="ue1c-drawer-section ue1c-calculator">
     <header className="ue1c-calculator-head"><h3>Расчёт чистой прибыли</h3>
       <div className="ozon-inline">
         <label>Подробный расчёт <input type="checkbox" role="switch" checked={expanded} onChange={(event) => setExpanded(event.target.checked)} /></label>
-        <button type="button" className="ozon-calculator-help-toggle" aria-expanded={help} aria-label="Источники и формулы расчёта"
-          onClick={() => setHelp(true)}>?</button>
+        <button type="button" className="ozon-calculator-help-toggle" aria-expanded={help === 'general'} aria-label="Источники и формулы расчёта"
+          onClick={() => setHelp('general')}>?</button>
         <button type="button" className="ue1c-calculator-reset" disabled={pending} onClick={reset}>Сбросить</button>
       </div>
     </header>
-    {help && <Modal className="ozon-calculator-help" label="Источники и формулы расчёта" onClose={() => setHelp(false)}>
-      <button type="button" className="ue1c-close" aria-label="Закрыть справку" onClick={() => setHelp(false)}>×</button>
+    {help && help !== 'general' && <Modal className="ozon-calculator-help" label={adCostTitles[help]} onClose={() => setHelp(null)}>
+      <button type="button" className="ue1c-close" aria-label="Закрыть справку" onClick={() => setHelp(null)}>×</button>
+      <strong className="ozon-calculator-help-title">{adCostTitles[help]}</strong>
+      <p>{drrFormula}</p>
+      <p>На штуку = расходы за неделю / ((заказанные штуки − все отменённые штуки) × выкуп / 100).</p>
+      <p>Всего — расходы за неделю.</p>
+      <p>{advertisingHint}</p>
+    </Modal>}
+    {help === 'general' && <Modal className="ozon-calculator-help" label="Источники и формулы расчёта" onClose={() => setHelp(null)}>
+      <button type="button" className="ue1c-close" aria-label="Закрыть справку" onClick={() => setHelp(null)}>×</button>
       <strong className="ozon-calculator-help-title">Источники и формулы расчёта</strong>
       <section><strong>Цены Ozon</strong>
         {priceFields.map((field) => <p key={field}>{priceLabels[field]} · {format(product.price[field].amount, ' ₽')}
@@ -173,10 +226,22 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
         <p>{product.details.source_sheet_title || 'Лист не найден'}{product.details.source_row ? ' · строка ' + product.details.source_row : ''}</p>
         <p>Закупка · {format(product.details.purchase_cost, ' ₽')} · ФФ · {format(product.details.fulfillment_cost, ' ₽')}</p>
       </section>
+      <section><strong>Исходные начисления FBO на штуку</strong>
+        <p>Расходы / ((заказано FBO − отменено FBO) × процент выкупа / 100).</p>
+        <p>Логистика · {fboCostHint(product.logistics.snapshot, product.logistics.snapshot?.total_expenses)}</p>
+        {product.logistics.stale && <p>Снимок логистики устарел.</p>}
+        <p>Хранение · {fboCostHint(product.storage.snapshot, product.storage.snapshot?.expenses)}</p>
+      </section>
       <section><strong>ДРР за 7 завершённых дней</strong><p>{drrFormula}</p><p>{advertisingHint}</p></section>
       <section><strong>Результат</strong>
         <p>Маржа на штуку — цена с учётом акции за вычетом закупки, комиссий, налогов и остальных расходов.</p>
         <p>ROI — маржа на штуку / закупочная стоимость × 100%.</p>
+        {result && 'missing' in result && Array.isArray(result.missing) && result.missing.length > 0 &&
+          <p>Не хватает данных для расчёта — {result.missing.map(reason).join(', ')}.</p>}
+        {error && <Failure error={error} />}
+        {quote.error && <Failure error={quote.error} retry={quote.retry} />}
+        {category.error && <Failure error={category.error} retry={category.retry} />}
+        {tariffs.error && <Failure error={tariffs.error} retry={tariffs.retry} />}
       </section>
     </Modal>}
     <div className="ue1c-calculator-body">
@@ -184,48 +249,44 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
         {priceFields.map((field) => <label className="ue1c-calculator-row" key={field}>
           <span>{priceLabels[field]}</span><span className="ue1c-calculator-field">
             <input inputMode="decimal" value={numericInput(shownPrices[field])} placeholder="—" className={field === 'green_price' ? comparePrice : undefined}
-              title={product.price[field].stale ? 'Цена устарела' : undefined}
               onChange={(event) => editPrice(field, event.target.value)} /><b>₽</b>
           </span></label>)}
-        {expanded && ['spp_percent', 'wallet_percent', 'commission_percent', 'commission_amount'].map((field) =>
-          <label className="ue1c-calculator-row" key={field}><span>{{spp_percent: 'СПП, %', wallet_percent: 'Кошелёк, %',
-            commission_percent: 'Комиссия Ozon, %', commission_amount: 'Комиссия Ozon, ₽'}[field]}</span>
-            <input inputMode="decimal" value={numericInput(shownPrices[field])} placeholder="—"
-              onChange={(event) => setPriceEdits(setEdit(priceEdits, field, event.target.value))} /></label>)}
-        {Object.entries(scenarioFields).filter(([field]) => expanded || compact.includes(field)).map(([field, label]) => {
-          const value = numericInput(shownValues[field])
-          const display = field.endsWith('_drr') && value !== '' && !scenarioEdits.some((edit) => edit.field === field)
-            ? format(value)
-            : value
-          return (
-          <label className="ue1c-calculator-row" key={field}><span>{label}</span><span className="ue1c-calculator-field">
-            <input inputMode="decimal" value={display} placeholder="—" readOnly={field === 'other_drr'}
-              title={field.endsWith('_drr') ? drrFormula + '\n' + advertisingHint : field in advertisingFields ? advertisingHint : undefined}
-              onChange={(event) => setScenarioEdits(setEdit(scenarioEdits, field, event.target.value))} />
-          </span></label>)
-        })}
+        {expanded && <>{priceInput('spp_percent', 'СПП, %')}{priceInput('wallet_percent', 'Кошелёк, %')}</>}
+        {Object.entries(scenarioFields).filter(([field]) => expanded || compact.includes(field))
+          .map(([field, label]) => scenarioInput(field, label))}
       </fieldset>
       <aside className="ue1c-calculator-results">
-        <div title="Цена с учётом акции за вычетом закупки, комиссий и расходов"><span>Чистая прибыль на штуку</span>
+        <div><span>Чистая прибыль на штуку</span>
           {calculating ? <Shimmer rows={2} label="Пересчитываем маржу" /> : <strong>{format(result?.margin, ' ₽')}<br />{format(marginPercent, '%')}</strong>}</div>
-        <div title="Чистая прибыль на штуку / закупочная стоимость × 100%"><span>ROI</span>
+        <div><span>ROI</span>
           {calculating ? <Shimmer label="Пересчитываем ROI" /> : <strong>{format(result?.roi, '%')}</strong>}</div>
         <div><span>Целевая цена</span>
           {quote.loading && <Shimmer label="Загружаем целевую цену" />}
           {quote.data && <button type="button" className="ue1c-ghost-button" disabled={pending || suggestedPrice == null}
-            title="Подставить целевую цену с Кошельком и пересчитать"
+            aria-label="Подставить целевую цену с Кошельком и пересчитать"
             onClick={() => editPrice('green_price', numericInput(suggestedPrice))}>{format(suggestedPrice, ' ₽')}</button>}
         </div>
-        {result && 'missing' in result && Array.isArray(result.missing) && <p>{result.missing.map(reason).join(', ')}</p>}
-        {quote.error && <Failure error={quote.error} retry={quote.retry} />}
         {expanded && <p>СПП · {format(shownPrices.spp_percent ?? percentDifference(shownPrices.seller_price, shownPrices.black_price), '%')}
           <br />Кошелёк · {format(shownPrices.wallet_percent ?? percentDifference(shownPrices.black_price, shownPrices.green_price), '%')}</p>}
       </aside>
     </div>
+    {expanded && <fieldset className="ozon-detail-expenses ozon-fieldset" disabled={pending} aria-label="Подробные расходы">
+      <div className="ozon-cost-column">
+        {adCosts('click', 'Расх. клик')}
+        {adCosts('order', 'Расх. заказ')}
+        {scenarioInput('team_percent', 'Комиссия компании, %')}
+        {scenarioInput('team_amount', marginLabels.team_amount)}
+        {priceInput('commission_percent', 'Комиссия Ozon, %')}
+        {priceInput('commission_amount', 'Комиссия Ozon, ₽')}
+        {scenarioInput('commission_amount', marginLabels.commission_amount)}
+        {scenarioInput('storage_amount', 'Хранение на штуку')}
+      </div>
+      <div className="ozon-cost-column">
+        {Object.entries(secondaryCosts).map(([field, label]) => scenarioInput(field, label))}
+      </div>
+    </fieldset>}
     {expanded && <div className="ozon-extra">
       {(category.loading || tariffs.loading) && <Shimmer label="Загружаем категории Ozon" />}
-      {category.error && <Failure error={category.error} retry={category.retry} />}
-      {tariffs.error && <Failure error={tariffs.error} retry={tariffs.retry} />}
       {tariffs.data && <>
         <label>Поиск категории <input type="search" value={categorySearch} onChange={(event) => setCategorySearch(event.target.value)} /></label>
         <label>Категория Ozon <select value={tariffId ?? ''} onChange={(event) => setManualCategory(event.target.value || null)}>
@@ -243,7 +304,6 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
         } : undefined}
         onCalculate={(amount) => setScenarioEdits(setEdit(scenarioEdits, 'logistics_amount', numericInput(amount)))} />}
     </div>}
-    {error && <Failure error={error} />}
     <footer className="ue1c-calculator-actions">
       <button type="button" className="ue1c-primary-button" disabled={pending} onClick={() => void calculate('scenario')}>Пересчитать</button>
       <button type="button" className="ue1c-break-even" disabled={pending} onClick={() => void calculate('break-even')}>Цена без убытка</button>
@@ -298,10 +358,13 @@ function Logistics({product, pending, estimate, onCalculate}: {
   const [result, setResult] = useState<LogisticsResult | null>(null)
   const [error, setError] = useState<Error | null>(null)
   const [busy, setBusy] = useState(false)
-  const initial = estimate ? estimate.result?.inputs : product.logistics.snapshot?.inputs
+  const initial = estimate ? estimate.result?.inputs : {
+    ...product.logistics.snapshot?.inputs,
+    buyout_percent: product.calculator?.buyout_percent ?? null,
+  }
   const displayedValue = (field: typeof logisticsFields[number]) => {
     const value = initial?.[field]
-    return estimate && value != null ? logisticsInputFormat.format(Number(value)) : numericInput(value)
+    return estimate && value != null ? decimalInputFormat.format(Number(value)) : numericInput(value)
   }
   const labels: Record<string, string> = {forward: 'Прямая логистика', reverse: 'Обратная логистика', handling: 'Обработка', last_mile: 'Последняя миля', extra: 'Прочее', markup: 'Надбавка', buyout_percent: 'Выкуп, %'}
   async function submit() {
@@ -333,16 +396,11 @@ function Logistics({product, pending, estimate, onCalculate}: {
   }
   return <form onSubmit={(event) => {event.preventDefault(); void submit()}}>
     {estimate ? <p>Тарифная оценка для новинки · Объём упаковки {format(estimate.volume, ' л')}</p>
-      : <p>Фактические начисления · {format(product.logistics.snapshot?.actual_per_unit, ' ₽/шт.')}</p>}
-    {!estimate && product.logistics.stale && <p className="ozon-warning">Снимок логистики устарел.</p>}
+      : <p>Начисления на ожидаемый выкуп · {format(product.logistics.snapshot?.actual_per_unit, ' ₽/шт.')}</p>}
     <fieldset className="ozon-fieldset ozon-extra" disabled={busy || pending}>
       {logisticsFields.map((field) => <label key={field}>{labels[field]} <input inputMode="decimal"
-        title={estimate && field === 'reverse'
-          ? 'Локальный тариф по объёму упаковки и цене продавца с учётом акции. Доли отправлений применяются к прямой доставке.'
-          : undefined}
         value={inputs[field] ?? displayedValue(field)} onChange={(event) => setInputs({...inputs, [field]: event.target.value})} /></label>)}
       {options.loading && <Shimmer label="Загружаем тарифы перевозки" />}
-      {options.error && <Failure error={options.error} retry={options.retry} />}
       {choices?.available && <>
         <label>Объём, л <input inputMode="decimal" value={route.volume_l} onChange={(event) => setRoute({...route, volume_l: event.target.value})} /></label>
         {(['origin', 'destination', 'return_cluster'] as const).map((field) => <label key={field}>
@@ -354,7 +412,11 @@ function Logistics({product, pending, estimate, onCalculate}: {
       <button className="ue1c-ghost-button">Оценить логистику</button>
     </fieldset>
     {(busy || estimate && pending) && <Shimmer label="Рассчитываем логистику" />}
-    {error && <Failure error={error} />}
+    {(error || options.error) && <details>
+      <summary aria-label="Подробности расчёта логистики">?</summary>
+      {error && <Failure error={error} />}
+      {options.error && <Failure error={options.error} retry={options.retry} />}
+    </details>}
     {estimate?.result && <p>Логистика по сценарию · {format(estimate.result.total, ' ₽/шт.')}</p>}
     {result && <p>Логистика по сценарию · {format(result.total, ' ₽/шт.')}
       {result.volume && ' · Перевозка ' + format(result.volume.forward, ' ₽') + ' · Возврат ' + format(result.volume.reverse, ' ₽')}</p>}

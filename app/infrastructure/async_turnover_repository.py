@@ -182,6 +182,10 @@ class AsyncTurnoverRepository:
                 ).label("unknown_cancelled_amount"),
                 func.sum(line.sold_quantity).label("received"),
                 func.sum(line.cancelled_quantity).label("cancelled"),
+                func.sum(case((line.scheme == OrderScheme.FBO, line.quantity), else_=0)).label("fbo_ordered"),
+                func.sum(case((line.scheme == OrderScheme.FBO, line.cancelled_quantity), else_=0)).label(
+                    "fbo_cancelled"
+                ),
                 func.sum(case((line.scheme == OrderScheme.FBS, line.quantity), else_=0)).label("fbs_ordered"),
             )
             .group_by(line.store_slug, line.article, line.day)

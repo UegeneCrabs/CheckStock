@@ -2425,6 +2425,7 @@
 |---|---|---|---|---|---|---|---|
 | `OzonPromotionTableItem.action_id` | `integer` | да | нет | — | — | > 0.0 | Поле по смыслу блока, параметры агрегации и актуальность описаны в тематическом разделе |
 | `OzonPromotionTableItem.product` | [OzonActionProduct-Input](11-dto-field-dictionary.md#ozonactionproduct-input) | да | нет | — | — | — | Вложенный объект по ссылке на DTO |
+| `OzonPromotionTableItem.price` | decimal | нет | да | null | валюта расчёта | > 0, до двух знаков после запятой | Цена для расчёта бустинга и экономики одной акции |
 
 Неизвестные свойства запрещены схемой.
 
@@ -2448,6 +2449,7 @@
 | `OzonPromotionTableRow.eligible` | `boolean` / `null` | да | да | — | — | — | Поле по смыслу блока, параметры агрегации и актуальность описаны в тематическом разделе |
 | `OzonPromotionTableRow.boost_percent` | `string` по regex / `null` | да | да | — | % по шкале поля | — | Процентное значение соответствующего показателя. Шкала проверяется по финансовому словарю |
 | `OzonPromotionTableRow.result` | [OzonMarginResult-Output](11-dto-field-dictionary.md#ozonmarginresult-output) / `null` | да | да | — | — | — | Поле по смыслу блока, параметры агрегации и актуальность описаны в тематическом разделе |
+| `OzonPromotionTableRow.roi_at_limit` | `string` по regex / `null` | нет | да | — | % | — | ROI при максимальной цене входа конкретной акции. При отсутствии максимума или расчёта значение равно `null` |
 
 Неизвестные свойства запрещены схемой.
 

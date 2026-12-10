@@ -79,7 +79,7 @@
 .ozon-economics .ozon-drawer {
     border: 0;
     color: inherit;
-    max-width: min(100vw, 920px);
+    max-width: min(100vw, var(--ozon-drawer-width, 920px));
     max-height: calc(100dvh - var(--app-header-height));
     margin: 0 0 0 auto;
     padding: 0;
@@ -89,14 +89,18 @@
 .ozon-calculator-help { margin: auto; }
 .ozon-calculator-help .ue1c-close { float: right; }
 .ozon-economics .ozon-drawer .ue1c-drawer-head {
-    grid-template-columns: 52px minmax(0, 1fr) 34px;
+    grid-template-columns: 44px minmax(0, 1fr) 34px;
 }
-.ozon-drawer .ozon-price-save-history { margin-inline: 16px; }
+.ozon-drawer .ozon-price-save-history { margin-inline: 8px; }
 
 .ozon-drawer .ue1c-drawer-tabs { flex-wrap: wrap; }
 .ozon-drawer .ue1c-drawer-body > [hidden] { display: none; }
-.ozon-drawer .ue1c-drawer-body { padding: 16px; }
-.ozon-drawer .ue1c-drawer-body .ue1c-calculator-results { align-content: start; }
+.ozon-drawer .ue1c-calculator-row { min-height: var(--ozon-row-height); gap: 2px; padding: 0 3px; border: solid var(--ue-line-strong); border-width: 0 1px 1px 0; }
+.ozon-drawer .ue1c-calculator-field input { height: 24px; }
+.ozon-drawer .ue1c-calculator-results { align-content: start; gap: 0; padding: 0; }
+.ozon-drawer .ue1c-calculator-results > div { padding: 2px 4px; border-radius: 0; border-width: 0 0 1px; }
+.ozon-drawer .ue1c-calculator-results strong { margin-top: 1px; font-size: var(--ozon-input-font); }
+.ozon-detail-expenses { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 244px), 1fr)); }
 
 .ozon-inline,
 .ozon-extra {
@@ -108,6 +112,8 @@
 }
 .ozon-inline label,
 .ozon-extra label { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ozon-drawer :is(.ozon-inline, .ozon-extra) { gap: 6px; margin-block: 5px; }
+.ozon-drawer .ue1c-calculator-head .ozon-inline { margin: 0; }
 .ozon-inline input,
 .ozon-extra input { max-width: 125px; }
 .ozon-extra select { max-width: min(100%, 390px); }
@@ -132,12 +138,14 @@
 .ozon-detail-table th,
 .ozon-preview td,
 .ozon-preview th { padding: 6px; text-align: left; border-bottom: 1px solid var(--border, #d6dfeb); }
+.ozon-drawer .ozon-detail-table { font-size: 11px; }
+.ozon-drawer .ozon-detail-table :is(td, th) { padding: 4px 6px; }
 .ozon-chart { width: 100%; height: auto; display: block; }
 .ozon-chart-values { display: flex; flex-wrap: wrap; gap: 5px 14px; padding: 8px 12px; font-size: 11px; }
 .ozon-history .ue1c-chart-card > details,
 .ozon-history .ue1c-chart-card > p { margin-block: 8px; }
 .ozon-related { padding: 0; list-style: none; }
-.ozon-related li { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
+.ozon-related li { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
 .ozon-promotion-timeline { margin: 12px 0; }
 .ozon-promotion-timeline button {
     width: 100%;
@@ -157,7 +165,6 @@
 @media (max-width: 680px) {
     .content .ozon-economics { padding-top: 10px; }
     .ozon-economics .ozon-drawer { width: 100%; inset: 0; max-height: 100dvh; }
-    .ozon-drawer .ue1c-drawer-body { padding: 10px; }
     .ozon-drawer .ozon-detail-table { display: block; overflow-x: auto; }
 }
 

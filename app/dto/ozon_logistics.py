@@ -6,6 +6,7 @@ from pydantic import Field, StrictBool, model_validator
 
 from app.core.constants import OZON_LOGISTICS, TIME, OzonLogisticsPart, OzonLogisticsState, OzonReturnSchema
 from app.dto.common import DtoModel
+from app.dto.ozon_cabinet import OzonFboCostBasis
 from app.dto.ozon_logistics_volume import LogisticsVolumeEstimate, LogisticsVolumeScenario
 from app.dto.ozon_orders import Identifier, OptionalDate, OzonPayload, OzonPosting, Quantity
 
@@ -184,6 +185,7 @@ class LogisticsCalculation(DtoModel):
 
 
 class LogisticsSnapshot(DtoModel):
+    cost_basis: OzonFboCostBasis | None = None
     store_slug: str
     article: str
     period: LogisticsPeriod
@@ -209,6 +211,20 @@ class LogisticsSnapshot(DtoModel):
     unpaid_units: int
     charges: tuple[LogisticsCharge, ...]
     issues: tuple[str, ...] = ()
+
+    def with_cost_basis(self, basis: OzonFboCostBasis | None) -> Self:
+        amount = basis.unit_cost(self.total_expenses) if basis else None
+        state = OzonLogisticsState.INSUFFICIENT
+        if amount is not None:
+            state = OzonLogisticsState.PARTIAL if self.pending_paid_units else OzonLogisticsState.AVAILABLE
+        return self.model_copy(
+            update={
+                "version": OZON_LOGISTICS.formula_version,
+                "cost_basis": basis,
+                "actual_per_unit": amount,
+                "state": state,
+            }
+        )
 
 
 class LogisticsData(DtoModel):

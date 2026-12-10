@@ -442,6 +442,7 @@ class OzonPromotionsConfig:
     max_pages: int = 500
     cache_size: int = 128
     currency: str = "RUB"
+    price_decimal_places: int = 2
     settings_scope: str = "__ozon_promotions__"
     update_path: str = "/v1/actions/products/update"
     entry_lock_prefix: str = "ozon-promotion-entry:"
@@ -539,14 +540,17 @@ class OzonVolumeState(StrEnum):
     TARIFF_UNAVAILABLE = "tariff_unavailable"
 
 
+OZON_FBO_COST_WINDOW_DAYS: Final = 30
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OzonLogisticsConfig:
     minimum_confirmed_units: int = 10
     cancellation_return_type: str = "Cancellation"
     pre_handoff_reasons: tuple[str, ...] = ("509",)
     handoff_refusal_reasons: tuple[str, ...] = ("79", "587")
-    window_days: int = 30
-    formula_version: int = 1
+    window_days: int = OZON_FBO_COST_WINDOW_DAYS
+    formula_version: int = 2
     run_hour_msk: int = 5
     accrual_path: str = "/v1/finance/accrual/postings"
     types_path: str = "/v1/finance/accrual/types"
@@ -776,11 +780,9 @@ class OzonStorageState(StrEnum):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OzonStorageConfig:
-    window_days: int = 30
-    formula_version: int = 1
+    window_days: int = OZON_FBO_COST_WINDOW_DAYS
+    formula_version: int = 2
     run_hour_msk: int = 6
-    run_weekday_msk: int = 0
-    days_per_week: int = 7
     alignment_tolerance_seconds: int = 1
     create_path: str = "/v1/report/placement/by-products/create"
     info_path: str = "/v1/report/info"
@@ -801,7 +803,6 @@ class OzonStorageConfig:
     lock_prefix: str = "ozon-storage:"
     currency: str = "RUB"
     fbo_schema: str = "fbo"
-    rounding: str = "0.01"
     excel_epoch: str = "1899-12-30"
     xml_namespace: str = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
     date_header: str = "Дата"
@@ -843,6 +844,12 @@ class OzonScenarioBasis(StrEnum):
     AMOUNT = "amount"
 
 
+class OzonAdvertisingBasis(StrEnum):
+    PERCENT = "percent"
+    PER_UNIT = "per_unit"
+    AMOUNT = "amount"
+
+
 class OzonCalculatorTarget(StrEnum):
     ROI = "roi"
     MARGIN = "margin"
@@ -861,8 +868,10 @@ class OzonScenarioField(StrEnum):
     TURNOVER = "turnover"
     BUYOUT = "buyout_percent"
     CLICK_SPEND = "click_spend"
+    CLICK_PER_UNIT = "click_per_unit"
     CLICK_DRR = "click_drr"
     ORDER_SPEND = "order_spend"
+    ORDER_PER_UNIT = "order_per_unit"
     ORDER_DRR = "order_drr"
     TOTAL_DRR = "total_drr"
     PURCHASE = "purchase"
@@ -898,8 +907,10 @@ class OzonScenarioConfig:
         OzonScenarioField.ADVERTISING_AMOUNT,
         OzonScenarioField.STORAGE,
         OzonScenarioField.CLICK_SPEND,
+        OzonScenarioField.CLICK_PER_UNIT,
         OzonScenarioField.CLICK_DRR,
         OzonScenarioField.ORDER_SPEND,
+        OzonScenarioField.ORDER_PER_UNIT,
         OzonScenarioField.ORDER_DRR,
         OzonScenarioField.TOTAL_DRR,
     )
@@ -986,7 +997,7 @@ class OzonCabinetConfig:
     buyout_formula_version: int = 3
     percent_factor: int = 100
     percent_precision: int = 2
-    default_period_days: int = 30
+    default_period_days: int = OZON_FBO_COST_WINDOW_DAYS
     max_period_days: int = 90
     interval_seconds: int = 14_400
     lock_prefix: str = "ozon_buyout:"
@@ -2083,7 +2094,7 @@ class JobCatalog:
     ozon_logistics: SyncJobMetadata = SyncJobMetadata(
         name="ozon_logistics_daily_sync",
         title="Логистика Ozon FBO за 30 дней",
-        description="Сохраняет дневной расчёт по оплаченным перевозкам, начислениям и возвратам за 30 полных дней до вчера включительно.",
+        description="Рассчитывает стоимость доставки на ожидаемый выкуп по начислениям и заказам FBO за 30 завершённых дней.",
         schedule="Ежедневно в 05:00 МСК; пропущенный запуск — после старта",
         scope=JobScope.STORE_MARKETPLACES,
         marketplaces=(Marketplace.OZON,),
@@ -2091,8 +2102,8 @@ class JobCatalog:
     ozon_storage: SyncJobMetadata = SyncJobMetadata(
         name="ozon_storage_daily_sync",
         title="Хранение Ozon FBO за 30 дней",
-        description="Сохраняет дневной снимок расходов на размещение и реализации FBO за 30 полных дней до вчера включительно.",
-        schedule="По понедельникам в 06:00 МСК",
+        description="Рассчитывает стоимость хранения на ожидаемый выкуп по отчёту о размещении и заказам FBO за 30 завершённых дней.",
+        schedule="Ежедневно в 06:00 МСК",
         scope=JobScope.STORE_MARKETPLACES,
         marketplaces=(Marketplace.OZON,),
     )
@@ -2825,6 +2836,7 @@ class OzonHistoryField(StrEnum):
     ADS = "ads"
     DRR = "drr"
     PRICE = "price"
+    COINVEST = "coinvest"
 
 
 class WarehouseGroup(StrEnum):
@@ -2941,9 +2953,8 @@ JOB_SCHEDULE_RULES: Final = (
     ),
     JobScheduleRule(
         name=JOBS.ozon_storage.name,
-        kind=ScheduleKind.WEEKLY,
+        kind=ScheduleKind.DAILY,
         hours=(OZON_STORAGE.run_hour_msk,),
-        weekdays=(OZON_STORAGE.run_weekday_msk,),
     ),
     JobScheduleRule(
         name=JOBS.ozon_prices_close.name, kind=ScheduleKind.DAILY, hours=(OZON_PRICES.close_hour_msk,)

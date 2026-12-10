@@ -1,18 +1,23 @@
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 
-from app.core.constants import OZON_SCENARIO, OzonScenarioBasis, OzonScenarioField
+from app.core.constants import OZON_SCENARIO, OzonAdvertisingBasis, OzonScenarioBasis, OzonScenarioField
 from app.dto.ozon_calculator import OzonCalculatorRequest, OzonCalculatorValues
 from app.dto.ozon_margin import OzonMarginInputs
 from app.economics.ozon_new_product_costs import estimate_logistics
 from app.ozon.drr import advertising_drr, expected_turnover
-from app.ozon.margin_normalizer import advertising_per_unit, unit_margin
+from app.ozon.margin_normalizer import advertising_per_unit, expected_order_units, unit_margin
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class CalculationPair:
     percent: Decimal | None
     amount: Decimal | None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class AdvertisingCosts(CalculationPair):
+    per_unit: Decimal | None
 
 
 def rounded(value: Decimal | None, *, percent: bool = False) -> Decimal | None:
@@ -64,6 +69,32 @@ def advertising(
     )
 
 
+def advertising_costs(
+    values: OzonCalculatorValues,
+    *,
+    drr: Decimal | None,
+    spend: Decimal | None,
+    per_unit: Decimal | None,
+    basis: OzonAdvertisingBasis,
+) -> AdvertisingCosts:
+    week = values.advertising_week
+    units = week.net_order_units if week is not None else values.orders_count
+    if basis == OzonAdvertisingBasis.PER_UNIT:
+        expected = expected_order_units(units, values.buyout_percent)
+        amount = rounded(per_unit * expected) if per_unit is not None and expected is not None else None
+        return AdvertisingCosts(
+            per_unit=per_unit,
+            amount=amount,
+            percent=rounded(advertising_drr(amount, values.turnover, values.buyout_percent), percent=True),
+        )
+    pair = advertising(values.turnover, values.buyout_percent, drr, spend, OzonScenarioBasis(basis.value))
+    return AdvertisingCosts(
+        percent=pair.percent,
+        amount=pair.amount,
+        per_unit=advertising_per_unit(pair.amount, units, values.buyout_percent),
+    )
+
+
 def recalculate(values: OzonCalculatorValues) -> OzonCalculatorValues:
     new_costs = values.new_product_costs
     logistics = (
@@ -103,11 +134,19 @@ def recalculate(values: OzonCalculatorValues) -> OzonCalculatorValues:
     unallocated = pair(
         values.seller_price, values.unallocated_percent, values.unallocated_amount, values.unallocated_basis
     )
-    clicks = advertising(
-        values.turnover, values.buyout_percent, values.click_drr, values.click_spend, values.click_basis
+    clicks = advertising_costs(
+        values,
+        drr=values.click_drr,
+        spend=values.click_spend,
+        per_unit=values.click_per_unit,
+        basis=values.click_basis,
     )
-    orders = advertising(
-        values.turnover, values.buyout_percent, values.order_drr, values.order_spend, values.order_basis
+    orders = advertising_costs(
+        values,
+        drr=values.order_drr,
+        spend=values.order_spend,
+        per_unit=values.order_per_unit,
+        basis=values.order_basis,
     )
     if values.vat_basis == OzonScenarioBasis.PERCENT:
         vat_amount = (
@@ -155,8 +194,10 @@ def recalculate(values: OzonCalculatorValues) -> OzonCalculatorValues:
             "usn_percent": usn.percent,
             "usn_amount": usn.amount,
             "click_drr": clicks.percent,
+            "click_per_unit": clicks.per_unit,
             "click_spend": clicks.amount,
             "order_drr": orders.percent,
+            "order_per_unit": orders.per_unit,
             "order_spend": orders.amount,
             "other_spend": other_spend,
             "other_drr": other_drr,
@@ -238,26 +279,28 @@ def calculate(request: OzonCalculatorRequest) -> OzonCalculatorValues:
         if edit.field in (
             OzonScenarioField.BUYOUT,
             OzonScenarioField.CLICK_DRR,
+            OzonScenarioField.CLICK_PER_UNIT,
             OzonScenarioField.CLICK_SPEND,
             OzonScenarioField.ORDER_DRR,
+            OzonScenarioField.ORDER_PER_UNIT,
             OzonScenarioField.ORDER_SPEND,
             OzonScenarioField.OTHER_SPEND,
         ):
             changes["total_drr_manual"] = False
             changes["advertising_manual"] = False
         match edit.field:
-            case OzonScenarioField.CLICK_DRR | OzonScenarioField.CLICK_SPEND:
-                changes["click_basis"] = (
-                    OzonScenarioBasis.PERCENT
-                    if edit.field == OzonScenarioField.CLICK_DRR
-                    else OzonScenarioBasis.AMOUNT
-                )
-            case OzonScenarioField.ORDER_DRR | OzonScenarioField.ORDER_SPEND:
-                changes["order_basis"] = (
-                    OzonScenarioBasis.PERCENT
-                    if edit.field == OzonScenarioField.ORDER_DRR
-                    else OzonScenarioBasis.AMOUNT
-                )
+            case OzonScenarioField.CLICK_DRR:
+                changes["click_basis"] = OzonAdvertisingBasis.PERCENT
+            case OzonScenarioField.CLICK_PER_UNIT:
+                changes["click_basis"] = OzonAdvertisingBasis.PER_UNIT
+            case OzonScenarioField.CLICK_SPEND:
+                changes["click_basis"] = OzonAdvertisingBasis.AMOUNT
+            case OzonScenarioField.ORDER_DRR:
+                changes["order_basis"] = OzonAdvertisingBasis.PERCENT
+            case OzonScenarioField.ORDER_PER_UNIT:
+                changes["order_basis"] = OzonAdvertisingBasis.PER_UNIT
+            case OzonScenarioField.ORDER_SPEND:
+                changes["order_basis"] = OzonAdvertisingBasis.AMOUNT
             case OzonScenarioField.ACQUIRING_PERCENT | OzonScenarioField.ACQUIRING_AMOUNT:
                 changes["acquiring_basis"] = (
                     OzonScenarioBasis.PERCENT

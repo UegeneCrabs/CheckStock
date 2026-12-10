@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 
 interface Props {
   values: string[]
@@ -21,25 +21,12 @@ export function CommentFilter({values, selection, disabled, onApply, onSort}: Pr
   const search = query.trim().toLocaleLowerCase('ru')
   const shown = values.filter((value) => display(value).toLocaleLowerCase('ru').includes(search))
 
-  useEffect(() => {
-    if (!open) return
-    function hideOnScroll(event: Event) {
-      const menu = popover.current
-      if (menu?.matches(':popover-open') && !(event.target instanceof Node && menu.contains(event.target))) {
-        menu.hidePopover()
-      }
+  useLayoutEffect(() => {
+    const menu = popover.current
+    if (open && trigger.current && menu) {
+      return window.OzonTableLayout.anchorFilter(trigger.current, menu, () => menu.hidePopover())
     }
-    window.addEventListener('scroll', hideOnScroll, true)
-    return () => window.removeEventListener('scroll', hideOnScroll, true)
   }, [open])
-
-  function position(menu: HTMLDivElement, button: HTMLButtonElement) {
-    const anchor = button.getBoundingClientRect()
-    const {width, height} = menu.getBoundingClientRect()
-    menu.style.left = Math.max(8, Math.min(anchor.left, window.innerWidth - width - 8)) + 'px'
-    menu.style.top = (anchor.bottom + height + 14 > window.innerHeight
-      ? Math.max(8, anchor.top - height - 6) : anchor.bottom + 6) + 'px'
-  }
 
   function close() {
     popover.current?.hidePopover()
@@ -64,11 +51,7 @@ export function CommentFilter({values, selection, disabled, onApply, onSort}: Pr
       </svg>
     </button>
     <div id={id} ref={popover} popover="auto" className="tf-popover open ozon-comment-filter" role="dialog" aria-label={label}
-      onToggle={(event) => {
-        const isOpen = event.currentTarget.matches(':popover-open')
-        setOpen(isOpen)
-        if (isOpen && trigger.current) position(event.currentTarget, trigger.current)
-      }}>
+      onToggle={(event) => setOpen(event.currentTarget.matches(':popover-open'))}>
       <div className="tf-sort">
         <button type="button" className="tf-sort-btn" onClick={() => sort(1)}>Сортировать А → Я</button>
         <button type="button" className="tf-sort-btn" onClick={() => sort(-1)}>Сортировать Я → А</button>

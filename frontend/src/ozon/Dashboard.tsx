@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { FormEvent } from 'react'
 import { useSearchParams } from 'react-router'
 import { useSession } from '../auth/session'
@@ -6,7 +7,7 @@ import { commentsUrl, ozon, productKey, request, write } from './api'
 import type { Comment, Context, DashboardMetrics, Product, ReportPublication } from './api'
 import { cancelResource, updateResource, useOzon, useResource } from './store'
 import { groups, matchingRows, tableRows, totals } from './table'
-import type { Cell } from './table'
+import type { Cell, Column } from './table'
 import { Copy, Failure, Photo, Shimmer } from './ui'
 import { format, readPreference, reason, savePreference } from './format'
 import { ProductDrawer } from './ProductDrawer'
@@ -24,6 +25,14 @@ const statusOptions = [
 const namespace = 'checkstock.unit-economics-ozon'
 const groupOrder = groups.map((group) => group.key)
 interface Preferences { order: string[]; hidden: string[]; widths: Record<number, number> }
+declare global {
+  interface Window {
+    OzonTableLayout: {
+      anchorFilter(button: HTMLButtonElement, menu: HTMLElement, close: () => void): () => void
+      resizedColumnUnits(heading: HTMLTableCellElement, totalUnits: number, pixels: number): number
+    }
+  }
+}
 const defaultPreferences: Preferences = {order: groupOrder, hidden: [], widths: {}}
 
 function preferences(key: string): Preferences {
@@ -69,7 +78,7 @@ function CommentField({product, text}: {product: Product; text: string}) {
 function Value({cell, suffix}: {cell?: Cell; suffix?: string}) {
   return <strong className={cell?.partial ? 'ue1c-coverage-value is-partial' : undefined}
     title={cell?.title}>
-    {cell?.prefix}{format(cell?.value, suffix)}
+    {cell?.prefix}{format(cell?.value, suffix).replace(/[\u00a0\u202f](?=\d)/g, ' ')}
     {cell?.partial && cell.value != null && <small className="ozon-partial" aria-label="Неполные данные"> *</small>}
   </strong>
 }
@@ -110,7 +119,9 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
   const [columnPrefs, setColumnPrefs] = useState(() => preferences(preferenceKey))
   const visible = columnPrefs.order.filter((key) => key === 'product' || !columnPrefs.hidden.includes(key))
     .flatMap((key) => groups.filter((group) => group.key === key))
-  const visibleColumns = visible.flatMap((group) => group.columns)
+  const visibleColumns = visible.flatMap((group) => group.columns.map((column) => ({...column, groupKey: group.key})))
+  const tableUnits = visibleColumns.reduce((sum, column) => sum + (columnPrefs.widths[column.id] ?? column.width), 0)
+  const minTableWidth = `calc(var(--ozon-column-unit, 1px) * ${tableUnits})`
   const rows = useMemo(() => {
     const byProduct = new Map(metrics.data?.products.map((product) => [productKey(product), product]))
     const byComment = new Map(comments.data?.comments.map((comment) => [productKey(comment), comment.text]))
@@ -138,6 +149,14 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
   const shownVersion = publication?.version
   const [availableUpdate, setAvailableUpdate] = useState<{path: string; shown: string} | null>(null)
   const updateAvailable = availableUpdate?.path === metricsPath && availableUpdate.shown === shownVersion
+  const [publicationHeader, setPublicationHeader] = useState<HTMLElement | null>(null)
+  useEffect(() => {
+    const laptop = window.matchMedia('(min-width: 761px) and (max-width: 1600px)')
+    const placePublication = () => setPublicationHeader(laptop.matches ? document.getElementById('app-header') : null)
+    placePublication()
+    laptop.addEventListener('change', placePublication)
+    return () => laptop.removeEventListener('change', placePublication)
+  }, [])
   useEffect(() => {
     if (!shownVersion) return
     const controller = new AbortController()
@@ -200,12 +219,15 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
   }
 
   function resize(id: number, value: number) {
-    const width = Math.max(55, Math.min(600, value))
+    const width = Math.max(55, Math.min(600, Math.round(value)))
     saveColumns({...columnPrefs, widths: {...columnPrefs.widths, [id]: width}})
   }
 
-  function columnHeading(column: typeof visibleColumns[number], groupKey?: string) {
-    const width = columnPrefs.widths[column.id] ?? column.width
+  function columnHeading(column: Column, groupKey?: string) {
+    function resizeBy(handle: HTMLButtonElement, pixels: number) {
+      const heading = handle.closest('th')
+      if (heading) resize(column.id, window.OzonTableLayout.resizedColumnUnits(heading, tableUnits, heading.getBoundingClientRect().width + pixels))
+    }
     const enabled = column.id === 0 || (column.id === 1 ? !!comments.data : !!metrics.data)
     return <th key={column.id} scope="col" rowSpan={groupKey ? 2 : undefined} data-column-group={groupKey} aria-sort={sort.id === column.id ? sort.direction === 1 ? 'ascending' : 'descending' : undefined}>
       <button type="button" disabled={!enabled} className="ozon-sort" onClick={() => setSort({id: column.id, direction: sort.id === column.id ? -sort.direction : column.read ? -1 : 1})}>
@@ -222,16 +244,29 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
       <button type="button" className="ue1c-column-resize" aria-label={'Изменить ширину · ' + column.label}
         onKeyDown={(event) => {
           if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-            event.preventDefault(); resize(column.id, width + (event.key === 'ArrowLeft' ? -10 : 10))
+            event.preventDefault(); resizeBy(event.currentTarget, event.key === 'ArrowLeft' ? -10 : 10)
           }
         }}
         onPointerDown={(event) => {event.currentTarget.setPointerCapture(event.pointerId); resizeStart.current = event.clientX}}
-        onPointerUp={(event) => resize(column.id, width + event.clientX - resizeStart.current)} />
+        onPointerUp={(event) => resizeBy(event.currentTarget, event.clientX - resizeStart.current)} />
     </th>
   }
 
   const periodLabel = custom ? [metrics.data?.period_from, metrics.data?.period_to].filter(Boolean).join(' — ')
     : 'за ' + (metrics.data?.period_days ?? currentQuery.get('period_days') ?? 7) + ' дней'
+
+  const publicationNotice = publication && publishedAt && <div className="ue1c-report-publication">
+    <time dateTime={publication.published_at}>Таблица сформирована {publishedAt.toLocaleDateString('ru-RU', {
+      timeZone: 'Europe/Moscow',
+    })} в {publishedAt.toLocaleTimeString('ru-RU', {
+      timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit',
+    })} МСК</time>
+    {updateAvailable && <>
+      <span role="status">Доступно обновление</span>
+      <button type="button" className="ue1c-ghost-button" disabled={metrics.loading}
+        onClick={() => {void metrics.retry()}}>Обновить таблицу</button>
+    </>}
+  </div>
 
   return <section className={'ue1c-page is-ozon-preview has-totals' + (selected ? ' has-detail' : '')}
     aria-label="Юнит-экономика Ozon">
@@ -293,26 +328,15 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
             </div>)}
         </div>}
       </div>
-      {publication && publishedAt && <div className="ue1c-report-publication">
-        <time dateTime={publication.published_at}>Таблица сформирована {publishedAt.toLocaleDateString('ru-RU', {
-          timeZone: 'Europe/Moscow',
-        })} в {publishedAt.toLocaleTimeString('ru-RU', {
-          timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit',
-        })} МСК</time>
-        {updateAvailable && <>
-          <span role="status">Доступно обновление</span>
-          <button type="button" className="ue1c-ghost-button" disabled={metrics.loading}
-            onClick={() => {void metrics.retry()}}>Обновить таблицу</button>
-        </>}
-      </div>}
+      {publicationHeader && publicationNotice ? createPortal(publicationNotice, publicationHeader) : publicationNotice}
     </div>
     {[catalog, metrics, comments].map((resource, index) => resource.error && (index !== 0 || !metrics.data) &&
       <Failure key={index} error={new Error(['Каталог', 'Показатели', 'Комментарии'][index] + ' · ' + resource.error.message)} retry={resource.retry} />)}
     <section className="ue1c-table-card" aria-label="Таблица товаров">
       <div className="ue1c-table-wrap">
-        <table className="data-table ue1c-redesign-table" style={{width: visibleColumns.reduce((total, column) => total + (columnPrefs.widths[column.id] ?? column.width), 0)}}>
+        <table className="data-table ue1c-redesign-table" style={{minWidth: minTableWidth}}>
           <colgroup>{visible.flatMap((group) => group.columns.map((column) => <col key={column.id} data-column-group={group.key}
-            style={{width: columnPrefs.widths[column.id] ?? column.width}} />))}</colgroup>
+            style={{width: `calc(var(--ozon-column-unit, 1px) * ${columnPrefs.widths[column.id] ?? column.width})`}} />))}</colgroup>
           <thead>
             <tr className="ue1c-group-row">{visible.map((group) => group.columns.length === 1
               ? columnHeading(group.columns[0], group.key)
@@ -321,7 +345,7 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
             </th>)}</tr>
             <tr className="ue1c-subhead-row">{visible.filter((group) => group.columns.length > 1)
               .flatMap((group) => group.columns.map((column) => columnHeading(column)))}</tr>
-            <tr className="ue1c-totals-row">{visibleColumns.map((column) => <th key={column.id} data-column-group={column.id === 0 ? 'product' : undefined}
+            <tr className="ue1c-totals-row">{visibleColumns.map((column) => <th key={column.id} data-column-group={column.groupKey}
               title="Все товары по текущим фильтрам, включая другие страницы.">
               {column.id === 0 ? 'Итого · ' + filtered.length : column.read && (metrics.loading && !metrics.data
                 ? <Shimmer label="Загружаем итоги" /> : <Value cell={summary[column.id]} suffix={column.suffix} />)}
@@ -333,16 +357,20 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
             {items.map(({product, metrics: metric, comment}) => <tr key={productKey(product)}
               className={selected?.id === product.id ? 'is-selected' : undefined}>
               {visibleColumns.map((column) => {
-                if (column.id === 0) return <td key={column.id}><div className="ue1c-product">
-                  <Photo src={product.image_url} name={product.name} className="ue1c-product-thumb" />
-                  <div><button className="ue1c-product-name" type="button" onClick={() => setSelected(productKey(product))}
-                    title={metric?.data_issues.map((item) => item.detail || reason(item.code)).join('\n') || undefined}>{product.name}</button>
-                    <div className="ue1c-product-meta"><Copy text={product.article} label="Скопировать артикул" prefix="Арт. " />
-                      {product.barcode && <Copy text={product.barcode} label="Скопировать баркод" />}
-                      <span>{product.store_name}</span>{metric && <><span>★ {format(metric.rating)}</span><span>{format(metric.reviews_count)} отзывов</span></>}
+                if (column.id === 0) {
+                  const facts = metric ? `${product.store_name} ★ ${format(metric.rating)} ${format(metric.reviews_count)} отзывов` : product.store_name
+                  return <td key={column.id}><div className="ue1c-product">
+                    <Photo src={product.image_url} name={product.name} className="ue1c-product-thumb" />
+                    <div><button className="ue1c-product-name" type="button" onClick={() => setSelected(productKey(product))}
+                      title={metric?.data_issues.map((item) => item.detail || reason(item.code)).join('\n') || undefined}>{product.name}</button>
+                      <div className="ue1c-product-meta">
+                        <span className="ue1c-product-ids"><Copy text={product.article} label="Скопировать артикул" prefix="Арт." />
+                          {product.barcode && <Copy text={product.barcode} label="Скопировать баркод" prefix="Баркод" />}</span>
+                        <span className="ue1c-product-facts" title={facts}>{facts}</span>
+                      </div>
                     </div>
-                  </div>
-                </div></td>
+                  </div></td>
+                }
                 if (column.id === 1) return <td key={column.id} className="ue1c-col-comments">{comments.data
                   ? <CommentField product={product} text={comment} /> : comments.loading ? <Shimmer label="Загружаем комментарий" /> : '—'}</td>
                 const cell = metric && column.read?.(metric)
@@ -352,7 +380,7 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
                     <small>{metric?.sales_days == null ? 'нет данных' : format(metric.sales_days, ' дн.')}</small>
                   </>}
                 </td>
-                return <td key={column.id} className={'ue1c-num' + (cell?.partial ? ' ue1c-partial-cell' : '') + ([2, 3, 5, 6].includes(column.id) && Number(cell?.value) < 0 ? ' ue1c-roi-negative' : '')}>
+                return <td key={column.id} data-column-group={column.groupKey} data-value-column={column.id} className={'ue1c-num' + (cell?.partial ? ' ue1c-partial-cell' : '') + ([2, 3, 5, 6].includes(column.id) && Number(cell?.value) < 0 ? ' ue1c-roi-negative' : '')}>
                   {metrics.loading && !metrics.data ? <Shimmer label="Загружаем показатель" /> : <Value cell={cell} suffix={column.suffix} />}
                 </td>
               })}

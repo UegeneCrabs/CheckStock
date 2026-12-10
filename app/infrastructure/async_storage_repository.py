@@ -1,18 +1,21 @@
-from datetime import UTC, date, datetime
+from collections.abc import Mapping
+from datetime import UTC, date, datetime, time
 
-from sqlalchemy import func, select
-from sqlalchemy.engine import Row, ScalarResult
+from sqlalchemy import select
+from sqlalchemy.engine import ScalarResult
 
-from app.core.constants import Marketplace
+from app.core.constants import TIME, Marketplace
 from app.dto.ozon_storage import StorageReportTicket, StorageSnapshot, StorageStoreData, StorageStoreSnapshot
 from app.infrastructure.async_database import AsyncDatabase, table_for, upsert
 from app.infrastructure.orm import StockItemRecord
+from app.infrastructure.ozon_cabinet_repository import OzonCabinetRepository
 from app.infrastructure.ozon_product_scope import OzonProductKeys, product_key_filters
 from app.infrastructure.ozon_storage_orm import (
     OzonStorageDailyRecord,
     OzonStorageReportRecord,
     OzonStorageRunRecord,
 )
+from app.ozon.cabinet_normalizer import OzonCabinetParameters
 
 
 class AsyncStorageRepository:
@@ -159,29 +162,33 @@ class AsyncStorageRepository:
             return tuple(StorageSnapshot.model_validate_json(row) for row in rows)
 
     async def latest(
-        self, stores: tuple[str, ...], day: date, *, articles: OzonProductKeys | None = None
+        self,
+        stores: tuple[str, ...],
+        day: date,
+        cabinets: Mapping[str, OzonCabinetParameters] | None = None,
+        *,
+        articles: OzonProductKeys | None = None,
     ) -> tuple[StorageStoreData, ...]:
         if not stores:
             return ()
+        if cabinets is None:
+            now = datetime.combine(day, time.max, TIME.moscow_timezone)
+            cabinets = await OzonCabinetRepository(self.database).parameters(stores, day, now)
         table = table_for(OzonStorageDailyRecord)
         runs = table_for(OzonStorageRunRecord)
         async with self.database.transaction() as connection:
-            latest = (
-                select(runs.c.store_slug, func.max(runs.c.day).label("day"))
+            statement = (
+                select(table.c.payload)
+                .join(runs, (runs.c.store_slug == table.c.store_slug) & (runs.c.day == table.c.day))
                 .where(
-                    runs.c.store_slug.in_(stores),
-                    runs.c.day <= day.isoformat(),
+                    table.c.store_slug.in_(stores),
+                    table.c.day == day.isoformat(),
                     runs.c.completed_at.is_not(None),
                 )
-                .group_by(runs.c.store_slug)
-                .subquery()
             )
-            statement = select(table.c.store_slug, table.c.payload).join(
-                latest, (table.c.store_slug == latest.c.store_slug) & (table.c.day == latest.c.day)
-            )
-            payloads: list[Row[*tuple[object, ...]]] = []
+            payloads: list[str] = []
             for predicates in product_key_filters(table.c.store_slug, table.c.article, articles):
-                payloads.extend(await connection.execute(statement.where(*predicates)))
+                payloads.extend(await connection.scalars(statement.where(*predicates)))
             attempts = {
                 row.store_slug: row
                 for row in await connection.execute(
@@ -189,8 +196,11 @@ class AsyncStorageRepository:
                 )
             }
         products: dict[str, list[StorageSnapshot]] = {store: [] for store in stores}
-        for row in payloads:
-            products[row.store_slug].append(StorageSnapshot.model_validate_json(row.payload))
+        for payload in payloads:
+            snapshot = StorageSnapshot.model_validate_json(payload)
+            products[snapshot.store_slug].append(
+                snapshot.with_cost_basis(cabinets[snapshot.store_slug].cost_basis(snapshot.article))
+            )
         return tuple(
             StorageStoreData(
                 store_slug=store,

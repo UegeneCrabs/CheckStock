@@ -9,6 +9,8 @@ window.OzonCalculatorHelpContent = (() => {
     const rub = value => n(value) + ' ₽';
     const pct = value => n(value) + '%';
     const lines = (...values) => values.filter(Boolean).join('\n');
+    const orderBasis = '((заказано FBO − отменено FBO) × процент выкупа / 100)';
+    const orderCost = (expenses, basis, value) => rub(expenses) + ' / ((' + n(basis?.ordered) + ' − ' + n(basis?.cancelled) + ') × ' + n(basis?.buyout_percent) + ' / 100) = ' + rub(value);
     const priceNames = { base_price: 'Предельная цена без акций', seller_price: 'Цена с учётом акции', black_price: 'Цена с СПП', green_price: 'Цена с Кошельком' };
     const priceKeys = Object.keys(priceNames);
     const discountKeys = ['action_discount_percent', 'spp_percent', 'wallet_percent'];
@@ -85,7 +87,9 @@ window.OzonCalculatorHelpContent = (() => {
     function calculator(session, key, title) {
         const v = session.values, p = session.product;
         const prefix = key.split('_')[0];
-        const modified = key === 'total_drr' ? Boolean(v.total_drr_manual) : key === 'advertising_amount' ? Boolean(v.advertising_manual || v.total_drr_manual) : session.modified.has(key) || session.modified.has(prefix + '_percent') || session.modified.has(prefix + '_amount') || ['click', 'order'].includes(prefix) && (session.modified.has(prefix + '_drr') || session.modified.has(prefix + '_spend'));
+        const adModified = ['click', 'order'].includes(prefix) &&
+            ['drr', 'spend', 'per_unit'].some(field => session.modified.has(prefix + '_' + field));
+        const modified = key === 'total_drr' ? Boolean(v.total_drr_manual) : key === 'advertising_amount' ? Boolean(v.advertising_manual || v.total_drr_manual) : session.modified.has(key) || session.modified.has(prefix + '_percent') || session.modified.has(prefix + '_amount') || adModified;
         const d = { title, formula: '', calculation: '', source: '', dates: '', note: '' };
         let missingReason = missing;
         const value = ['margin', 'margin_percent', 'roi'].includes(key) ? v.result?.[key] : v[key];
@@ -159,14 +163,14 @@ window.OzonCalculatorHelpContent = (() => {
             const source = p.storage || {}, s = source.snapshot;
             const estimate = v.new_product_costs?.storage;
             if (estimate) {
-                d.formula = 'Расходы на хранение магазина / (продажи FBO − возвраты FBO магазина).';
-                d.calculation = rub(estimate.expenses) + ' / ' + n(estimate.retained_units) + ' = ' + rub(value);
+                d.formula = 'Расходы на хранение магазина / сумму ожидаемых выкупов по его товарам.';
+                d.calculation = rub(estimate.expenses) + ' / ' + n(estimate.expected_units) + ' = ' + rub(value);
                 d.source = 'Оценка хранения новинки по полному снимку размещения её магазина.';
                 d.dates = period(estimate.period.start, estimate.period.end);
             } else {
-                d.formula = 'Расходы хранения / (продажи FBO − возвраты FBO).';
-                d.calculation = rub(s?.expenses) + ' / (' + n(s?.sold_units) + ' − ' + n(s?.returned_units) + ') = ' + rub(value);
-                d.source = lines('Ozon: отчёт размещения /v1/report/placement/by-products/create; продажи и возвраты из /v1/finance/accrual/by-day.', state(source), state(s), s?.state === 'insufficient' && 'Нет положительного количества выкупленных единиц.');
+                d.formula = 'Расходы хранения / ' + orderBasis + '.';
+                d.calculation = orderCost(s?.expenses, s?.cost_basis, value);
+                d.source = lines('Расходы из отчёта Ozon о размещении. Заказы и все отмены FBO в штуках, процент выкупа из карточки товара.', state(source), state(s), s?.state === 'insufficient' && 'Недостаточно данных для положительного количества ожидаемых выкупов.');
                 d.dates = lines(period(s?.period.start, s?.period.end), '30 завершённых дней без сегодня.', stamp('Снимок хранения', s?.observed_at));
             }
             if (modified && (!estimate || v.storage_manual)) d.calculation = 'Задано на одну штуку: ' + rub(value);
@@ -188,13 +192,21 @@ window.OzonCalculatorHelpContent = (() => {
             if (key === 'roi') d.note = lines(d.note, 'Введите ROI, чтобы подобрать цену с текущими расходами и скидками. Сервер пересчитает связанные цены и тариф комиссии Ozon. Фактический ROI не ниже заданного; округление цены и смена тарифа комиссии могут дать превышение. Следующая правка расходов пересчитывает ROI обычным способом.');
             else d.note = lines(d.note, 'Введите чистую прибыль в рублях или процентах, чтобы подобрать связанные цены с текущими расходами и скидками. Допустимы отрицательные значения. Подбор выполняется по последнему изменённому полю: сумма прибыли, процент прибыли или ROI. Фактический результат не ниже заданного; округление и смена тарифа комиссии могут дать превышение.');
         } else {
-            const spend = '(' + rub(v.click_spend) + ' + ' + rub(v.order_spend) + ')';
             if (key === 'total_drr') {
-                d.formula = '(Расходы за клики + за заказы) / (ТО заказов без отмен до доставки × выкуп (%) / 100) × 100%.';
+                const spend = '(' + rub(v.click_spend) + ' + ' + rub(v.order_spend) + ' + ' + rub(v.other_spend) + ')';
+                d.formula = '(Расходы за клики + за заказы + прочая реклама) / (ТО заказов без отмен до доставки × выкуп (%) / 100) × 100%.';
                 d.calculation = spend + ' / (' + rub(v.turnover) + ' × ' + n(v.buyout_percent) + ' / 100) × 100 = ' + pct(value);
-            } else if (key === 'other_spend') {
-                d.formula = 'Сумма известных расходов прочих видов рекламы, распределённых на товар.';
-                d.calculation = v.other_breakdown ? (v.other_breakdown.filter(item => item.amount != null).map(item => rub(item.amount)).join(' + ') || '0 ₽') + ' = ' + rub(value) : 'Общая сумма без разбивки: ' + rub(value);
+            } else if (['click', 'order'].includes(prefix) &&
+                (key.endsWith('_per_unit') || key.endsWith('_spend') && v[prefix + '_basis'] === 'per_unit')) {
+                const units = n(v.advertising_week ? v.advertising_week.net_order_units : v.orders_count) + ' × ' + n(v.buyout_percent) + ' / 100';
+                const channel = prefix === 'click' ? 'Расходы за клики' : 'Расходы за заказы';
+                if (key.endsWith('_per_unit')) {
+                    d.formula = channel + ' / ((заказано за неделю − все отменённые штуки) × выкуп / 100).';
+                    d.calculation = rub(v[prefix + '_spend']) + ' / (' + units + ') = ' + rub(value);
+                } else {
+                    d.formula = channel + ' на штуку × (заказано за неделю − все отменённые штуки) × выкуп / 100.';
+                    d.calculation = rub(v[prefix + '_per_unit']) + ' × (' + units + ') = ' + rub(value);
+                }
             } else {
                 const rateBasis = v[prefix + '_basis'] === 'percent';
                 d.formula = rateBasis ? 'Расходы = ДРР (%) / 100 × ТО заказов без отмен до доставки × выкуп (%) / 100.' : 'ДРР (%) = расходы / (ТО заказов без отмен до доставки × выкуп (%) / 100) × 100.';
@@ -221,6 +233,14 @@ window.OzonCalculatorHelpContent = (() => {
         if (session.settingsError) d.note = lines(d.note, session.settingsError);
         const status = session.error || (session.invalid.size ? 'Проверьте введённые значения.' : session.pending || session.pricePending || !session.initialized ? 'Пересчитываем…' : '');
         return finish(d, value, status, modified || key === 'advertising_amount' && v.advertising_manual, missingReason);
+    }
+
+    function adCosts(session, channel, title) {
+        const drr = calculator(session, channel + '_drr', title);
+        const unit = calculator(session, channel + '_per_unit', title);
+        return { ...drr, formula: lines(drr.formula, unit.formula),
+            calculation: drr.calculation === unit.calculation ? drr.calculation
+                : lines(drr.calculation, unit.calculation, 'Всего за неделю — ' + rub(session.values[channel + '_spend']) + '.') };
     }
 
     function prices(product, session, key, title) {
@@ -302,8 +322,8 @@ window.OzonCalculatorHelpContent = (() => {
             d.calculation = pct(value);
             d.note = 'Общий выкуп товара по FBO и FBS за 30 завершённых дней.';
         } else if (key === 'actual' || key === 'total' && !Object.keys(c).length) {
-            d.formula = 'Все учтённые расходы доставки / (получено − возвращено).';
-            d.calculation = rub(s?.total_expenses) + ' / (' + n(s?.received_units) + ' − ' + n(s?.returned_units) + ') = ' + rub(value);
+            d.formula = 'Все учтённые расходы доставки / ' + orderBasis + '.';
+            d.calculation = orderCost(s?.total_expenses, s?.cost_basis, value);
             d.note = 'Учитываются начисления внутри окна по отправлениям этого окна. Поздние начисления и более старые отправления могут не входить в снимок.';
         } else if (key === 'total' || key === 'modeled') {
             const v = key === 'modeled' ? s?.inputs || {} : { ...inputs, ...c };
@@ -364,5 +384,5 @@ window.OzonCalculatorHelpContent = (() => {
         }, value, value == null ? session.helpMessage : '', manual);
     }
 
-    return { calculator, prices, category, logistics };
+    return { calculator, adCosts, prices, category, logistics };
 })();

@@ -139,6 +139,8 @@ class TurnoverTests(unittest.IsolatedAsyncioTestCase):
                     early_cancelled_amount=Decimal("10.25") if stage == "before" else Decimal(0),
                     unknown_cancelled_amount=Decimal("10.25") if stage is None else None,
                     fbs_ordered=2 if scheme == "fbs" else 0,
+                    fbo_ordered=2 if scheme == "fbo" else 0,
+                    fbo_cancelled=1 if scheme == "fbo" else 0,
                 ),
             )
             self.assertIsInstance(row.amount, Decimal)

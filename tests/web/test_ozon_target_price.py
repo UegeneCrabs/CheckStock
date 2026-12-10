@@ -257,6 +257,19 @@ class TargetPriceTests(unittest.IsolatedAsyncioTestCase):
         [log_store] = await logistics.latest((store,), self.today)
         [stock_store] = await storage.latest((store,), self.today)
         [stored] = stock_store.products
+        cabinet = OzonCabinetRepository(self.db)
+        [buyout] = await cabinet.buyouts((store,), self.today)
+        [one] = buyout.products
+        await cabinet.save_buyout(
+            buyout.model_copy(
+                update={
+                    "products": (
+                        one.model_copy(update={"fbo_cancelled": 10}),
+                        one.model_copy(update={"article": "neighbor", "fbo_ordered": 25, "fbo_cancelled": 5}),
+                    )
+                }
+            )
+        )
         requested = stored.model_copy(update={"per_unit": None, "retained_units": 0, "expenses": Decimal(0)})
         neighbor = stored.model_copy(
             update={"article": "neighbor", "retained_units": 11, "expenses": Decimal("12.34")}
@@ -319,7 +332,7 @@ class TargetPriceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(fresh.attempted_at)
         self.assertTrue(product.is_new)
         self.assertIsNone(product.storage.snapshot.per_unit)
-        self.assertEqual(product.new_product_costs.storage.retained_units, 11)
+        self.assertEqual(product.new_product_costs.storage.expected_units, 16)
         self.assertEqual(product.new_product_costs.storage.expenses, Decimal("12.34"))
         self.assertIsNone(partial.new_product_costs.storage if partial.new_product_costs else None)
 

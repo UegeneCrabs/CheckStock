@@ -17,7 +17,7 @@ def _money(value: Decimal | None) -> Decimal | None:
     )
 
 
-def _discount(price: Decimal | None, discounted: Decimal | None) -> Decimal | None:
+def discount_percent(price: Decimal | None, discounted: Decimal | None) -> Decimal | None:
     if price is None or discounted is None or price <= 0:
         return None
     return ((1 - discounted / price) * OZON_COMMISSIONS.max_percent).quantize(
@@ -103,9 +103,9 @@ def calculate(request: OzonPriceCalculationRequest) -> OzonPriceCalculation:
     if request.initialize:
         values = values.model_copy(
             update={
-                "action_discount_percent": _discount(values.base_price, values.seller_price),
-                "spp_percent": _discount(values.seller_price, values.black_price),
-                "wallet_percent": _discount(values.black_price, values.green_price),
+                "action_discount_percent": discount_percent(values.base_price, values.seller_price),
+                "spp_percent": discount_percent(values.seller_price, values.black_price),
+                "wallet_percent": discount_percent(values.black_price, values.green_price),
             }
         )
         values = _commission(values, OzonCommissionInput.PERCENT)

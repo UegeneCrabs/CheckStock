@@ -1,9 +1,9 @@
 from datetime import timedelta
 
-from app.core.constants import AdvertisingSource
+from app.core.constants import OZON_CABINET, AdvertisingSource, OzonBuyoutState
 from app.dto.orders import OzonOrderDayState
 from app.dto.ozon_advertising import AdvertisingFact, AdvertisingPeriod, AdvertisingSnapshot
-from app.dto.ozon_cabinet import OzonCabinetValues
+from app.dto.ozon_cabinet import OzonBuyoutProduct, OzonBuyoutSnapshot, OzonCabinetValues
 from app.dto.ozon_commissions import FboCommissionValue
 from app.dto.ozon_logistics import LogisticsPeriod, LogisticsSnapshot, LogisticsStoreSnapshot
 from app.dto.ozon_prices import PriceValues
@@ -20,6 +20,7 @@ from app.infrastructure.orm import (
     UnitEconomics1CSourceValueRecord,
 )
 from app.infrastructure.ozon_cabinet_orm import OzonCabinetRecord
+from app.infrastructure.ozon_cabinet_repository import OzonCabinetRepository
 from app.infrastructure.ozon_commissions_orm import OzonFboCommissionCurrentRecord
 from app.infrastructure.ozon_prices_orm import OzonPriceCurrentRecord
 
@@ -143,6 +144,22 @@ async def seed(database, today, now):
                 )
             )
         logistics_period = LogisticsPeriod.for_day(today)
+        await OzonCabinetRepository(database).save_buyout(
+            OzonBuyoutSnapshot(
+                formula_version=OZON_CABINET.buyout_formula_version,
+                store_slug=store,
+                day=today,
+                period_from=logistics_period.start,
+                period_to=logistics_period.end,
+                observed_at=now,
+                state=OzonBuyoutState.AVAILABLE,
+                products=(
+                    OzonBuyoutProduct(
+                        article="one", fbo_ordered=10, fbo_cancelled=0, received=0, cancelled=0, percent=None
+                    ),
+                ),
+            )
+        )
         log = LogisticsSnapshot(
             store_slug=store,
             article="one",
@@ -152,7 +169,7 @@ async def seed(database, today, now):
             inputs={},
             actual_per_unit=50,
             modeled_per_unit=51,
-            total_expenses=500,
+            total_expenses=50 * (10 * buyout // 100),
             ordered_units=10,
             paid_units=10,
             forward_units=10,
@@ -179,7 +196,7 @@ async def seed(database, today, now):
             period=storage_period,
             observed_at=now,
             state="available",
-            expenses=30,
+            expenses=3 * (10 * buyout // 100),
             sold_units=10,
             returned_units=0,
             retained_units=10,

@@ -2,17 +2,17 @@ window.OzonCalculatorUI = (() => {
     'use strict';
     const sessions = new WeakMap();
     const targetFields = ['margin', 'margin_percent', 'roi'];
-    const totalDrrLabel = 'Общий ДРР с выкупом · 7 дней';
+    const totalDrrLabel = 'Общий ДРР %';
     const fields = [
         { key: 'total_drr', legacy: 'drr', label: totalDrrLabel, signed: true },
-        { key: 'other_spend', label: 'Прочая реклама · 7 дней', order: 7, unit: '₽', signed: true },
-        { key: 'other_drr', label: 'ДРР прочей рекламы · 7 дней', order: 7, signed: true, readOnly: true },
         { key: 'advertising_amount', legacy: 'advertisingRub', label: 'Реклама на штуку', signed: true },
         { key: 'buyout_percent', metric: 'buyoutPercent', label: 'Процент выкупа', percent: true },
         { key: 'click_spend', label: 'Расходы за клики · 7 дней', signed: true },
         { key: 'click_drr', label: 'ДРР за клики · 7 дней', signed: true },
+        { key: 'click_per_unit', label: 'Расходы за клики на штуку · 7 дней', signed: true },
         { key: 'order_spend', label: 'Расходы за заказы · 7 дней', signed: true },
         { key: 'order_drr', label: 'ДРР за заказы · 7 дней', signed: true },
+        { key: 'order_per_unit', label: 'Расходы за заказы на штуку · 7 дней', signed: true },
         { key: 'purchase', legacy: 'purchase', label: 'Закупочная стоимость', compactOrder: 4 },
         { key: 'fulfillment', legacy: 'fulfillment', label: 'Затраты на ФФ' },
         { key: 'storage_amount', legacy: 'storageTotal', label: 'Хранение, руб', signed: true },
@@ -143,9 +143,9 @@ window.OzonCalculatorUI = (() => {
         if (snapshot === session.advertisingSnapshot) return false;
         session.advertisingSnapshot = snapshot;
         Object.assign(session.values, { advertising_week, orders_count, turnover });
-        if (!session.modified.has('click_spend') && !session.modified.has('click_drr')) session.values.click_spend = click_spend;
-        if (!session.modified.has('order_spend') && !session.modified.has('order_drr')) session.values.order_spend = order_spend;
-        if (!session.modified.has('other_spend')) Object.assign(session.values, { other_spend, other_breakdown });
+        if (!['click_spend', 'click_drr', 'click_per_unit'].some(key => session.modified.has(key))) session.values.click_spend = click_spend;
+        if (!['order_spend', 'order_drr', 'order_per_unit'].some(key => session.modified.has(key))) session.values.order_spend = order_spend;
+        Object.assign(session.values, { other_spend, other_breakdown });
         return true;
     }
 
@@ -266,6 +266,10 @@ window.OzonCalculatorUI = (() => {
         const factChanged = !product.new_product_costs?.logistics && !session.logisticsEdited &&
             session.sourceLogistics !== original.logistics_amount;
         if (factChanged) session.values.logistics_amount = original.logistics_amount;
+        const storageChanged = !product.new_product_costs?.storage && !session.modified.has('storage_amount') &&
+            session.sourceStorage !== original.storage_amount;
+        if (storageChanged) session.values.storage_amount = original.storage_amount;
+        session.sourceStorage = original.storage_amount;
         session.sourceBuyout = original.buyout_percent;
         session.sourceLogistics = original.logistics_amount;
         session.product = product;
@@ -315,13 +319,9 @@ window.OzonCalculatorUI = (() => {
             input.max = spec.percent ? '100' : '1000000000000';
             input.step = 'any';
             input.disabled = false;
-            input.readOnly = Boolean(spec.readOnly);
+            input.readOnly = false;
             input.placeholder = '—';
             input.setAttribute('aria-label', spec.label);
-            if (spec.readOnly) {
-                input.oninput = null;
-                return;
-            }
             input.oninput = () => {
                 session.changed = true;
                 session.modified.add(spec.key);
@@ -335,14 +335,6 @@ window.OzonCalculatorUI = (() => {
                 queue(root, session);
             };
         });
-        let note = container.querySelector('[data-ozon-scenario-note]');
-        if (!note) {
-            note = document.createElement('p');
-            note.className = 'ozon-scenario-note';
-            note.dataset.ozonScenarioNote = '';
-            note.setAttribute('role', 'status');
-            container.append(note);
-        }
         const advertisingChanged = syncAdvertising(session, original);
         const costs = original.new_product_costs;
         const costsChanged = JSON.stringify(costs) !== JSON.stringify(session.values.new_product_costs);
@@ -357,16 +349,21 @@ window.OzonCalculatorUI = (() => {
                 session.values.storage_amount = original.storage_amount;
             }
         }
-        if (!session.initialized || session.edits.length || costsChanged || advertisingChanged || buyoutChanged || factChanged) queue(root, session);
+        if (!session.initialized || session.edits.length || costsChanged || advertisingChanged || buyoutChanged || factChanged || storageChanged) queue(root, session);
         else paint(root, session);
     }
 
     function paint(root, session) {
         root.querySelectorAll('[data-ozon-scenario-input]').forEach(input => {
             const key = input.dataset.ozonScenarioInput;
-            const unavailable = (input.readOnly || key === 'total_drr') && (session.pending || session.pricePending || !session.initialized || session.error || session.invalid.size);
+            const unavailable = key === 'total_drr' && (session.pending || session.pricePending || !session.initialized || session.error || session.invalid.size);
             input.value = Object.hasOwn(session.draft, key) ? session.draft[key] : unavailable ? '' : display(session.values[key]);
             const row = input.closest('.ue1c-calculator-row');
+            if (row.classList.contains('ozon-ad-costs')) {
+                if (key.endsWith('_drr')) window.OzonCalculatorHelp.bind(row, () =>
+                    window.OzonCalculatorHelpContent.adCosts(session, key.split('_')[0], row.getAttribute('aria-label')));
+                return;
+            }
             if (row.classList.contains('ozon-profit-pair') && (key.endsWith('_drr') || (key.endsWith('_amount') && key !== 'storage_amount'))) return;
             if (key === 'storage_amount') {
                 row.firstElementChild.textContent = session.values.new_product_costs?.storage && !session.values.storage_manual
@@ -376,17 +373,6 @@ window.OzonCalculatorUI = (() => {
                 window.OzonCalculatorHelpContent.calculator(session, key, input.getAttribute('aria-label')));
         });
         const waiting = session.pending || session.pricePending || !session.initialized;
-        const note = root.querySelector('[data-ozon-scenario-note]');
-        const week = session.values.advertising_week;
-        const unknown = session.product.calculator?.buyout?.unknown_cancelled;
-        const notes = [session.error];
-        if (week?.unknown_cancelled) notes.push('Из заказов для расчёта рекламы за 7 дней исключено ' + week.unknown_cancelled + ' шт. с неизвестным моментом отмены.');
-        if (unknown && !session.modified.has('buyout_percent')) notes.push('Из расчёта выкупа за 30 дней исключено ' + unknown + ' шт. с неизвестным моментом отмены.');
-        if (!week || week.missing_dates?.length || week.partial_dates?.length) notes.push('За 7 дней есть пропуски в выгрузке заказов или рекламы.');
-        if (week?.other_incomplete) notes.push('В рекламе на штуку учтены известные расходы прочих форматов по артикулу.');
-        note.textContent = notes.filter(Boolean).join(' ');
-        note.hidden = !note.textContent;
-        note.classList.toggle('is-error', Boolean(session.error));
         paintResult(root, session);
         window.OzonLogisticsUI?.paintEstimate(
             root, session.productId, session.values.new_logistics_estimate, waiting, session.error,
@@ -435,12 +421,7 @@ window.OzonCalculatorUI = (() => {
         });
         root.querySelector('#ue1c-break-even').disabled = Boolean(unavailable || result.missing?.length || result.margin == null);
         paintTarget(root, session);
-        const labels = window.OzonEconomicsUI.marginLabels;
-        const missing = (result.missing || []).map(key => labels[key] || key);
-        const status = node.querySelector('[role="status"]');
-        status.textContent = session.error || (waiting ? 'Пересчитываем…' : missing.length ? 'Не хватает: ' + missing.join(', ') + '.'
-            : '');
-        status.hidden = !status.textContent;
+        node.setAttribute('aria-busy', String(session.pending || session.pricePending));
         node.removeAttribute('title');
     }
 

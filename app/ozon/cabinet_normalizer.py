@@ -11,6 +11,7 @@ from app.dto.ozon_cabinet import (
     OzonCabinetValues,
     OzonEffectiveBuyout,
     OzonEffectiveParameters,
+    OzonFboCostBasis,
     OzonProductGoals,
 )
 
@@ -72,6 +73,8 @@ def buyout_snapshot(
         products.append(
             OzonBuyoutProduct(
                 article=article,
+                fbo_ordered=sum(day.fbo_ordered for day in days),
+                fbo_cancelled=sum(day.fbo_cancelled for day in days),
                 received=received,
                 cancelled=cancelled,
                 unknown_cancelled=unknown,
@@ -192,6 +195,20 @@ class OzonCabinetParameters:
             {item.article: item for item in reversed(snapshot.products)}
             if snapshot and self.buyout.matches
             else {}
+        )
+
+    def cost_basis(self, article: str) -> OzonFboCostBasis | None:
+        item = self.products.get(article)
+        if self.buyout.state != OzonBuyoutState.AVAILABLE:
+            return None
+        if item is None:
+            return OzonFboCostBasis(ordered=0, cancelled=0, buyout_percent=self.default_buyout.percent)
+        if item.fbo_ordered is None or item.fbo_cancelled is None:
+            return None
+        return OzonFboCostBasis(
+            ordered=item.fbo_ordered,
+            cancelled=item.fbo_cancelled,
+            buyout_percent=self.buyout.resolve(item).percent,
         )
 
     def for_product(self, article: str, code: str | None, goals: OzonProductGoals) -> OzonEffectiveParameters:

@@ -1,12 +1,14 @@
 from collections import defaultdict
+from collections.abc import Callable
 from datetime import date, datetime, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from hashlib import sha256
 from io import BytesIO
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
 from app.core.constants import OZON_STORAGE, OzonStorageState
+from app.dto.ozon_cabinet import OzonFboCostBasis
 from app.dto.ozon_storage import (
     StorageDay,
     StorageEvidence,
@@ -112,7 +114,11 @@ def placement_report(content: bytes, period: StoragePeriod) -> StorageReport:
 
 
 def normalize(
-    store: str, evidence: StorageEvidence, articles: tuple[str, ...], observed_at: datetime
+    store: str,
+    evidence: StorageEvidence,
+    articles: tuple[str, ...],
+    observed_at: datetime,
+    cost_basis: Callable[[str], OzonFboCostBasis | None],
 ) -> StorageStoreSnapshot:
     period = evidence.period
     days = tuple(period.start + timedelta(days=offset) for offset in range(OZON_STORAGE.window_days))
@@ -158,9 +164,7 @@ def normalize(
         sold_units = sum(day.sold_units for day in daily)
         returned_units = sum(day.returned_units for day in daily)
         retained = sold_units - returned_units
-        state = OzonStorageState.AVAILABLE if retained > 0 else OzonStorageState.INSUFFICIENT
-        if not complete:
-            state = OzonStorageState.PARTIAL
+        state = OzonStorageState.INSUFFICIENT if complete else OzonStorageState.PARTIAL
         products.append(
             StorageSnapshot(
                 store_slug=store,
@@ -172,14 +176,12 @@ def normalize(
                 sold_units=sold_units,
                 returned_units=returned_units,
                 retained_units=retained,
-                per_unit=(expense / retained).quantize(Decimal(OZON_STORAGE.rounding), rounding=ROUND_HALF_UP)
-                if complete and retained > 0
-                else None,
+                per_unit=None,
                 days=daily,
                 report_sha256=evidence.report.sha256,
                 report_days=report_days,
                 issues=() if complete else ("incomplete_placement_days",),
-            )
+            ).with_cost_basis(cost_basis(article))
         )
     return StorageStoreSnapshot(
         store_slug=store, period=period, observed_at=observed_at, products=tuple(products)

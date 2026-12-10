@@ -92,12 +92,9 @@ window.OzonLogisticsUI = (() => {
         const actual = element('div', 'ue1c-calculator-row');
         actual.dataset.ozonLogisticsReference = 'actual';
         actual.hidden = Boolean(session.estimateSource);
-        actual.append(element('span', '', 'Исходные начисления на выкуп'), element('strong', '', amount(snapshot && snapshot.actual_per_unit) + ' ₽'));
+        actual.append(element('span', '', 'Начисления на ожидаемый выкуп'), element('strong', '', amount(snapshot && snapshot.actual_per_unit) + ' ₽'));
         content.append(actual);
-        const note = element('p', 'ym-logistics-note');
-        note.dataset.ozonLogisticsNote = '';
-        note.setAttribute('role', 'status');
-        block.append(summary, content, note);
+        block.append(summary, content);
         inputs.append(block);
         session.block = block;
         updateNote(session);
@@ -154,16 +151,6 @@ window.OzonLogisticsUI = (() => {
     function updateNote(session, message) {
         session.helpMessage = message || '';
         const snapshot = session.snapshot;
-        const notes = [];
-        if (session.estimateSource) notes.push('Тарифная оценка. ' + (session.source.stale ? 'Снимок устарел.' :
-            snapshot?.confirmed_units == null ? 'Количество выкупов с начислениями пока не подтверждено.' :
-            'Выкупов с прямой доставкой и последней милей: ' + snapshot.confirmed_units + ' из необходимых 10.'));
-        else if (snapshot) notes.push('По начислениям за 30 дней. Подтверждено выкупов: ' + snapshot.confirmed_units + '.');
-        if (!session.estimateSource && snapshot && !(Number(snapshot.volume_l) > 0)) notes.push('Нет объёма упаковки. Проверьте габариты в карточке Ozon.');
-        if (message) notes.push(message);
-        const note = session.block.querySelector('[data-ozon-logistics-note]');
-        note.textContent = notes.join(' ');
-        note.hidden = !note.textContent;
         session.block.classList.toggle('is-incomplete', session.estimateSource
             ? session.result?.total == null
             : !snapshot || snapshot.state !== 'available' || session.source.stale || Boolean(session.source.error) || Boolean(message));

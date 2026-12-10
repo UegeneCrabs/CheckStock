@@ -6,6 +6,7 @@ from pydantic import BeforeValidator, Field, model_validator
 
 from app.core.constants import OZON_STORAGE, OzonStorageState
 from app.dto.common import DtoModel
+from app.dto.ozon_cabinet import OzonFboCostBasis
 from app.dto.ozon_logistics import LogisticsAccrued, Money
 from app.dto.ozon_orders import Identifier, OzonPayload
 
@@ -165,6 +166,7 @@ class StorageDay(DtoModel):
 
 
 class StorageSnapshot(DtoModel):
+    cost_basis: OzonFboCostBasis | None = None
     store_slug: str
     article: str
     period: StoragePeriod
@@ -180,6 +182,20 @@ class StorageSnapshot(DtoModel):
     report_sha256: str
     report_days: tuple[date, ...]
     issues: tuple[str, ...] = ()
+
+    def with_cost_basis(self, basis: OzonFboCostBasis | None) -> Self:
+        amount = basis.unit_cost(self.expenses) if basis and self.state != OzonStorageState.PARTIAL else None
+        state = self.state
+        if state != OzonStorageState.PARTIAL:
+            state = OzonStorageState.AVAILABLE if amount is not None else OzonStorageState.INSUFFICIENT
+        return self.model_copy(
+            update={
+                "version": OZON_STORAGE.formula_version,
+                "cost_basis": basis,
+                "per_unit": amount,
+                "state": state,
+            }
+        )
 
 
 class StorageData(DtoModel):

@@ -654,8 +654,12 @@ class OzonEconomicsRepository:
                 query.stores, products=product_ids
             )
         }
+        cabinet_repository = OzonCabinetRepository(self.database)
+        cabinets = await cabinet_repository.parameters(
+            query.stores, today, snapshot_at, settings=cabinet_settings
+        )
         logistics_stores = await AsyncLogisticsRepository(self.database).latest(
-            query.stores, today, articles=articles
+            query.stores, today, cabinets, articles=articles
         )
         logistics = {
             (store.store_slug, snapshot.article): LogisticsData(
@@ -674,7 +678,7 @@ class OzonEconomicsRepository:
         newness_repo = OzonNewnessRepository(self.database)
         storage_repo = AsyncStorageRepository(self.database)
         if articles is None:
-            storage_stores = await storage_repo.latest(query.stores, today)
+            storage_stores = await storage_repo.latest(query.stores, today, cabinets)
         else:
             newness = await newness_repo.load(query.stores, today, articles=articles)
             estimate_stores = tuple(
@@ -682,8 +686,8 @@ class OzonEconomicsRepository:
             )
             product_stores = tuple(store for store in query.stores if store not in estimate_stores)
             storage_stores = (
-                *await storage_repo.latest(estimate_stores, today),
-                *await storage_repo.latest(product_stores, today, articles=articles),
+                *await storage_repo.latest(estimate_stores, today, cabinets),
+                *await storage_repo.latest(product_stores, today, cabinets, articles=articles),
             )
         storage = {
             (store.store_slug, snapshot.article): StorageData(
@@ -699,10 +703,6 @@ class OzonEconomicsRepository:
             store.store_slug: StorageData(error=store.error, attempted_at=store.attempted_at)
             for store in storage_stores
         }
-        cabinet_repository = OzonCabinetRepository(self.database)
-        cabinets = await cabinet_repository.parameters(
-            query.stores, today, snapshot_at, settings=cabinet_settings
-        )
         product_goals: Mapping[tuple[str, str], OzonProductGoals] = (
             target.records
             if target is not None
@@ -1076,12 +1076,19 @@ class OzonEconomicsRepository:
         for store in storage_stores:
             if store.store_slug not in needs_storage:
                 continue
-            retained = sum(item.retained_units for item in store.products)
-            if retained > 0 and all(item.state != OzonStorageState.PARTIAL for item in store.products):
+            expected = Decimal(0)
+            for item in store.products:
+                units = item.cost_basis.expected_units if item.cost_basis else None
+                if units is None or item.state == OzonStorageState.PARTIAL:
+                    break
+                expected += units
+            else:
+                if expected <= 0:
+                    continue
                 storage_by_store[store.store_slug] = OzonNewStorageEstimate(
                     period=store.products[0].period,
                     expenses=sum((item.expenses for item in store.products), Decimal(0)),
-                    retained_units=retained,
+                    expected_units=expected,
                 )
         result = []
         for product in products:

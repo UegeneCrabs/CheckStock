@@ -264,6 +264,7 @@ def ozon_logistics_service(resources: "AsyncResources", store: str) -> OzonLogis
         AsyncLogisticsRepository(resources.database),
         evidence,
         lambda: datetime.now(UTC),
+        OzonCabinetRepository(resources.database).cost_parameters,
     )
 
 
@@ -273,6 +274,7 @@ def ozon_storage_service(resources: "AsyncResources", store: str) -> OzonStorage
         AsyncStorageRepository(resources.database),
         AsyncStorageClient(resources.http, get_order_credentials(store)),
         lambda: datetime.now(UTC),
+        OzonCabinetRepository(resources.database).cost_parameters,
     )
 
 

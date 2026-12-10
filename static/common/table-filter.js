@@ -168,7 +168,10 @@
     function closePopover() {
         if (!popover) return;
         popover.classList.remove('open');
-        if (current) current.button.classList.remove('tf-btn--menu-open');
+        if (current) {
+            if (current.releasePosition) current.releasePosition();
+            current.button.classList.remove('tf-btn--menu-open');
+        }
         current = null;
     }
 
@@ -309,7 +312,12 @@
         current = { table: table, colIndex: colIndex, button: button };
         button.classList.add('tf-btn--menu-open');
         renderPopoverContent(table, colIndex);
-        positionPopover(button);
+        if (table._tfAnchorFilter) {
+            popover.classList.add('open');
+            current.releasePosition = table._tfAnchorFilter(button, popover, closePopover);
+        } else {
+            positionPopover(button);
+        }
     }
 
     function buildHeaderButton(th, table, colIndex) {
@@ -433,7 +441,7 @@
     window.addEventListener(
         'scroll',
         function (e) {
-            if (current && popover && !popover.contains(e.target)) closePopover();
+            if (current && !current.releasePosition && popover && !popover.contains(e.target)) closePopover();
         },
         true,
     );

@@ -2,6 +2,7 @@ window.OzonCalculatorHelp = (() => {
     'use strict';
     const providers = new WeakMap();
     let popup, active, trigger;
+    let fieldId = 0;
 
     function hide() {
         if (popup) popup.hidden = true;
@@ -106,6 +107,11 @@ window.OzonCalculatorHelp = (() => {
         node.removeAttribute('title');
         node.querySelectorAll('[title]').forEach(child => child.removeAttribute('title'));
         if (!node.querySelector('[data-ozon-help-toggle]')) {
+            if (node instanceof HTMLLabelElement && !node.hasAttribute('for') && node.control) {
+                const field = node.control;
+                field.id ||= 'ozon-calculator-field-' + ++fieldId;
+                node.htmlFor = field.id;
+            }
             const button = document.createElement('button');
             button.type = 'button';
             button.className = 'ozon-calculator-help-toggle';

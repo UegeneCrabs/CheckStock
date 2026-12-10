@@ -167,8 +167,6 @@ window.OzonPricesUI = (() => {
         window.clearTimeout(session.timer);
         if (session.controller) session.controller.abort();
         const sequence = ++session.sequence;
-        const status = root.querySelector('[data-ozon-calculator-status]');
-        if (status) status.hidden = true;
         root.querySelectorAll('[data-ozon-calculator-input]').forEach(input => input.removeAttribute('aria-busy'));
         if (session.invalid.size) return;
         root.querySelectorAll('[data-ozon-calculator-input]').forEach(input => input.setAttribute('aria-busy', 'true'));
@@ -203,11 +201,6 @@ window.OzonPricesUI = (() => {
                     session.helpError = error.message;
                     session.helpPending = false;
                     bindHelp(root, session);
-                    const currentStatus = root.querySelector('[data-ozon-calculator-status]');
-                    if (currentStatus) {
-                        currentStatus.textContent = error.message;
-                        currentStatus.hidden = false;
-                    }
                 }
             } finally {
                 if (sequence === session.sequence) {

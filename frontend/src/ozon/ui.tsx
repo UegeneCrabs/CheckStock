@@ -75,5 +75,5 @@ export function Copy({text, label, prefix = '', className = 'ue1c-copy-value'}: 
     )
   }
   return <button className={className} title={result || label} aria-label={label + ' ' + text}
-    type="button" onClick={copy}>{prefix}{text} ⧉</button>
+    type="button" onClick={copy}>{prefix ? <>{prefix} <strong>{text}</strong></> : <>{text} ⧉</>}</button>
 }

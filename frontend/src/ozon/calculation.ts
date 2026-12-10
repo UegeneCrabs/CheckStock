@@ -32,6 +32,8 @@ export function originalCalculation(product: Detail): Calculation {
     orders_count: product.calculator?.orders_count ?? null, other_spend: product.calculator?.other_spend ?? null,
     other_breakdown: product.calculator?.other_breakdown ?? null, turnover: product.calculator?.turnover ?? null,
     buyout_percent: product.calculator?.buyout_percent ?? null, click_spend: product.calculator?.click_spend ?? null,
+    click_per_unit: product.calculator?.click_per_unit ?? null,
+    order_per_unit: product.calculator?.order_per_unit ?? null,
     order_spend: product.calculator?.order_spend ?? null, click_drr: product.calculator?.clicks.drr ?? null,
     order_drr: product.calculator?.orders.drr ?? null, total_drr: product.calculator?.total_drr ?? null,
     other_drr: product.calculator?.other_drr ?? null, purchase: product.details.purchase_cost,

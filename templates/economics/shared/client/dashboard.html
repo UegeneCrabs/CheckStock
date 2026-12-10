@@ -55,7 +55,7 @@
 <!-- endtemplate -->
 
 <!-- template: render-product -->
-<td><div class="ue1c-product">{{{content}}}<div><button class="ue1c-product-name" type="button" data-product-open="{{id}}" title="Открыть карточку товара">{{name}}</button><div class="ue1c-product-meta">{{{content_2}}}{{{content_3}}}<span>{{store_name}}</span><span title="Рейтинг товара">★ {{rating}}</span><span title="Количество отзывов">{{reviews_count}} отзывов</span></div>{{{product}}}</div></div></td>
+<td><div class="ue1c-product">{{{content}}}<div><button class="ue1c-product-name" type="button" data-product-open="{{id}}" title="Открыть карточку товара">{{name}}</button><div class="ue1c-product-meta"><span class="ue1c-product-ids">{{{content_2}}}{{{content_3}}}</span><span class="ue1c-product-facts" title="{{store_name}} ★ {{rating}} {{reviews_count}} отзывов"><span>{{store_name}}</span> <span title="Рейтинг товара">★ {{rating}}</span> <span title="Количество отзывов">{{reviews_count}} отзывов</span></span></div>{{{product}}}</div></div></td>
 <!-- endtemplate -->
 
 <!-- template: render-product-2 -->
@@ -85,7 +85,7 @@
 <!-- endtemplate -->
 
 <!-- template: render-product-7 -->
-<td class="ue1c-num ue1c-group-start{{{turnoverCoverage}}}"><strong>{{{content}}}</strong></td><td class="ue1c-num{{{marginCoverage}}}"><strong>{{{content_2}}}</strong></td><td class="ue1c-num{{{roiCoverage}}}{{{roi}}}"><strong>{{{content_3}}}</strong></td>
+<td data-column-group="actual" class="ue1c-num ue1c-group-start{{{turnoverCoverage}}}"><strong>{{{content}}}</strong></td><td data-column-group="actual" class="ue1c-num{{{marginCoverage}}}"><strong>{{{content_2}}}</strong></td><td data-column-group="actual" class="ue1c-num{{{roiCoverage}}}{{{roi}}}"><strong>{{{content_3}}}</strong></td>
 <!-- endtemplate -->
 
 <!-- template: render-product-8 -->

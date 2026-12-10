@@ -91,6 +91,8 @@ class OzonOrderDay(DtoModel):
     early_cancelled_amount: Decimal = Decimal(0)
     unknown_cancelled_amount: Decimal | None = None
     fbs_ordered: int = 0
+    fbo_ordered: int = 0
+    fbo_cancelled: int = 0
 
     @property
     def unknown_cancelled(self) -> int:
@@ -160,6 +162,8 @@ class OzonDrrMetrics(DtoModel):
 
 class OzonCalculatorMetrics(DtoModel):
     advertising_week: OzonCalculatorAdvertisingWeek | None = None
+    click_per_unit: Decimal | None = None
+    order_per_unit: Decimal | None = None
     total_drr: Decimal | None = None
     other_drr: Decimal | None = None
     orders_count: int | None = None

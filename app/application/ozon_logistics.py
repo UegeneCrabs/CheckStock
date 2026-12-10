@@ -10,6 +10,7 @@ from app.dto.ozon_logistics import (
     moscow_day,
 )
 from app.dto.ozon_new_product_costs import OzonNewProductCosts
+from app.ozon.cabinet_normalizer import OzonCabinetParameters
 from app.ozon.logistics_normalizer import normalize
 
 
@@ -33,11 +34,13 @@ class OzonLogisticsService:
         unit_of_work: LogisticsUnitOfWork,
         evidence: Callable[[LogisticsPeriod, tuple[str, ...]], Awaitable[LogisticsEvidence]],
         clock: Callable[[], datetime],
+        cost_parameters: Callable[[str, datetime], Awaitable[OzonCabinetParameters]],
     ):
         self.store = store
         self.unit_of_work = unit_of_work
         self.evidence = evidence
         self.clock = clock
+        self.cost_parameters = cost_parameters
 
     async def sync(self) -> LogisticsSyncResult:
         period = LogisticsPeriod.for_day(moscow_day(self.clock()))
@@ -49,7 +52,8 @@ class OzonLogisticsService:
             now = self.clock()
             if moscow_day(now) != period.day:
                 raise ValueError("Logistics acquisition crossed Moscow midnight")
-            snapshot = normalize(self.store, evidence, articles, now)
+            parameters = await self.cost_parameters(self.store, now)
+            snapshot = normalize(self.store, evidence, articles, now, parameters.cost_basis)
             await self.unit_of_work.commit(snapshot)
             return LogisticsSyncResult(stores=1, products=len(snapshot.products))
         except Exception as error:

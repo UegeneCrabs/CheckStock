@@ -76,21 +76,21 @@ class OzonMarginRepository:
             (v.store_slug, str(v.product_id)): v.value
             for v in await AsyncCommissionsRepository(self.database).load(stores)
         }
+        cabinets = await OzonCabinetRepository(self.database).parameters(stores, day, now)
         logistics = {
             (v.store_slug, p.article): LogisticsData(
                 snapshot=p, stale=p.period.day != day or bool(v.error), error=v.error
             )
-            for v in await AsyncLogisticsRepository(self.database).latest(stores, day)
+            for v in await AsyncLogisticsRepository(self.database).latest(stores, day, cabinets)
             for p in v.products
         }
         storage = {
             (v.store_slug, p.article): StorageData(
                 snapshot=p, stale=p.period.day != day or bool(v.error), error=v.error
             )
-            for v in await AsyncStorageRepository(self.database).latest(stores, day)
+            for v in await AsyncStorageRepository(self.database).latest(stores, day, cabinets)
             for p in v.products
         }
-        cabinets = await OzonCabinetRepository(self.database).parameters(stores, day, now)
         default_goals = OzonProductGoals()
         return tuple(
             ozon_margin.snapshot(

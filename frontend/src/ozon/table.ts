@@ -7,7 +7,7 @@ export interface Cell {
   title?: string
   prefix?: string
 }
-interface Column {
+export interface Column {
   id: number
   label: string
   width: number
@@ -38,35 +38,35 @@ const tagColumn = (id: number, label: string, width: number, field: string): Col
   ({id, label, width, read: (p) => ({value: p.tag_data[field] ?? null})})
 
 export const groups: {key: string; label: string; columns: Column[]}[] = [
-  {key: 'product', label: 'Товар', columns: [{id: 0, label: 'Товар', width: 260}]},
+  {key: 'product', label: 'Товар', columns: [{id: 0, label: 'Товар', width: 300}]},
   {key: 'newness', label: 'Новинка', columns: [
     {id: 23, label: 'Новинка', width: 90, read: (p) => ({
       value: p.is_new == null ? null : p.is_new ? 'Новинка' : 'Обычный',
       title: p.sales_days == null ? 'Возраст продаж неизвестен' : 'Дней продаж — ' + p.sales_days,
     })},
   ]},
-  {key: 'comments', label: 'Комментарии', columns: [{id: 1, label: 'Комментарии', width: 260}]},
-  {key: 'current', label: 'Текущая экономика', columns: [
-    {id: 26, label: 'ТО, ₽', width: 105, read: (p) => covered(p.current_economics.turnover, p.current_economics.turnover_coverage)},
-    {id: 2, label: 'Маржа на шт., ₽', width: 112, read: (p) => ({value: p.current_economics.margin, title: currentNotes(p)})},
-    {id: 3, label: 'ROI, %', width: 85, suffix: '%', read: (p) => ({value: p.current_economics.roi, title: currentNotes(p)})},
-  ]},
+  {key: 'comments', label: 'Комментарии', columns: [{id: 1, label: 'Комментарии', width: 220}]},
   {key: 'actual', label: 'Экономика', columns: [
     {id: 4, label: 'ТО, ₽', width: 105, read: (p) => covered(p.economics_7d.turnover, p.economics_7d.turnover_coverage)},
     {id: 5, label: 'Маржа, ₽', width: 105, read: (p) => covered(p.economics_7d.margin, p.economics_7d.margin_coverage, periodNotes(p))},
     {id: 6, label: 'ROI, %', width: 85, suffix: '%', read: (p) => covered(p.economics_7d.roi, p.economics_7d.roi_coverage, periodNotes(p))},
   ]},
+  {key: 'tag', label: 'Тег', columns: [
+    tagColumn(11, 'Цель неделя', 66, 'goal_week'), tagColumn(12, 'Цель день', 58, 'goal_day'),
+    tagColumn(13, 'Статус стока', 66, 'status'), tagColumn(14, 'Сток закончится', 79, 'ends'),
+    tagColumn(15, 'Код товара', 56, 'code'), tagColumn(16, 'Факт прош. недели', 75, 'fact'), tagColumn(17, 'План прош. недели', 75, 'plan'),
+  ]},
   {key: 'advertising', label: 'Реклама', columns: [
-    {id: 7, label: 'ДРР с выкупом, %', width: 115, suffix: '%', read: (p) => covered(p.advertising.drr, p.advertising.drr_coverage,
+    {id: 7, label: 'ДРР с выкупом, %', width: 90, suffix: '%', read: (p) => covered(p.advertising.drr, p.advertising.drr_coverage,
       'ТО после отмен · ' + format(p.advertising.drr_basis?.turnover, ' ₽') + '\nРасходы · ' + format(p.advertising.drr_basis?.spend, ' ₽') + '\nВыкуп · ' + format(p.advertising.drr_basis?.buyout_percent, '%'))},
     {id: 8, label: 'Затраты, ₽', width: 100, read: (p) => covered(p.advertising.spend, p.advertising.coverage)},
     {id: 9, label: 'CTR, %', width: 78, suffix: '%', read: (p) => covered(p.advertising.ctr, p.advertising.traffic_coverage)},
     {id: 10, label: 'CPC, ₽', width: 78, read: (p) => covered(p.advertising.cpc, p.advertising.traffic_coverage)},
   ]},
-  {key: 'tag', label: 'Тег', columns: [
-    tagColumn(11, 'Цель неделя', 90, 'goal_week'), tagColumn(12, 'Цель день', 80, 'goal_day'),
-    tagColumn(13, 'Статус стока', 100, 'status'), tagColumn(14, 'Сток закончится', 105, 'ends'),
-    tagColumn(15, 'Код товара', 85, 'code'), tagColumn(16, 'Факт прош. недели', 105, 'fact'), tagColumn(17, 'План прош. недели', 105, 'plan'),
+  {key: 'current', label: 'Текущая экономика', columns: [
+    {id: 26, label: 'ТО, ₽', width: 88, read: (p) => covered(p.current_economics.turnover, p.current_economics.turnover_coverage)},
+    {id: 2, label: 'Маржа на шт., ₽', width: 90, read: (p) => ({value: p.current_economics.margin, title: currentNotes(p)})},
+    {id: 3, label: 'ROI, %', width: 70, suffix: '%', read: (p) => ({value: p.current_economics.roi, title: currentNotes(p)})},
   ]},
   {key: 'stock', label: 'Остатки', columns: [
     {id: 18, label: 'Всего', width: 75, read: (p) => ({value: p.stock.total})},

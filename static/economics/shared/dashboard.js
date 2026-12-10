@@ -7,6 +7,8 @@
 
     var config = JSON.parse(configNode.textContent || '{}');
     if (config.ozonPreview === true) {
+        var publication = document.getElementById('ozon-report-publication-template');
+        document.querySelector('#app-header > .sidebar-bottom').before(publication.content.cloneNode(true));
         root.querySelector('.ue1c-drawer-tabs').remove();
         root.querySelector('#ue1c-panel-params').remove();
         root.querySelector('#ue1c-panel-economics').removeAttribute('role');
@@ -181,9 +183,9 @@
     };
 
     var columnGroups = [
-        { key: 'product', label: 'Товар', fixed: true, columns: [{ index: 0, label: 'Товар', width: 260 }] },
+        { key: 'product', label: 'Товар', fixed: true, columns: [{ index: 0, label: 'Товар', width: config.ozonPreview ? 300 : 260 }] },
         { key: 'newness', label: 'Новинка', columns: [{ index: 23, label: 'Новинка', width: 90 }] },
-        { key: 'comments', label: 'Комментарии', columns: [{ index: 1, label: 'Комментарии', width: 260 }] },
+        { key: 'comments', label: 'Комментарии', columns: [{ index: 1, label: 'Комментарии', width: config.ozonPreview ? 220 : 260 }] },
         {
             key: 'current',
             label: 'Текущая экономика',
@@ -193,9 +195,9 @@
                     label: 'Маржа на шт., ₽',
                     help: 'Потенциальная чистая прибыль с одной выкупленной единицы по текущим ценам, комиссиям, налогам и расходам за сегодняшний день.',
                     number: true,
-                    width: 112,
+                    width: config.ozonPreview ? 90 : 112,
                 },
-                { index: 3, label: 'ROI, %', number: true, width: 85 },
+                { index: 3, label: 'ROI, %', number: true, width: config.ozonPreview ? 70 : 85 },
                 { index: 24, label: placeholderMode ? 'Скидка, %' : 'СПП, %', number: true, width: 82 },
             ],
         },
@@ -212,7 +214,7 @@
             key: 'advertising',
             label: 'Реклама за 7 дней',
             columns: [
-                { index: 7, label: 'ДРР с выкупом, %', number: true, width: 115 },
+                { index: 7, label: 'ДРР с выкупом, %', number: true, width: config.ozonPreview ? 90 : 115 },
                 { index: 8, label: 'Затраты, ₽', number: true, width: 100 },
                 { index: 9, label: 'CTR, %', number: true, width: 78 },
                 { index: 10, label: 'CPC, ₽', number: true, width: 78 },
@@ -222,13 +224,13 @@
             key: 'tag',
             label: 'Тег',
             columns: [
-                { index: 11, label: 'Цель неделя', number: true, width: 90 },
-                { index: 12, label: 'Цель день', number: true, width: 80 },
-                { index: 13, label: 'Статус стока', width: 100 },
-                { index: 14, label: 'Сток закончится', width: 105 },
-                { index: 15, label: 'Код товара', width: 85 },
-                { index: 16, label: 'Факт прош. недели', number: true, width: 105 },
-                { index: 17, label: 'План прош. недели', number: true, width: 105 },
+                { index: 11, label: 'Цель неделя', number: true, width: config.ozonPreview ? 66 : 90 },
+                { index: 12, label: 'Цель день', number: true, width: config.ozonPreview ? 58 : 80 },
+                { index: 13, label: 'Статус стока', width: config.ozonPreview ? 66 : 100 },
+                { index: 14, label: 'Сток закончится', width: config.ozonPreview ? 79 : 105 },
+                { index: 15, label: 'Код товара', width: config.ozonPreview ? 56 : 85 },
+                { index: 16, label: 'Факт прош. недели', number: true, width: config.ozonPreview ? 75 : 105 },
+                { index: 17, label: 'План прош. недели', number: true, width: config.ozonPreview ? 75 : 105 },
             ],
         },
     ];
@@ -257,8 +259,12 @@
         currentGroup.columns = currentGroup.columns.filter(function (column) { return column.index !== 24; });
     }
     if (config.ozonPreview === true) {
+        var firstOzonGroups = ['product', 'newness', 'comments', 'actual', 'tag', 'advertising'];
+        defaultColumnOrder = firstOzonGroups.concat(defaultColumnOrder.filter(function (key) {
+            return !firstOzonGroups.includes(key);
+        }));
         columnGroups.find(function (group) { return group.key === 'current'; }).columns.unshift({
-            index: 26, label: 'ТО, ₽', number: true, width: 105,
+            index: 26, label: 'ТО, ₽', number: true, width: 88,
             help: 'Оборот заказов FBO и FBS после отмен за сегодня по московскому времени на момент последней выгрузки.',
         });
         columnGroups.find(function (group) { return group.key === 'advertising'; }).columns[0].label = 'ДРР с выкупом, %';
@@ -517,14 +523,16 @@
         var width = 0;
         var columns = Array.from(nodes.colgroup.children);
         visibleColumnGroups().flatMap(function (group) { return group.columns; }).forEach(function (column, index) {
-            var pixels = Math.max(56, Math.min(640, finite(columnPreferences.widths[column.index], column.width)));
-            columns[index].style.width = pixels + 'px';
-            width += pixels;
+            var units = Math.max(56, Math.min(640, finite(columnPreferences.widths[column.index], column.width)));
+            columns[index].style.width = 'calc(var(--ozon-column-unit, 1px) * ' + units + ')';
+            width += units;
         });
-        nodes.table.style.width = nodes.table.style.minWidth = width + 'px';
+        nodes.table.dataset.columnUnits = width;
+        nodes.table.style.minWidth = 'calc(var(--ozon-column-unit, 1px) * ' + width + ')';
     }
-    function resizeOzonColumn(index, width) {
-        columnPreferences.widths[index] = Math.max(56, Math.min(640, Math.round(width)));
+    function resizeOzonColumn(handle, pixels) {
+        var units = window.OzonTableLayout.resizedColumnUnits(handle.closest('th'), Number(nodes.table.dataset.columnUnits), pixels);
+        columnPreferences.widths[handle.dataset.columnResize] = Math.max(56, Math.min(640, Math.round(units)));
         updateOzonColumnWidths();
     }
     function renderTableHeader() {
@@ -2048,7 +2056,9 @@
     }
     function nullable(value, formatter, suffix) {
         if (value === null || value === undefined || value === '') return '—';
-        return formatter.format(value) + (suffix || '');
+        var formatted = formatter.format(value);
+        if (config.ozonPreview) formatted = formatted.replace(/[\u00a0\u202f](?=\d)/g, ' ');
+        return formatted + (suffix || '');
     }
     function editableParameter(label, key, value, suffix, maximum) {
         return window.CheckStockUI.render('economics/shared/dashboard/editable-parameter-2', {
@@ -2835,7 +2845,10 @@
             if (window.OzonPriceSaveUI) window.OzonPriceSaveUI.render(root, product, {
                 canEdit: config.canChangeOzonPrices === true,
                 completed: function (operation) {
-                    if (state.selected !== product.id) return;
+                    if (state.selected !== product.id) {
+                        loadProducts({ silent: true });
+                        return;
+                    }
                     if (operation.refreshed) {
                         product.price = operation.refreshed;
                         window.OzonPricesUI.reset(root, product);
@@ -2845,7 +2858,6 @@
                         window.OzonPromotionsUI.render(root, product);
                     }
                     loadProducts({ silent: true, refreshDetail: true });
-                    showToast('Предельная цена подтверждена Ozon');
                 },
             });
             if (window.OzonRelatedUI) window.OzonRelatedUI.render(root, product, function (items) {
@@ -3585,7 +3597,7 @@
         resetPageAndRender(true);
     });
     if (config.ozonPreview) {
-        nodes.tableWrap.setAttribute('data-filter-boundary', '');
+        nodes.table._tfAnchorFilter = window.OzonTableLayout.anchorFilter;
         var narrowOzonLayout = window.matchMedia('(max-width: 1050px)');
         root.insertBefore(nodes.detail, nodes.tableWrap.closest('.ue1c-table-card'));
         nodes.detailClose.hidden = true;
@@ -3598,13 +3610,12 @@
         nodes.tableHead.addEventListener('pointerdown', function (event) {
             var handle = event.target.closest('[data-column-resize]');
             if (!handle || event.button !== 0) return;
-            var index = handle.dataset.columnResize;
             var start = event.clientX;
             var width = handle.closest('th').getBoundingClientRect().width;
             event.preventDefault();
             handle.setPointerCapture(event.pointerId);
             function resize(move) {
-                if (move.pointerId === event.pointerId) resizeOzonColumn(index, width + move.clientX - start);
+                if (move.pointerId === event.pointerId) resizeOzonColumn(handle, width + move.clientX - start);
             }
             handle.addEventListener('pointermove', resize);
             handle.addEventListener('lostpointercapture', function () {
@@ -3617,7 +3628,7 @@
             if (!handle || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
             event.preventDefault();
             var width = handle.closest('th').getBoundingClientRect().width;
-            resizeOzonColumn(handle.dataset.columnResize, width + (event.key === 'ArrowLeft' ? -10 : 10));
+            resizeOzonColumn(handle, width + (event.key === 'ArrowLeft' ? -10 : 10));
             writeJson(columnsKey, columnPreferences);
         });
     }
@@ -3983,6 +3994,7 @@
             window.OzonPricesUI.reset(root, product);
             if (window.OzonLogisticsUI) window.OzonLogisticsUI.reset(root, product);
             if (window.OzonCalculatorUI) window.OzonCalculatorUI.reset(root, product);
+            if (window.OzonPromotionsUI) window.OzonPromotionsUI.resetPrices(root);
             return;
         }
         clearTargetCalculator();

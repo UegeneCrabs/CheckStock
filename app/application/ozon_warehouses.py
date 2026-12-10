@@ -34,6 +34,13 @@ class Balance:
     month: int = 0
     inbound: int = 0
 
+    def period_orders(self) -> dict[OzonHistoryPeriod, int]:
+        return {
+            OzonHistoryPeriod.WEEK: self.week,
+            OzonHistoryPeriod.FORTNIGHT: self.fortnight,
+            OzonHistoryPeriod.MONTH: self.month,
+        }
+
     def add(self, other: "Balance") -> None:
         if other.available is not None:
             self.available = (self.available or 0) + other.available
@@ -50,23 +57,32 @@ def figures(
     stock_confirmed: bool,
     inbound_complete: bool,
     attributed: bool,
+    unassigned_orders: dict[OzonHistoryPeriod, int],
 ) -> WarehouseFigures:
     stock = balance.available
     if stock is None and stock_confirmed and group != WarehouseGroup.FULFILLMENT:
         stock = 0
-    periods = dict(zip(OzonHistoryPeriod, (balance.week, balance.fortnight, balance.month), strict=True))
     orders = {
         p: n if group != WarehouseGroup.FULFILLMENT and (n or covered[p] == p) else None
-        for p, n in periods.items()
+        for p, n in balance.period_orders().items()
     }
-    coverage = None
+    coverage = {
+        p: round(stock * p / units, 1)
+        if stock is not None and units and attributed and not unassigned_orders.get(p)
+        else None
+        for p, units in orders.items()
+    }
     month = OzonHistoryPeriod.MONTH
-    if stock is not None and balance.month and covered[month] == month and attributed:
-        coverage = round(stock * month / balance.month, 1)
     inbound = (
         balance.inbound if group == WarehouseGroup.FBO and (inbound_complete or balance.inbound) else None
     )
-    return WarehouseFigures(available=stock, orders=orders, inbound=inbound, coverage_days=coverage)
+    return WarehouseFigures(
+        available=stock,
+        orders=orders,
+        inbound=inbound,
+        coverage_days=coverage[month] if covered[month] == month else None,
+        coverage_days_by_period=coverage,
+    )
 
 
 class OzonWarehouseService:
@@ -120,6 +136,7 @@ def warehouse_result(
         total = Balance()
         rows = []
         unassigned = locations.get((None, False))
+        unassigned_orders = unassigned.period_orders() if unassigned else {}
         for (warehouse, cluster), balance in locations.items():
             total.add(balance)
             if not any((balance.available, balance.month, balance.inbound)):
@@ -130,7 +147,8 @@ def warehouse_result(
                 covered,
                 evidence.stock_confirmed and not (unassigned and unassigned.available),
                 evidence.inbound_complete,
-                bool(warehouse and not cluster and not (unassigned and unassigned.month)),
+                bool(warehouse and not cluster),
+                unassigned_orders,
             )
             if cluster:
                 values = values.model_copy(
@@ -151,7 +169,7 @@ def warehouse_result(
                 rows=tuple(rows),
                 covered_days=covered,
                 total=figures(
-                    total, group, covered, evidence.stock_confirmed, evidence.inbound_complete, True
+                    total, group, covered, evidence.stock_confirmed, evidence.inbound_complete, True, {}
                 ),
             )
         )
