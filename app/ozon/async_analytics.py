@@ -119,7 +119,19 @@ class AsyncOzonAnalyticsClient:
         self, source_day: date, offset: int, catalog: OzonArticleIndex
     ) -> OzonAnalyticsFunnelPage:
         request = OzonAnalyticsFunnelRequest(date_from=source_day, date_to=source_day, offset=offset)
-        data = await self._json(OZON_ANALYTICS.funnel_path, request.model_dump(mode="json"))
+        try:
+            data = await self._json(OZON_ANALYTICS.funnel_path, request.model_dump(mode="json"))
+        except OzonAnalyticsApiError as error:
+            if error.reason == OzonAnalyticsReason.API_REJECTED:
+                try:
+                    extended = await self.has_extended_analytics()
+                except (OzonAnalyticsApiError, ValidationError):
+                    raise error from None
+                if not extended:
+                    raise OzonAnalyticsApiError(
+                        OzonAnalyticsReason.SUBSCRIPTION_REQUIRED, status=error.status
+                    ) from error
+            raise
         try:
             parsed = OzonAnalyticsApiResponse.model_validate(data)
         except ValidationError as error:
