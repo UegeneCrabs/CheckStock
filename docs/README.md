@@ -4,11 +4,15 @@
 
 ## Устройство проекта и эксплуатация
 
+- [Корневые инструкции агента](../AGENTS.md), [планирование, утверждение задачи и SDD/TDD](../.agents/skills/checkstock-task-guide/SKILL.md), [планы задач по именам веток](tasks/)
+- [Инструкции backend](../app/AGENT.md) и [инструкции frontend](../frontend/AGENT.md)
+- [Backend-кейсы](test-cases/backend/) и [правила их оформления](test-cases/backend/AGENT.md); [frontend-кейсы](test-cases/frontend/) и [правила их оформления](test-cases/frontend/AGENT.md)
 - [React-оболочка: локальный запуск и проверка](../frontend/README.md)
 - [Скилл переноса интерфейса на React и разработки REST API](../.agents/skills/checkstock-react-migration/SKILL.md)
 
-- [Обязательные правила разработки Ozon для всех чатов CheckStock](../.agents/skills/checkstock-task-guide/SKILL.md#обязательные-правила-разработки-ozon)
+- [Обязательные правила нового и изменяемого кода Ozon и затронутой общей инфраструктуры](../.agents/skills/checkstock-backend/SKILL.md#обязательные-правила-разработки-ozon)
 - [Правила размещения, оформления и запуска тестов](../.agents/skills/checkstock-testing/SKILL.md)
+- [Git pre-commit: подключение и блокировка коммита при падении тестов](../.githooks/README.md)
 - [Архитектура и структура](architecture.md)
 - [Интерфейс Ozon: действующие JSON-маршруты и границы переноса общих страниц](ozon-web-contracts.md)
 - [Склады и заказы Ozon в калькуляторе](ozon-calculator.md#склады-и-заказы)
