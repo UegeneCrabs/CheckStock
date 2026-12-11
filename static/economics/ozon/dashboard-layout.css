@@ -151,7 +151,6 @@
         & .ue1c-period-select > span, & .ue1c-period-range label > span { top: 2px; }
         & .ue1c-period-range { flex: 0 1 calc(290 * var(--ozon-density-unit)); }
         & .ue1c-period-range input { padding-inline: 5px; }
-        & .ue1c-report-publication { font-size: var(--ozon-caption); }
     }
 }
 

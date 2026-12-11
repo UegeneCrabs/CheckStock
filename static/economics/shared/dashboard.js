@@ -7,8 +7,6 @@
 
     var config = JSON.parse(configNode.textContent || '{}');
     if (config.ozonPreview === true) {
-        var publication = document.getElementById('ozon-report-publication-template');
-        document.querySelector('#app-header > .sidebar-bottom').before(publication.content.cloneNode(true));
         root.querySelector('.ue1c-drawer-tabs').remove();
         root.querySelector('#ue1c-panel-params').remove();
         root.querySelector('#ue1c-panel-economics').removeAttribute('role');
@@ -130,8 +128,6 @@
         summary: id('ue1c-pagination-summary'),
         overlay: id('ue1c-overlay'),
         productsLoading: id('ue1c-products-loading'),
-        reportPublication: id('ue1c-report-publication'),
-        reportPublishedAt: id('ue1c-report-published-at'),
         productsError: id('ue1c-products-error'),
         productsErrorText: id('ue1c-products-error-text'),
         productsRetry: id('ue1c-products-retry'),
@@ -1191,11 +1187,9 @@
         }
         return productsEndpoint + separator + query.toString();
     }
-    function showReportPublication(response, tableUrl) {
+    function trackReportPublication(response, tableUrl) {
         var version = response.headers.get('X-Ozon-Report-Version');
         var publishedAt = response.headers.get('X-Ozon-Report-Published-At');
-        var stamp = new Date(publishedAt || '');
-        nodes.reportPublication.hidden = !version || !Number.isFinite(stamp.getTime());
         var query = new URL(tableUrl, window.location.origin).searchParams;
         query.delete('data');
         query.set('view', 'full');
@@ -1206,13 +1200,6 @@
                 loadProducts({ silent: true, preserveFilters: true, publication: ready }));
         }
         displayedReport = { version: version, published_at: publishedAt, url: url };
-        if (nodes.reportPublication.hidden) return;
-        nodes.reportPublishedAt.dateTime = publishedAt;
-        var moscowDate = stamp.toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' });
-        var moscowTime = stamp.toLocaleTimeString('ru-RU', {
-            timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit',
-        });
-        nodes.reportPublishedAt.textContent = 'Таблица сформирована ' + moscowDate + ' в ' + moscowTime + ' МСК';
     }
     async function loadProducts(options) {
         options = options || {};
@@ -1313,7 +1300,7 @@
             } else if (options.refreshDetail || (config.ozonPreview && filteredProducts()[0]?.id === state.selected)) {
                 await refreshSelectedDetail();
             }
-            if (config.ozonPreview && requestId === productsRequestId) showReportPublication(response, tableUrl);
+            if (config.ozonPreview && requestId === productsRequestId) trackReportPublication(response, tableUrl);
             loaded = true;
             return true;
         } catch (error) {
@@ -1323,7 +1310,6 @@
                 if (config.ozonPreview) {
                     if (stopReportUpdates) stopReportUpdates();
                     displayedReport = null;
-                    nodes.reportPublication.hidden = true;
                 }
                 nodes.productsErrorText.textContent = error.message || 'Повторите попытку чуть позже.';
                 nodes.productsError.hidden = false;

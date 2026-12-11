@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import type { FormEvent } from 'react'
 import { useSearchParams } from 'react-router'
 import { useSession } from '../auth/session'
@@ -150,17 +149,7 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
   }
   const selection = dateForm?.period === period || custom ? 'custom' : currentQuery.get('period_days') ?? '7'
 
-  const publication = metrics.data?.publication
-  const publishedAt = publication ? new Date(publication.published_at) : null
   const hasMetrics = Boolean(metrics.data)
-  const [publicationHeader, setPublicationHeader] = useState<HTMLElement | null>(null)
-  useEffect(() => {
-    const laptop = window.matchMedia('(min-width: 761px) and (max-width: 1600px)')
-    const placePublication = () => setPublicationHeader(laptop.matches ? document.getElementById('app-header') : null)
-    placePublication()
-    laptop.addEventListener('change', placePublication)
-    return () => laptop.removeEventListener('change', placePublication)
-  }, [])
   useEffect(() => {
     if (!hasMetrics) return
     function shown() {
@@ -248,14 +237,6 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
   const periodLabel = custom ? [metrics.data?.period_from, metrics.data?.period_to].filter(Boolean).join(' — ')
     : 'за ' + (metrics.data?.period_days ?? currentQuery.get('period_days') ?? 7) + ' дней'
 
-  const publicationNotice = publication && publishedAt && <div className="ue1c-report-publication">
-    <time dateTime={publication.published_at}>Таблица сформирована {publishedAt.toLocaleDateString('ru-RU', {
-      timeZone: 'Europe/Moscow',
-    })} в {publishedAt.toLocaleTimeString('ru-RU', {
-      timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit',
-    })} МСК</time>
-  </div>
-
   return <section className={'ue1c-page is-ozon-preview has-totals' + (selected ? ' has-detail' : '')}
     aria-label="Юнит-экономика Ozon">
     <div className="ue1c-toolbar">
@@ -316,7 +297,6 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
             </div>)}
         </div>}
       </div>
-      {publicationHeader && publicationNotice ? createPortal(publicationNotice, publicationHeader) : publicationNotice}
     </div>
     {[catalog, metrics, comments].map((resource, index) => resource.error && (index !== 0 || !metrics.data) &&
       <Failure key={index} error={new Error(['Каталог', 'Показатели', 'Комментарии'][index] + ' · ' + resource.error.message)} retry={resource.retry} />)}

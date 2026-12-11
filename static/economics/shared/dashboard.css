@@ -210,54 +210,6 @@ body:has(.ue1c-page.is-ozon-preview) {
     }
     #app-header .profile .avatar { width: calc(22 * var(--ozon-density-unit)); height: calc(22 * var(--ozon-density-unit)); border-radius: 4px; font-size: calc(10 * var(--ozon-density-unit)); }
 }
-.app-shell > #app-header:has(> .ue1c-report-publication:not([hidden])) {
-    grid-template-columns: auto minmax(0, 1fr) auto auto;
-    column-gap: 4px;
-}
-#app-header > .ue1c-report-publication:not([hidden]) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 0 4px;
-    align-items: center;
-    max-width: min(390px, 30vw);
-    padding: 2px 5px;
-    border: 1px solid rgba(255, 255, 255, 0.24);
-    border-radius: 6px;
-    background: rgba(255, 255, 255, 0.09);
-    color: #fff;
-    font-size: calc(10.5 * var(--ozon-density-unit, 1px));
-    line-height: 1.15;
-}
-#app-header > .ue1c-report-publication:has(button:not([hidden])) {
-    grid-template-columns: minmax(0, calc(145 * var(--ozon-density-unit, 1px))) max-content;
-    padding-block: 0;
-}
-#app-header .ue1c-report-publication time { grid-area: 1 / 1 / span 2; }
-#app-header .ue1c-report-publication [role="status"] {
-    grid-area: 1 / 2;
-    font-weight: 650;
-}
-#app-header .ue1c-report-publication button {
-    grid-area: 2 / 2;
-    min-height: 20px;
-    padding: 1px 5px;
-    border: 1px solid transparent;
-    border-radius: 6px;
-    background: #fff;
-    color: #003e9a;
-    font: inherit;
-    font-weight: 650;
-    white-space: nowrap;
-    cursor: pointer;
-}
-#app-header .ue1c-report-publication button:focus-visible {
-    outline: 2px solid #fff;
-    outline-offset: 2px;
-}
-#app-header .ue1c-report-publication button:disabled {
-    opacity: 0.65;
-    cursor: wait;
-}
 @media (max-width: 1000px) {
     body:has(.ue1c-page.is-ozon-preview) {
         --app-header-height: 60px;
@@ -267,22 +219,6 @@ body:has(.ue1c-page.is-ozon-preview) {
         #app-header .side-nav :is(.nav-group, .nav-group-head) { height: 26px; }
         #app-header .side-nav > :is(.nav-group, .nav-item),
         #app-header .nav-group-trigger { width: 38px; min-width: 0; }
-    }
-    body:has(#app-header > .ue1c-report-publication:not([hidden])) {
-        --app-header-height: 92px;
-    }
-    .app-shell > #app-header:has(> .ue1c-report-publication:not([hidden])) {
-        grid-template-columns: auto minmax(0, 1fr);
-        grid-template-rows: 26px 26px minmax(0, 1fr);
-        grid-template-areas:
-            "brand tools"
-            "nav nav"
-            "publication publication";
-    }
-    #app-header > .ue1c-report-publication:not([hidden]) {
-        grid-area: publication;
-        justify-self: start;
-        max-width: none;
     }
 }
 .ue1c-period-select {
