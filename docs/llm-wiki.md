@@ -12,10 +12,10 @@ React-оболочка на TypeScript и Vite находится в `frontend/`
 
 | Задача | Сначала открыть |
 |---|---|
-| Планирование и утверждение задачи, SDD/TDD | [Корневые инструкции](../AGENTS.md), [правила планирования](../.agents/skills/checkstock-task-guide/SKILL.md), [планы по именам веток](tasks/) |
+| Совместное планирование и утверждение plan.md и test-cases.md, SDD/TDD | [Корневые инструкции](../AGENTS.md), [правила планирования](../.agents/skills/checkstock-task-guide/SKILL.md), [документы по именам веток](tasks/) |
 | Разработка backend | [Инструкции backend](../app/AGENT.md) |
 | Разработка frontend | [Инструкции frontend](../frontend/AGENT.md) |
-| Описание тест-кейсов | [Backend-кейсы и правила](test-cases/backend/AGENT.md), [frontend-кейсы и правила](test-cases/frontend/AGENT.md), [единые правила тестирования](../.agents/skills/checkstock-testing/SKILL.md) |
+| Краткие сценарии контрактов: условия и вход → ожидаемый выход; подробные тест-кейсы | [Единые правила тестирования](../.agents/skills/checkstock-testing/SKILL.md), [backend-кейсы и правила](test-cases/backend/AGENT.md), [frontend-кейсы и правила](test-cases/frontend/AGENT.md) |
 | Перенос интерфейса на React | [Скилл переноса](../.agents/skills/checkstock-react-migration/SKILL.md), `frontend/`, текущая страница в `templates/`, `static/` и `app/web/routers/` |
 | Архитектурные правила Ozon | [Новый и изменяемый код Ozon и затронутая общая инфраструктура](../.agents/skills/checkstock-backend/SKILL.md#обязательные-правила-разработки-ozon) |
 | Сборка приложения и список подключённых роутеров | `app/main.py`, `app/web/routers/__init__.py` |
