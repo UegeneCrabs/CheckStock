@@ -187,6 +187,17 @@ worker находятся в `/var/lib/checkstock-worker/backups/ozon-margin-rec
 в GitHub workflow: перед следующим релизом по-прежнему требуется согласованный
 перенос worker и проверка совпадения образов.
 
+10 декабря 2026 года удалённый worker переведён на тот же образ `v0.1.51`,
+что и основной сервер. Для этого образа management helper монтирует
+`/var/lib/checkstock-worker/ozon-storage-monday-v0.1.51.py` в
+`/app/app/jobs/ozon_storage_schedule.py` только для чтения. Так рабочая служба
+загружает хранение Ozon по понедельникам в 06:00 МСК. Следующий образ должен
+содержать недельное расписание в исходниках. После переключения проверьте
+Docker healthcheck и `next_run_at` задачи `ozon_storage_daily_sync`.
+Предыдущий контейнер сохранён под именем
+`checkstock-remote-scheduler-before-v0151-20261210`, а копии настроек — в
+`/var/lib/checkstock-worker/backups/release-v0.1.51-20261210`.
+
 ## Сохранённое расписание
 
 Таблица `sync_job_schedules` содержит имя задачи, следующий срок в UTC,

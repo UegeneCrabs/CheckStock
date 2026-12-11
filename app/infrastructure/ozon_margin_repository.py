@@ -88,7 +88,7 @@ class OzonMarginRepository:
             (v.store_slug, p.article): StorageData(
                 snapshot=p, stale=p.period.day != day or bool(v.error), error=v.error
             )
-            for v in await AsyncStorageRepository(self.database).latest(stores, day, cabinets)
+            for v in await AsyncStorageRepository(self.database).latest(stores, day, cabinets, exact_day=True)
             for p in v.products
         }
         default_goals = OzonProductGoals()

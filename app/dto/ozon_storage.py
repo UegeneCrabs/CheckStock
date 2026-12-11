@@ -199,6 +199,7 @@ class StorageSnapshot(DtoModel):
 
 
 class StorageData(DtoModel):
+    report_period: StoragePeriod | None = None
     snapshot: StorageSnapshot | None = None
     stale: bool = False
     error: str | None = None
@@ -220,6 +221,7 @@ class StorageSyncResult(DtoModel):
 
 
 class StorageStoreData(DtoModel):
+    report_period: StoragePeriod | None = None
     store_slug: str
     products: tuple[StorageSnapshot, ...] = ()
     attempted_at: datetime | None = None

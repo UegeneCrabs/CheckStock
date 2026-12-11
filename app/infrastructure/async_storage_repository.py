@@ -1,11 +1,18 @@
+from collections import defaultdict
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, time
 
-from sqlalchemy import select
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.engine import ScalarResult
 
 from app.core.constants import TIME, Marketplace
-from app.dto.ozon_storage import StorageReportTicket, StorageSnapshot, StorageStoreData, StorageStoreSnapshot
+from app.dto.ozon_storage import (
+    StoragePeriod,
+    StorageReportTicket,
+    StorageSnapshot,
+    StorageStoreData,
+    StorageStoreSnapshot,
+)
 from app.infrastructure.async_database import AsyncDatabase, table_for, upsert
 from app.infrastructure.orm import StockItemRecord
 from app.infrastructure.ozon_cabinet_repository import OzonCabinetRepository
@@ -168,42 +175,64 @@ class AsyncStorageRepository:
         cabinets: Mapping[str, OzonCabinetParameters] | None = None,
         *,
         articles: OzonProductKeys | None = None,
+        exact_day: bool = False,
     ) -> tuple[StorageStoreData, ...]:
         if not stores:
             return ()
-        if cabinets is None:
-            now = datetime.combine(day, time.max, TIME.moscow_timezone)
-            cabinets = await OzonCabinetRepository(self.database).parameters(stores, day, now)
         table = table_for(OzonStorageDailyRecord)
         runs = table_for(OzonStorageRunRecord)
+        dates = (
+            select(
+                runs.c.store_slug,
+                func.max(runs.c.day).label("attempt_day"),
+                func.max(runs.c.day).filter(runs.c.completed_at.is_not(None)).label("report_day"),
+            )
+            .where(
+                runs.c.store_slug.in_(stores),
+                runs.c.day == day.isoformat() if exact_day else runs.c.day <= day.isoformat(),
+            )
+            .group_by(runs.c.store_slug)
+            .subquery()
+        )
         async with self.database.transaction() as connection:
-            statement = (
-                select(table.c.payload)
-                .join(runs, (runs.c.store_slug == table.c.store_slug) & (runs.c.day == table.c.day))
-                .where(
-                    table.c.store_slug.in_(stores),
-                    table.c.day == day.isoformat(),
-                    runs.c.completed_at.is_not(None),
+            attempts = {
+                row.store_slug: row
+                for row in await connection.execute(
+                    select(runs.c.store_slug, runs.c.attempted_at, runs.c.error, dates.c.report_day).join(
+                        dates, (runs.c.store_slug == dates.c.store_slug) & (runs.c.day == dates.c.attempt_day)
+                    )
                 )
+            }
+            report_days = {store: row.report_day for store, row in attempts.items() if row.report_day}
+            statement = select(table.c.payload).where(
+                tuple_(table.c.store_slug, table.c.day).in_(tuple(report_days.items()))
             )
             payloads: list[str] = []
             for predicates in product_key_filters(table.c.store_slug, table.c.article, articles):
                 payloads.extend(await connection.scalars(statement.where(*predicates)))
-            attempts = {
-                row.store_slug: row
-                for row in await connection.execute(
-                    select(runs).where(runs.c.store_slug.in_(stores), runs.c.day == day.isoformat())
-                )
-            }
+        periods = {
+            store: StoragePeriod.for_day(date.fromisoformat(value)) for store, value in report_days.items()
+        }
+        parameters = dict(cabinets or {})
+        by_day: dict[date, list[str]] = defaultdict(list)
+        for store, period in periods.items():
+            if period.day != day or store not in parameters:
+                by_day[period.day].append(store)
+        cabinet_repo = OzonCabinetRepository(self.database)
+        for report_day, group in by_day.items():
+            now = datetime.combine(report_day, time.max, TIME.moscow_timezone)
+            parameters.update(await cabinet_repo.parameters(tuple(group), report_day, now))
         products: dict[str, list[StorageSnapshot]] = {store: [] for store in stores}
         for payload in payloads:
             snapshot = StorageSnapshot.model_validate_json(payload)
-            products[snapshot.store_slug].append(
-                snapshot.with_cost_basis(cabinets[snapshot.store_slug].cost_basis(snapshot.article))
-            )
+            basis = snapshot.cost_basis
+            if snapshot.period.day == day or basis is None or basis.buyout_percent is None:
+                basis = parameters[snapshot.store_slug].cost_basis(snapshot.article)
+            products[snapshot.store_slug].append(snapshot.with_cost_basis(basis))
         return tuple(
             StorageStoreData(
                 store_slug=store,
+                report_period=periods.get(store),
                 products=tuple(products[store]),
                 attempted_at=datetime.fromisoformat(attempts[store].attempted_at)
                 if store in attempts

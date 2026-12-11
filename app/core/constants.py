@@ -2103,7 +2103,7 @@ class JobCatalog:
         name="ozon_storage_daily_sync",
         title="Хранение Ozon FBO за 30 дней",
         description="Рассчитывает стоимость хранения на ожидаемый выкуп по отчёту о размещении и заказам FBO за 30 завершённых дней.",
-        schedule="Ежедневно в 06:00 МСК",
+        schedule="По понедельникам в 06:00 МСК",
         scope=JobScope.STORE_MARKETPLACES,
         marketplaces=(Marketplace.OZON,),
     )

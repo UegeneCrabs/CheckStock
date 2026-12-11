@@ -692,7 +692,8 @@ class OzonEconomicsRepository:
         storage = {
             (store.store_slug, snapshot.article): StorageData(
                 snapshot=snapshot,
-                stale=snapshot.period.day != today or store.error is not None,
+                report_period=store.report_period,
+                stale=store.error is not None,
                 error=store.error,
                 attempted_at=store.attempted_at,
             )
@@ -700,7 +701,9 @@ class OzonEconomicsRepository:
             for snapshot in store.products
         }
         storage_missing = {
-            store.store_slug: StorageData(error=store.error, attempted_at=store.attempted_at)
+            store.store_slug: StorageData(
+                report_period=store.report_period, error=store.error, attempted_at=store.attempted_at
+            )
             for store in storage_stores
         }
         product_goals: Mapping[tuple[str, str], OzonProductGoals] = (

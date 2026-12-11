@@ -162,17 +162,17 @@ window.OzonCalculatorHelpContent = (() => {
         } else if (key === 'storage_amount') {
             const source = p.storage || {}, s = source.snapshot;
             const estimate = v.new_product_costs?.storage;
+            const report = estimate?.period || s?.period || source.report_period;
             if (estimate) {
                 d.formula = 'Расходы на хранение магазина / сумму ожидаемых выкупов по его товарам.';
                 d.calculation = rub(estimate.expenses) + ' / ' + n(estimate.expected_units) + ' = ' + rub(value);
                 d.source = 'Оценка хранения новинки по полному снимку размещения её магазина.';
-                d.dates = period(estimate.period.start, estimate.period.end);
             } else {
                 d.formula = 'Расходы хранения / ' + orderBasis + '.';
                 d.calculation = orderCost(s?.expenses, s?.cost_basis, value);
-                d.source = lines('Расходы из отчёта Ozon о размещении. Заказы и все отмены FBO в штуках, процент выкупа из карточки товара.', state(source), state(s), s?.state === 'insufficient' && 'Недостаточно данных для положительного количества ожидаемых выкупов.');
-                d.dates = lines(period(s?.period.start, s?.period.end), '30 завершённых дней без сегодня.', stamp('Снимок хранения', s?.observed_at));
+                d.source = lines('Расходы из последнего успешного отчёта Ozon о размещении. Количество заказанных и отменённых штук FBO и процент выкупа взяты за период этого отчёта.', state(source), state(s), s?.state === 'insufficient' && 'Недостаточно данных для положительного количества ожидаемых выкупов.');
             }
+            d.dates = report ? lines(period(report.start, report.end), 'Дата отчёта: ' + date(report.day) + '.') : 'Успешного отчёта о хранении пока нет.';
             if (modified && (!estimate || v.storage_manual)) d.calculation = 'Задано на одну штуку: ' + rub(value);
         } else if (['margin', 'margin_percent', 'roi'].includes(key)) {
             const costs = ['purchase', 'fulfillment', 'commission_amount', 'logistics_amount', 'storage_amount', 'advertising_amount', 'acquiring_amount', 'team_amount', 'unallocated_amount', 'vat_amount', 'usn_amount'];
