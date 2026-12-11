@@ -98,6 +98,7 @@ WB и Яндекс сохраняют существующие загрузчи�
 | `POST /api/unit-economics-1c/ozon/promotions/calculate` | `OzonPromotionCalculationRequest` → `OzonPromotionCalculation`: локальная цена, маржа, ROI, рассчитанный процент бустинга и соответствие пределу акции без сохранения |
 | `POST /api/unit-economics-1c/ozon/promotions/table` | `store`, `article` и пакет сценариев акций. Ответ содержит лимит, допустимость, бустинг и финансовый результат. При переданном `items[].price` строка рассчитывается по введённой цене. По умолчанию финансовый результат рассчитывается при лимите. |
 | `POST /api/unit-economics-1c/ozon/prices/calculate` | `OzonPriceCalculationRequest` → `OzonPriceCalculation`: связанные цены, проценты СПП/кошелька и комиссия без сохранения |
+| `GET /api/unit-economics-1c/ozon/prices/limits` | Актуальные цена без акций, минимум и валюта по `store` и `article`. [Подготовка, подтверждение и проверка двух шагов](ozon-prices.md#компактное-подтверждение-цены) |
 | `POST /api/unit-economics-1c/ozon/commission/calculate` | `OzonCommissionRequest` → `OzonCommissionCalculation`: пересчёт комиссии расширенного калькулятора без сохранения |
 | `POST /api/unit-economics-1c/ozon/logistics/calculate` | `LogisticsScenario` → `LogisticsCalculation`: локальный сценарий логистики FBO без сохранения |
 | `GET /api/unit-economics-1c/ozon/logistics/tariffs` | `LogisticsTariffOptions`: кластеры, источник, срок и доступность тарифов для сценария объёма |
@@ -142,7 +143,7 @@ Backend сохраняет числовые значения, ISO-даты, пр
 
 Опубликованная таблица возвращает заголовки `X-Ozon-Report-Version` и `X-Ozon-Report-Published-At`. Метаданные отдельного запроса используют те же права и фильтры, что и данные. Метка времени относится к готовой версии целиком. Пока формируется новая версия, запрос метаданных возвращает сведения о текущей публикации.
 
-Время публикации и кнопка «Обновить таблицу» показываются в верхней шапке страницы Ozon. Кнопка появляется, когда доступна другая версия таблицы.
+Обе страницы Ozon подписываются на `GET /api/unit-economics-1c/ozon/table-events` с теми же параметрами, что у `table-version`. SSE передаёт JSON с `version` и `published_at` готовой выборки. Вкладка запрашивает таблицу с заголовком `X-Ozon-Report-Version` и применяет её автоматически. Открытая карточка с этим заголовком дожидается пересчёта по актуальной ревизии источников. В шапке указано время показанной публикации по Москве. После возврата во вкладку, восстановления связи и каждые 30 секунд клиент сверяет версию через `table-version`.
 
 Запросы `calculator/calculate`, `calculator/roi`, `calculator/target`, `prices/calculate`, `promotions/calculate` и `promotions/table` требуют параметры `store` и `article` в URL. Для приостановленной карточки сервер возвращает `409` с кодом `ozon_product_no_stock` до вызова расчёта. Этот код также используется при прямом открытии категории, акций и связанных товаров, при предпросмотре и подтверждении изменений цены или акции. Проверка уже отправленной операции и сохранённая история остаются доступны.
 

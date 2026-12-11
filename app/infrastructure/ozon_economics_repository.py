@@ -8,7 +8,6 @@ from sqlalchemy import select
 
 from app.application.ozon_report_work import report_items
 from app.core.constants import (
-    OZON_LOGISTICS,
     OZON_ORDERS,
     TIME,
     AdvertisingKind,
@@ -410,12 +409,7 @@ class OzonEconomicsRepository:
     @staticmethod
     def needs_logistics(product: OzonProduct) -> bool:
         logistics = product.logistics.snapshot
-        return (
-            logistics is None
-            or logistics.actual_per_unit is None
-            or product.logistics.stale
-            or (logistics.confirmed_units or 0) < OZON_LOGISTICS.minimum_confirmed_units
-        )
+        return logistics is None or logistics.actual_per_unit is None or product.logistics.stale
 
     @staticmethod
     def new_product_costs(

@@ -35,6 +35,20 @@
 .ozon-history .ue1c-chart-line.is-coinvest { stroke: #496ba8; }
 .ozon-history .ue1c-chart-point.is-coinvest { fill: #496ba8; }
 .ozon-history .is-coinvest input { accent-color: #496ba8; }
+.ozon-history .is-card_views { --metric-color: #be680f; }
+.ozon-history .is-total_views { --metric-color: #557a23; }
+.ozon-history .is-carts { --metric-color: #327d98; }
+.ozon-history .is-search_position { --metric-color: #9a56bd; }
+.ozon-history .is-cart_conversion { --metric-color: #a76423; }
+.ozon-history .is-ad_ctr { --metric-color: #a03c70; }
+.ozon-history .is-margin_percent { --metric-color: #6e4abe; }
+.ozon-history .is-supplier_price { --metric-color: #586536; }
+.ozon-history .is-order_price { --metric-color: #a74f5d; }
+.ozon-history :is(.is-card_views,.is-total_views,.is-carts,.is-search_position,.is-cart_conversion,.is-ad_ctr,.is-margin_percent,.is-supplier_price,.is-order_price) {
+    &.ue1c-chart-line { stroke: var(--metric-color); }
+    &.ue1c-chart-point { fill: var(--metric-color); }
+    & input { accent-color: var(--metric-color); }
+}
 .oz-history-plot { margin-top: 3px; overflow-x: auto; }
 .oz-history-plot svg { width: 100%; display: block; cursor: crosshair; }
 .oz-history:has(> .oz-history-resize:not([hidden])) { padding-bottom: 0; }

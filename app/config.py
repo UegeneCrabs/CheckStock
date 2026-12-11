@@ -407,6 +407,13 @@ class Settings(BaseModel):
     ozon_promotion_entry_preview_seconds: int = Field(default=180, ge=10)
     ozon_price_change_preview_seconds: int = Field(default=180, ge=10)
     ozon_price_change_verify_attempts: int = Field(default=3, ge=1, le=10)
+    ozon_minimum_verify_attempts: int = Field(
+        default_factory=lambda: _env_int(
+            "CHECKSTOCK_OZON_MINIMUM_VERIFY_ATTEMPTS", 60, minimum=1, maximum=300
+        ),
+        ge=1,
+        le=300,
+    )
     ozon_price_change_verify_interval_seconds: float = Field(default=2, ge=0, le=30)
     yandex_tokens_path: Path
     google_service_account_path: Path

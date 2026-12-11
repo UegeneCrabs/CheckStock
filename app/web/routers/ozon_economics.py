@@ -1,3 +1,5 @@
+import asyncio
+from collections.abc import AsyncIterator
 from datetime import date, datetime, timedelta
 from decimal import DecimalException
 from functools import partial
@@ -5,7 +7,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, Response, StreamingResponse
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 
@@ -26,7 +28,15 @@ from app.container import (
     ozon_tariff_service,
     ozon_warehouse_service,
 )
-from app.core.constants import OZON_PROMOTIONS, TIME, HTTPStatus, Marketplace, OzonStockView, WebErrorCode
+from app.core.constants import (
+    OZON_PROMOTIONS,
+    OZON_REPORTS,
+    TIME,
+    HTTPStatus,
+    Marketplace,
+    OzonStockView,
+    WebErrorCode,
+)
 from app.core.request_profile import CacheState, cache_state, current_profile, stage
 from app.dto.ozon_cabinet import OzonCabinetRecord, OzonCabinets, OzonCabinetUpdate
 from app.dto.ozon_calculator import (
@@ -505,7 +515,7 @@ async def table_version(
     policy = getattr(request.state, "json_gzip_policy", None)
     level = policy[1] if policy else None
     if query.view == "metrics" and service.enabled:
-        return service.watch_publication(
+        return await service.watch_publication(
             service.cache,
             METRICS_NAMESPACE,
             _metrics_json,
@@ -517,7 +527,7 @@ async def table_version(
             partial(load_table_metrics, resources, selection, custom, day),
         )
     if query.view == "full" and service.full_enabled:
-        return service.watch_publication(
+        return await service.watch_publication(
             service.full_cache,
             FULL_NAMESPACE,
             _report_json,
@@ -529,6 +539,40 @@ async def table_version(
             partial(load_products, resources, selection, custom=custom, today=day),
         )
     return None
+
+
+@router.get("/api/unit-economics-1c/ozon/table-events", response_class=StreamingResponse)
+async def table_events(
+    request: Request,
+    query: Annotated[OzonReportVersionRequest, Query()],
+    resources: AsyncResourcesDependency,
+) -> StreamingResponse:
+    service = resources.ozon_list_cache
+    wake = service.publication_event
+    ready = await table_version(request, query, resources)
+
+    async def events() -> AsyncIterator[str]:
+        nonlocal wake, ready
+        last = None
+        until = asyncio.get_running_loop().time() + OZON_REPORTS.report_watch_seconds
+        while asyncio.get_running_loop().time() < until:
+            if ready is not None and ready.version != last:
+                yield f"data: {ready.model_dump_json()}\n\n"
+                last = ready.version
+            else:
+                yield ": keepalive\n\n"
+            try:
+                await asyncio.wait_for(wake.wait(), OZON_REPORTS.report_probe_seconds)
+            except TimeoutError:
+                pass
+            wake = service.publication_event
+            ready = await table_version(request, query, resources)
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.get("/api/unit-economics-1c/ozon/metrics", response_model=OzonTableMetrics)
@@ -563,6 +607,7 @@ async def table_metrics(
             day,
             level,
             partial(load, selection, day),
+            requested_version=request.headers.get("X-Ozon-Report-Version"),
         )
 
     return await cached_response(request, query, stores, service, lookup)
@@ -710,6 +755,7 @@ async def products(
                 level,
                 partial(detail, selection, day),
                 lifetime=lifetime,
+                requested_version=request.headers.get("X-Ozon-Report-Version"),
             )
         return await service.lookup_as(
             service.full_cache,
@@ -721,6 +767,7 @@ async def products(
             day,
             level,
             partial(load, selection, today=day),
+            requested_version=request.headers.get("X-Ozon-Report-Version"),
         )
 
     prepare = partial(cached_response, request, query, stores, service, lookup)

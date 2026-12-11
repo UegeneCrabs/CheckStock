@@ -28,10 +28,10 @@
     var commissionsPromise = null;
     var AUTO_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
     var AUTO_REFRESH_STALE_MS = 60 * 1000;
-    var OZON_VERSION_POLL_MS = 30 * 1000;
     var lastProductsLoadedAt = 0;
     var displayedReport = null;
-    var checkingReport = false;
+    var stopReportUpdates;
+    var restoringComment = false;
     var productsRequestId = 0;
     var productsController = null;
     var canEdit = !placeholderMode && config.canEdit === true;
@@ -132,8 +132,6 @@
         productsLoading: id('ue1c-products-loading'),
         reportPublication: id('ue1c-report-publication'),
         reportPublishedAt: id('ue1c-report-published-at'),
-        reportUpdateAvailable: id('ue1c-report-update-available'),
-        reportRefresh: id('ue1c-report-refresh'),
         productsError: id('ue1c-products-error'),
         productsErrorText: id('ue1c-products-error-text'),
         productsRetry: id('ue1c-products-retry'),
@@ -1198,41 +1196,23 @@
         var publishedAt = response.headers.get('X-Ozon-Report-Published-At');
         var stamp = new Date(publishedAt || '');
         nodes.reportPublication.hidden = !version || !Number.isFinite(stamp.getTime());
-        nodes.reportUpdateAvailable.hidden = true;
-        nodes.reportRefresh.hidden = true;
-        displayedReport = null;
-        if (nodes.reportPublication.hidden) return;
         var query = new URL(tableUrl, window.location.origin).searchParams;
         query.delete('data');
         query.set('view', 'full');
-        displayedReport = { version: version, url: '/api/unit-economics-1c/ozon/table-version?' + query };
+        var url = '/api/unit-economics-1c/ozon/table-version?' + query;
+        if (displayedReport?.url !== url) {
+            if (stopReportUpdates) stopReportUpdates();
+            stopReportUpdates = window.OzonReportUpdates.watch(url, () => displayedReport, ready =>
+                loadProducts({ silent: true, preserveFilters: true, publication: ready }));
+        }
+        displayedReport = { version: version, published_at: publishedAt, url: url };
+        if (nodes.reportPublication.hidden) return;
         nodes.reportPublishedAt.dateTime = publishedAt;
         var moscowDate = stamp.toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' });
         var moscowTime = stamp.toLocaleTimeString('ru-RU', {
             timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit',
         });
         nodes.reportPublishedAt.textContent = 'Таблица сформирована ' + moscowDate + ' в ' + moscowTime + ' МСК';
-    }
-    async function checkReportVersion() {
-        var report = displayedReport;
-        if (!report || checkingReport) return;
-        checkingReport = true;
-        try {
-            var response = await window.fetch(report.url, {
-                headers: { Accept: 'application/json', 'X-Requested-With': 'fetch' },
-                cache: 'no-store',
-            });
-            if (!response.ok) return;
-            var ready = await response.json();
-            if (report !== displayedReport) return;
-            var available = Boolean(ready && ready.version !== report.version);
-            nodes.reportUpdateAvailable.hidden = !available;
-            nodes.reportRefresh.hidden = !available;
-        } catch (error) {
-            return;
-        } finally {
-            checkingReport = false;
-        }
     }
     async function loadProducts(options) {
         options = options || {};
@@ -1259,7 +1239,9 @@
         try {
             var tableUrl = productsRequestUrl();
             var response = await window.fetch(tableUrl, {
-                headers: { Accept: 'application/json', 'X-Requested-With': 'fetch' },
+                headers: { Accept: 'application/json', 'X-Requested-With': 'fetch',
+                    ...(options.publication && { 'X-Ozon-Report-Version': options.publication.version }) },
+                cache: 'no-store',
                 signal: productsController.signal,
             });
             var result = await response.json();
@@ -1267,6 +1249,24 @@
             if (requestId !== productsRequestId) return false;
             if (!response.ok || !result.ok)
                 throw new Error(result.error || 'Не удалось загрузить данные ' + marketplaceLabel);
+            var selection = state.selected;
+            var selectedProduct = productsById[selection];
+            var detail;
+            if (options.publication) {
+                var next = { version: response.headers.get('X-Ozon-Report-Version'),
+                    published_at: response.headers.get('X-Ozon-Report-Published-At') };
+                if (!next.version || !window.OzonReportUpdates.newer(next, displayedReport) ||
+                    window.OzonReportUpdates.newer(options.publication, next)) return false;
+                var generation = detailRequestId;
+                if (selectedProduct && nodes.detail.classList.contains('is-open')) {
+                    try {
+                        detail = await readProductDetail(selectedProduct, productsController.signal, next.version);
+                    } catch (error) {
+                        if (error.status !== 403 && error.status !== 404) throw error;
+                    }
+                    if (requestId !== productsRequestId || generation !== detailRequestId || selection !== state.selected) return false;
+                }
+            }
             var scrollTop = nodes.tableWrap.scrollTop;
             var scrollLeft = nodes.tableWrap.scrollLeft;
             replaceProducts(result.products, silent);
@@ -1285,21 +1285,35 @@
                 if (!options.preserveFilters) state.tableFilters = {};
             }
             lastProductsLoadedAt = Date.now();
-            if (config.ozonPreview) showReportPublication(response, tableUrl);
             config.initialProductsUrl = null;
             nodes.productsError.hidden = true;
-            renderPage();
+            var comment = options.publication && document.activeElement?.closest('[data-comment-id]');
+            var cursor = comment && [comment.selectionStart, comment.selectionEnd];
+            restoringComment = Boolean(comment);
+            try {
+                renderPage();
+                if (comment) {
+                    var restored = nodes.rows.querySelector('[data-comment-id="' + CSS.escape(comment.dataset.commentId) + '"]');
+                    restored?.focus({ preventScroll: true });
+                    restored?.setSelectionRange(...cursor);
+                }
+            } finally { restoringComment = false; }
             if (silent) {
                 nodes.tableWrap.scrollTop = scrollTop;
                 nodes.tableWrap.scrollLeft = scrollLeft;
             }
-            if (config.ozonPreview && options.applyReport) {
-                var selectedProduct = productsById[state.selected];
-                if (selectedProduct && nodes.detail.classList.contains('is-open'))
-                    renderDetailProduct(selectedProduct, true);
+            if (options.publication) {
+                if (detail) {
+                    var current = productsById[selection] || selectedProduct;
+                    if (productsById[selection]) detail.cabinet = current.cabinet ?? detail.cabinet;
+                    Object.assign(current, detail, { _detailLoaded: true });
+                    productsById[selection] = current;
+                    renderDetailProduct(current, true);
+                }
             } else if (options.refreshDetail || (config.ozonPreview && filteredProducts()[0]?.id === state.selected)) {
                 await refreshSelectedDetail();
             }
+            if (config.ozonPreview && requestId === productsRequestId) showReportPublication(response, tableUrl);
             loaded = true;
             return true;
         } catch (error) {
@@ -1307,6 +1321,7 @@
             if (!silent) {
                 replaceProducts([]);
                 if (config.ozonPreview) {
+                    if (stopReportUpdates) stopReportUpdates();
                     displayedReport = null;
                     nodes.reportPublication.hidden = true;
                 }
@@ -2782,7 +2797,7 @@
         renderChart(product);
         if (!hasData) nodes.chartDailySales.hidden = true;
     }
-    function renderPlaceholderDetail(product) {
+    function renderPlaceholderDetail(product, refreshing) {
         var section = id('ue1c-placeholder-calculator');
         if (!section) {
             section = document.createElement('section');
@@ -2799,13 +2814,13 @@
                 button.hidden = paused && button.dataset.detailTab !== 'economics';
             });
             if (paused) {
-                if (window.OzonHistoryUI) window.OzonHistoryUI.render(root, product, userKey);
+                if (window.OzonHistoryUI) window.OzonHistoryUI.render(root, product, userKey, refreshing);
                 if (window.OzonWarehousesUI) window.OzonWarehousesUI.clear(root);
                 clearOzonProductActions();
                 renderGluedProducts(product, []);
                 return;
             }
-            nodes.calculatorInputs.forEach(function (input) {
+            if (!refreshing) nodes.calculatorInputs.forEach(function (input) {
                 input.value = '';
                 input.disabled = true;
             });
@@ -2820,6 +2835,7 @@
                 ['vat', ozonExpenses.vat_percent],
                 ['usn', ozonExpenses.usn_percent],
             ].forEach(function (field) {
+                if (refreshing) return;
                 var input = root.querySelector('[data-calculator-input="' + field[0] + '"]');
                 var value = finite(field[1], null);
                 if (input) input.value = value === null ? '' : String(value);
@@ -2832,10 +2848,10 @@
             nodes.savePrice.disabled = true;
             var formula = root.querySelector('.ue1c-formula-popover > div');
             if (formula) formula.textContent = 'Маржа на штуку = цена с учётом акции − закупка − ФФ − комиссия Ozon − логистика на штуку − хранение на штуку − реклама на штуку − эквайринг − комиссия компании − прочие расходы − НДС − УСН. Реклама на штуку = расходы за 7 завершённых дней / (заказанные штуки без отмен до доставки × выкуп / 100). НДС = цена с СПП × ставка / (100 + ставка). УСН = (цена с СПП − НДС) × ставка / 100.';
-            nodes.priceMetrics.textContent = 'Пересчитываем…';
+            if (!refreshing) nodes.priceMetrics.textContent = 'Пересчитываем…';
             nodes.calculatorSource.hidden = true;
             nodes.calculatorSource.textContent = '';
-            if (window.OzonHistoryUI) window.OzonHistoryUI.render(root, product, userKey);
+            if (window.OzonHistoryUI) window.OzonHistoryUI.render(root, product, userKey, refreshing);
             if (window.OzonWarehousesUI) window.OzonWarehousesUI.render(root, product);
             if (window.OzonPricesUI) window.OzonPricesUI.render(root, product);
             if (window.OzonPromotionsUI) window.OzonPromotionsUI.render(root, product);
@@ -3010,7 +3026,7 @@
             ' отзывов' +
             '';
         if (placeholderMode) {
-            renderPlaceholderDetail(product);
+            renderPlaceholderDetail(product, preserveTab && config.ozonPreview);
             setDetailTab(tabName);
             Array.prototype.forEach.call(nodes.rows.querySelectorAll('tr'), function (row) {
                 row.classList.toggle('is-selected', row.dataset.productId === product.id);
@@ -3036,19 +3052,24 @@
             row.classList.toggle('is-selected', row.dataset.productId === product.id);
         });
     }
-    async function fetchProductDetail(product) {
-        if (placeholderMode && (!config.ozonPreview || product.stock_paused)) return product;
+    async function readProductDetail(product, signal, version) {
         var query = new URLSearchParams({ store: product.store_slug, article: product.article });
         var response = await window.fetch(productsRequestUrl(query), {
-            headers: { Accept: 'application/json', 'X-Requested-With': 'fetch' },
+            signal: signal, cache: 'no-store',
+            headers: { Accept: 'application/json', 'X-Requested-With': 'fetch',
+                ...(version && { 'X-Ozon-Report-Version': version }) },
         });
         var result = await response.json();
         if (!response.ok || !result.ok || !result.product) {
-            throw new Error(result.error || 'Не удалось загрузить карточку товара');
+            throw Object.assign(new Error(result.error || 'Не удалось загрузить карточку товара'), { status: response.status });
         }
-        var detail = config.ozonPreview && window.OzonEconomicsUI
+        return config.ozonPreview && window.OzonEconomicsUI
             ? window.OzonEconomicsUI.product(result.product)
             : result.product;
+    }
+    async function fetchProductDetail(product) {
+        if (placeholderMode && (!config.ozonPreview || product.stock_paused)) return product;
+        var detail = await readProductDetail(product);
         var tableProduct = config.ozonPreview && productsById[product.id];
         if (tableProduct && Object.hasOwn(tableProduct, 'cabinet')) detail.cabinet = tableProduct.cabinet;
         Object.assign(product, detail);
@@ -3870,7 +3891,7 @@
     nodes.rows.addEventListener('focusout', async function (event) {
         var field = event.target.closest('[data-comment-id]');
         var product = field && productsById[field.dataset.commentId];
-        if (!product || field.disabled) return;
+        if (!product || field.disabled || restoringComment) return;
         try {
             var text = await comments.save(product, field.value);
             var current = nodes.rows.querySelector('[data-comment-id="' + CSS.escape(product.id) + '"]');
@@ -4037,10 +4058,7 @@
     });
     function refreshProductsIfStale(force) {
         if (document.hidden || state.productsRefreshing) return;
-        if (config.ozonPreview) {
-            checkReportVersion();
-            return;
-        }
+        if (config.ozonPreview) return;
         if (document.activeElement?.matches('[data-comment-id]')) return;
         if (config.yandexMetrics === true && (state.selected ||
             (document.activeElement && root.contains(document.activeElement) &&
@@ -4056,19 +4074,7 @@
     });
     window.setInterval(function () {
         refreshProductsIfStale(true);
-    }, config.ozonPreview ? OZON_VERSION_POLL_MS : AUTO_REFRESH_INTERVAL_MS);
-    if (config.ozonPreview) {
-        nodes.reportRefresh.addEventListener('click', async function () {
-            if (state.productsRefreshing) return;
-            nodes.reportRefresh.disabled = true;
-            try {
-                if (!await loadProducts({ silent: true, preserveFilters: true, applyReport: true }))
-                    showToast('Не удалось обновить таблицу', 'error');
-            } finally {
-                nodes.reportRefresh.disabled = false;
-            }
-        });
-    }
+    }, AUTO_REFRESH_INTERVAL_MS);
 
     if (placeholderMode) {
         Array.prototype.forEach.call(

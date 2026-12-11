@@ -34,6 +34,7 @@ window.OzonPromotionsUI = (() => {
         const previous = sessions.get(root);
         if (previous?.key === key) {
             previous.product = product;
+            previous.table.setSellerPrice(product.price?.seller_price);
             return;
         }
         clear(root);

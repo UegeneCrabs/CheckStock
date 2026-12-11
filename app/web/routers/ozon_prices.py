@@ -1,6 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
+import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from app.access.economics_preview import require_preview
@@ -13,9 +14,11 @@ from app.dto.ozon_price_changes import (
     OzonPriceChangeHistory,
     OzonPriceChangeRequest,
     OzonPriceChangeView,
+    OzonPriceLimits,
 )
 from app.dto.ozon_promotions import OzonPromotionsQuery
 from app.infrastructure.ozon_price_changes_repository import OzonPriceChangeRepository
+from app.ozon.api import OzonApiError
 from app.ozon.tokens import OzonCredentialsNotFoundError
 from app.web.dependencies import AsyncResourcesDependency
 from app.web.json_gzip import require_json_write_response
@@ -47,6 +50,22 @@ async def preview(
         )
     except OzonCredentialsNotFoundError:
         raise HTTPException(HTTPStatus.BAD_GATEWAY, OzonPriceChangeIssue.ACCESS_DENIED) from None
+
+
+@router.get("/limits")
+async def limits(
+    request: Request,
+    query: Annotated[OzonPromotionsQuery, Query()],
+    resources: AsyncResourcesDependency,
+) -> OzonPriceLimits:
+    authorize(request, query.store)
+    await require_working_product(resources, query.store, query.article)
+    try:
+        return await ozon_price_change_service(resources, query.store).limits(query.article)
+    except OzonCredentialsNotFoundError:
+        raise HTTPException(HTTPStatus.BAD_GATEWAY, OzonPriceChangeIssue.ACCESS_DENIED) from None
+    except (OzonApiError, ValueError, TimeoutError, httpx.TransportError):
+        raise HTTPException(HTTPStatus.BAD_GATEWAY, OzonPriceChangeIssue.UNAVAILABLE) from None
 
 
 @router.get("")

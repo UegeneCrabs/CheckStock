@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import case, delete, func, insert, select, update
+from sqlalchemy import case, delete, insert, select, update
 
 from app.core.constants import OZON_PRICE_CHANGE_PENDING, OZON_PRICE_CHANGES, OzonPriceChangeState
 from app.dto.ozon_price_changes import OzonPriceChangeOperation
@@ -57,13 +57,14 @@ class OzonPriceChangeRepository:
     async def save(self, operation: OzonPriceChangeOperation, *, release: bool = False) -> None:
         table = table_for(OzonPriceChangeRecord)
         reservations = table_for(OzonPriceChangeReservation)
+        last_attempt = operation.price_sent_at or operation.sent_at
         async with self.database.transaction(write=True) as connection:
             await connection.execute(
                 update(table)
                 .where(table.c.id == str(operation.id))
                 .values(
                     state=operation.state.value,
-                    sent_at=operation.sent_at.isoformat() if operation.sent_at else None,
+                    sent_at=last_attempt.isoformat() if last_attempt else None,
                     payload=operation.model_dump_json(),
                 )
             )
@@ -111,13 +112,17 @@ class OzonPriceChangeRepository:
     async def attempts(self, store: str, article: str, since: datetime) -> int:
         table = table_for(OzonPriceChangeRecord)
         async with self.database.transaction() as connection:
-            count = await connection.scalar(
-                select(func.count())
-                .select_from(table)
-                .where(
+            rows = await connection.scalars(
+                select(table.c.payload).where(
                     table.c.store_slug == store,
                     table.c.article == article,
                     table.c.sent_at >= since.isoformat(),
                 )
             )
-        return int(count or 0)
+            count = 0
+            for value in rows:
+                operation = OzonPriceChangeOperation.model_validate_json(value)
+                count += int(operation.sent_at is not None and operation.sent_at >= since)
+                if operation.plan and operation.plan.changes_minimum and operation.price_sent_at:
+                    count += int(operation.price_sent_at >= since)
+            return count

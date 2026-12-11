@@ -1,10 +1,11 @@
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, time
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.engine import ScalarResult
+from sqlalchemy.ext.asyncio import AsyncConnection
 
-from app.core.constants import TIME, Marketplace
+from app.core.constants import OZON_LOGISTICS, TIME, Marketplace
 from app.dto.ozon_logistics import LogisticsSnapshot, LogisticsStoreData, LogisticsStoreSnapshot
 from app.infrastructure.async_database import AsyncDatabase, table_for, upsert
 from app.infrastructure.orm import StockItemRecord
@@ -23,14 +24,27 @@ class AsyncLogisticsRepository:
         self.database = database
 
     async def completed(self, store: str, day: date) -> bool:
-        table = table_for(OzonLogisticsRunRecord)
         async with self.database.transaction() as connection:
-            value = await connection.scalar(
-                select(table.c.completed_at).where(
-                    table.c.store_slug == store, table.c.day == day.isoformat()
-                )
-            )
-            return value is not None
+            return await self._completed(connection, store, day)
+
+    @staticmethod
+    async def _completed(connection: AsyncConnection, store: str, day: date) -> bool:
+        runs = table_for(OzonLogisticsRunRecord)
+        daily = table_for(OzonLogisticsDailyRecord)
+        completed_at = await connection.scalar(
+            select(runs.c.completed_at).where(runs.c.store_slug == store, runs.c.day == day.isoformat())
+        )
+        if completed_at is None:
+            return False
+        payload = await connection.scalar(
+            select(daily.c.payload)
+            .where(daily.c.store_slug == store, daily.c.day == day.isoformat())
+            .limit(1)
+        )
+        if payload is None:
+            return True
+        snapshot = LogisticsSnapshot.model_validate_json(payload)
+        return snapshot.version >= OZON_LOGISTICS.formula_version and snapshot.cohorts is not None
 
     async def articles(self, store: str) -> tuple[str, ...]:
         table = table_for(StockItemRecord)
@@ -46,13 +60,13 @@ class AsyncLogisticsRepository:
         daily = table_for(OzonLogisticsDailyRecord)
         runs = table_for(OzonLogisticsRunRecord)
         async with self.database.transaction(write=True) as connection:
-            previous = await connection.scalar(
-                select(runs.c.completed_at).where(
-                    runs.c.store_slug == snapshot.store_slug, runs.c.day == snapshot.period.day.isoformat()
+            if await self._completed(connection, snapshot.store_slug, snapshot.period.day):
+                return
+            await connection.execute(
+                delete(daily).where(
+                    daily.c.store_slug == snapshot.store_slug, daily.c.day == snapshot.period.day.isoformat()
                 )
             )
-            if previous is not None:
-                return
             for posting in snapshot.handed_off_cancellations:
                 await connection.execute(
                     upsert(
@@ -108,7 +122,7 @@ class AsyncLogisticsRepository:
                     table.c.store_slug == store, table.c.day == day.isoformat()
                 )
             )
-            if previous is None:
+            if previous is None or not await self._completed(connection, store, day):
                 await connection.execute(
                     upsert(
                         connection,
@@ -117,7 +131,7 @@ class AsyncLogisticsRepository:
                             "store_slug": store,
                             "day": day.isoformat(),
                             "attempted_at": datetime.now(UTC).isoformat(),
-                            "completed_at": None,
+                            "completed_at": previous,
                             "error": error,
                         },
                         ("store_slug", "day"),
@@ -177,7 +191,9 @@ class AsyncLogisticsRepository:
         for payload in payloads:
             snapshot = LogisticsSnapshot.model_validate_json(payload)
             products[snapshot.store_slug].append(
-                snapshot.with_cost_basis(cabinets[snapshot.store_slug].cost_basis(snapshot.article))
+                snapshot.with_buyout_percent(
+                    cabinets[snapshot.store_slug].logistics_buyout_percent(snapshot.article)
+                )
             )
         return tuple(
             LogisticsStoreData(

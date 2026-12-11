@@ -56,11 +56,27 @@ window.OzonLogisticsUI = (() => {
         const estimateSource = product.new_product_costs?.logistics ?? null;
         if (Boolean(session.estimateSource) !== Boolean(estimateSource)) {
             session.result = null;
-            session.changed = {};
         }
         session.estimateSource = estimateSource;
         const snapshot = session.snapshot;
         const old = inputs.querySelector('[data-ozon-logistics]');
+        if (session.block && old === session.block) {
+            old.querySelectorAll('[data-ozon-logistics-input]').forEach(control => {
+                const key = control.dataset.ozonLogisticsInput;
+                if (!Object.hasOwn(session.changed, key)) {
+                    control.value = (key === 'volume_l' ? volumeValue : inputValue)(original(session, key));
+                }
+                if (fields.some(([name]) => name === key)) control.closest('label').title = tooltip(snapshot, key);
+            });
+            for (const [key, value] of [['modeled', snapshot?.modeled_per_unit], ['actual', snapshot?.actual_per_unit]]) {
+                const row = old.querySelector('[data-ozon-logistics-reference="' + key + '"]');
+                row.hidden = Boolean(estimateSource);
+                row.querySelector('strong').textContent = amount(value) + ' ₽';
+            }
+            updateNote(session);
+            if (Object.keys(session.changed).length) queue(root, session);
+            return;
+        }
         if (old) old.remove();
         const block = element('details', 'ym-logistics ozon-logistics ue1c-calculator-row--expanded');
         block.dataset.ozonLogistics = '';
@@ -92,7 +108,7 @@ window.OzonLogisticsUI = (() => {
         const actual = element('div', 'ue1c-calculator-row');
         actual.dataset.ozonLogisticsReference = 'actual';
         actual.hidden = Boolean(session.estimateSource);
-        actual.append(element('span', '', 'Начисления на ожидаемый выкуп'), element('strong', '', amount(snapshot && snapshot.actual_per_unit) + ' ₽'));
+        actual.append(element('span', '', 'Логистика по начислениям на штуку'), element('strong', '', amount(snapshot && snapshot.actual_per_unit) + ' ₽'));
         content.append(actual);
         block.append(summary, content);
         inputs.append(block);
@@ -216,6 +232,7 @@ window.OzonLogisticsUI = (() => {
             const controller = new AbortController();
             session.controller = controller;
             const payload = {};
+            if (Object.keys(session.changed).every(key => key === 'buyout_percent' || key === 'total')) payload.cohorts = session.snapshot?.cohorts;
             fields.forEach(([key]) => { payload[key] = Object.hasOwn(session.changed, key) ? session.changed[key] : original(session, key); });
             payload.total = session.changed.total ?? null;
             try {
@@ -270,7 +287,6 @@ window.OzonLogisticsUI = (() => {
         const session = sessions.get(root);
         if (!session || session.productId !== productId) return;
         session.changed.buyout_percent = value;
-        delete session.changed.total;
         session.block.querySelector('[data-ozon-logistics-input="buyout_percent"]').value = value ?? '';
         queue(root, session);
     }

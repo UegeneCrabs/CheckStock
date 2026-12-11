@@ -11,6 +11,7 @@ from app.application.ozon_promotions import OzonPromotionsService
 from app.application.ports import OzonPriceChangeClient, OzonPriceChangeStore
 from app.config import settings
 from app.core.constants import (
+    LOCKS,
     OZON_PRICE_CHANGE_PENDING,
     OZON_PRICE_CHANGES,
     HTTPStatus,
@@ -27,6 +28,7 @@ from app.dto.ozon_price_changes import (
     OzonPriceChangeRequest,
     OzonPriceChangeStart,
     OzonPriceChangeView,
+    OzonPriceLimits,
 )
 from app.dto.ozon_prices import PriceValues
 from app.dto.ozon_promotions import OzonPromotions
@@ -64,6 +66,16 @@ class OzonPriceChangeService:
             identity=identity, prices=prices, promotions=promotions, received_at=self.clock()
         )
 
+    async def limits(self, article: str) -> OzonPriceLimits:
+        async with asyncio.timeout(settings.ozon_promotions_timeout_seconds):
+            identity = await self.client.identity(article)
+            prices = await self.client.price(article, identity.id)
+        if identity.offer_id != article or prices.offer_id != article or prices.product_id != identity.id:
+            raise ValueError("Unexpected price identity")
+        return OzonPriceLimits(
+            price=prices.price.price, min_price=prices.price.min_price, currency=prices.price.currency_code
+        )
+
     def _unchecked_promotions(self, product_id: int) -> OzonPromotions:
         return OzonPromotions(product_id=product_id, items=(), complete=False, checked_at=self.clock())
 
@@ -82,9 +94,15 @@ class OzonPriceChangeService:
             issue=operation.issue,
             refreshed=operation.refreshed,
             sent_at=operation.sent_at,
-            errors=tuple(error for item in operation.receipt.result for error in item.errors)
-            if operation.receipt
-            else (),
+            minimum_verified_at=operation.minimum_verified_at,
+            price_sent_at=operation.price_sent_at,
+            errors=tuple(
+                error
+                for receipt in (operation.minimum_receipt, operation.receipt)
+                if receipt
+                for item in receipt.result
+                for error in item.errors
+            ),
             created_at=operation.created_at,
             updated_at=operation.updated_at,
             expires_at=operation.expires_at,
@@ -129,7 +147,12 @@ class OzonPriceChangeService:
             prepared = plan(request, evidence)
             problem = issue(evidence, prepared, self.clock())
             state = OzonPriceChangeState.BLOCKED if problem else OzonPriceChangeState.PREPARED
-            if not problem and prepared and prepared.price == prepared.previous_price:
+            if (
+                not problem
+                and prepared
+                and not prepared.changes_minimum
+                and prepared.price == prepared.previous_price
+            ):
                 state = OzonPriceChangeState.UNCHANGED
             operation = operation.model_copy(
                 update={
@@ -209,129 +232,168 @@ class OzonPriceChangeService:
             return OzonPriceChangeStart(view=self.view(checking), start=True)
 
     async def execute(self, operation_id: UUID) -> None:
+        while True:
+            try:
+                await self._run_confirmed(operation_id)
+                return
+            except OzonPriceChangeBusyError:
+                await asyncio.sleep(LOCKS.retry_seconds)
+
+    async def _run_confirmed(self, operation_id: UUID) -> None:
         operation = await self.repository.get(operation_id)
-        try:
-            async with self.lock(operation.request.article):
-                operation = await self.repository.get(operation.id)
-                if operation.state != OzonPriceChangeState.CHECKING:
-                    return
-                try:
-                    observed = await self.evidence(operation.request.article)
-                    operation = operation.model_copy(update={"observed": observed})
-                    if operation.expires_at <= self.clock():
-                        await self.finish(
-                            operation, OzonPriceChangeState.EXPIRED, OzonPriceChangeIssue.EXPIRED
-                        )
-                        return
-                    problem = issue(observed, operation.plan, self.clock())
-                    if problem or operation.evidence is None or changed(operation.evidence, observed):
-                        await self.finish(
-                            operation, OzonPriceChangeState.CHANGED, problem or OzonPriceChangeIssue.CHANGED
-                        )
-                        return
-                    attempts = await self.repository.attempts(
-                        operation.request.store,
-                        operation.request.article,
-                        self.clock() - timedelta(seconds=OZON_PRICE_CHANGES.rate_window_seconds),
-                    )
-                    if attempts >= OZON_PRICE_CHANGES.updates_per_hour:
-                        await self.finish(
-                            operation, OzonPriceChangeState.BLOCKED, OzonPriceChangeIssue.RATE_LIMIT
-                        )
-                        return
-                    prepared = operation.plan
-                    if prepared is None:
-                        raise ValueError("Missing price plan")
-                    if prepared.price != ruble_price(prepared.price):
-                        await self.finish(
-                            operation, OzonPriceChangeState.CHANGED, OzonPriceChangeIssue.CHANGED
-                        )
-                        return
-                    operation = operation.model_copy(update={"sent_at": self.clock()})
-                    operation = await self.finish(operation, OzonPriceChangeState.SENDING)
-                    receipt = await self.client.update(
-                        OzonPriceChangePayload(
-                            prices=(
-                                OzonPriceChangeItem(
-                                    product_id=observed.identity.id,
-                                    price=prepared.price,
-                                    old_price=prepared.old_price,
-                                    min_price=prepared.min_price,
-                                    currency_code=prepared.currency,
-                                ),
-                            )
-                        )
-                    )
-                    operation = operation.model_copy(update={"receipt": receipt})
-                    if receipt.result[0].offer_id != operation.request.article:
-                        raise ValueError("Unexpected price receipt identity")
-                    if receipt.result[0].errors:
-                        await self.finish(
-                            operation, OzonPriceChangeState.REJECTED, OzonPriceChangeIssue.REJECTED
-                        )
-                        return
-                    operation = await self.finish(operation, OzonPriceChangeState.VERIFYING)
-                except OzonApiError as error:
-                    if operation.sent_at is None:
-                        await self.finish(operation, OzonPriceChangeState.FAILED, self.read_issue(error))
-                        return
-                    if error.status in (
-                        HTTPStatus.BAD_REQUEST,
-                        HTTPStatus.UNAUTHORIZED,
-                        HTTPStatus.FORBIDDEN,
-                        HTTPStatus.NOT_FOUND,
-                        HTTPStatus.UNPROCESSABLE_ENTITY,
-                        HTTPStatus.TOO_MANY_REQUESTS,
-                    ):
-                        await self.finish(
-                            operation,
-                            OzonPriceChangeState.REJECTED,
-                            OzonPriceChangeIssue.RATE_LIMIT
-                            if error.status == HTTPStatus.TOO_MANY_REQUESTS
-                            else self.read_issue(error),
-                        )
-                        return
-                    operation = await self.finish(
-                        operation, OzonPriceChangeState.UNCERTAIN, OzonPriceChangeIssue.WRITE_UNCERTAIN
-                    )
-                except Exception:
-                    logger.exception("ozon_price_change_failed operation=%s", operation.id)
-                    if operation.sent_at is None:
-                        await self.finish(
-                            operation, OzonPriceChangeState.FAILED, OzonPriceChangeIssue.UNAVAILABLE
-                        )
-                        return
-                    operation = await self.finish(
-                        operation, OzonPriceChangeState.UNCERTAIN, OzonPriceChangeIssue.WRITE_UNCERTAIN
-                    )
-                finally:
-                    self.promotions.invalidate(operation.request.article)
-                for attempt in range(settings.ozon_price_change_verify_attempts):
-                    operation = await self.verify(operation)
-                    if operation.state == OzonPriceChangeState.SUCCEEDED:
-                        break
-                    if attempt + 1 < settings.ozon_price_change_verify_attempts:
-                        await asyncio.sleep(settings.ozon_price_change_verify_interval_seconds)
-        except OzonPriceChangeBusyError:
+        async with self.lock(operation.request.article):
+            operation = await self.repository.get(operation_id)
+            if operation.state != OzonPriceChangeState.CHECKING:
+                return
+            try:
+                await self._execute(operation)
+            except asyncio.CancelledError:
+                await asyncio.shield(self._interrupted(operation_id, OzonPriceChangeIssue.INTERRUPTED))
+                raise
+            except Exception as error:
+                logger.exception("ozon_price_change_failed operation=%s", operation.id)
+                await self._interrupted(operation_id, self.read_issue(error))
+            finally:
+                self.promotions.invalidate(operation.request.article)
+
+    async def _interrupted(self, operation_id: UUID, problem: OzonPriceChangeIssue) -> None:
+        operation = await self.repository.get(operation_id)
+        if operation.state not in OZON_PRICE_CHANGE_PENDING:
             return
-        except asyncio.CancelledError:
-            await asyncio.shield(
-                self.finish(
-                    operation,
-                    OzonPriceChangeState.UNCERTAIN if operation.sent_at else OzonPriceChangeState.FAILED,
-                    OzonPriceChangeIssue.WRITE_UNCERTAIN
-                    if operation.sent_at
-                    else OzonPriceChangeIssue.INTERRUPTED,
-                )
+        if operation.minimum_verified_at and operation.price_sent_at is None:
+            await self.finish(operation, OzonPriceChangeState.PARTIAL, problem)
+        elif operation.sent_at:
+            await self.finish(operation, OzonPriceChangeState.UNCERTAIN, OzonPriceChangeIssue.WRITE_UNCERTAIN)
+        else:
+            await self.finish(operation, OzonPriceChangeState.FAILED, problem)
+
+    async def _execute(self, operation: OzonPriceChangeOperation) -> None:
+        original, prepared = operation.evidence, operation.plan
+        observed = await self.evidence(operation.request.article)
+        operation = operation.model_copy(update={"observed": observed})
+        if operation.expires_at <= self.clock():
+            await self.finish(operation, OzonPriceChangeState.EXPIRED, OzonPriceChangeIssue.EXPIRED)
+            return
+        problem = issue(observed, prepared, self.clock())
+        if problem or original is None or prepared is None or changed(original, observed):
+            await self.finish(
+                operation, OzonPriceChangeState.CHANGED, problem or OzonPriceChangeIssue.CHANGED
             )
-            raise
+            return
+        change_price = prepared.price != prepared.previous_price
+        if change_price and prepared.price != ruble_price(prepared.price):
+            await self.finish(operation, OzonPriceChangeState.CHANGED, OzonPriceChangeIssue.CHANGED)
+            return
+        attempts = await self.repository.attempts(
+            operation.request.store,
+            operation.request.article,
+            self.clock() - timedelta(seconds=OZON_PRICE_CHANGES.rate_window_seconds),
+        )
+        if attempts + int(change_price) + int(prepared.changes_minimum) > OZON_PRICE_CHANGES.updates_per_hour:
+            await self.finish(operation, OzonPriceChangeState.BLOCKED, OzonPriceChangeIssue.RATE_LIMIT)
+            return
+        if prepared.changes_minimum:
+            operation = await self._send(operation, minimum=True)
+            operation = await self._poll(operation, settings.ozon_minimum_verify_attempts)
+            if operation.state != OzonPriceChangeState.VERIFYING or not operation.minimum_verified_at:
+                return
+            self.promotions.invalidate(operation.request.article)
+            observed = await self.evidence(operation.request.article)
+            expected_prices = original.prices.price.model_copy(update={"min_price": prepared.min_price})
+            expected = original.model_copy(
+                update={"prices": original.prices.model_copy(update={"price": expected_prices})}
+            )
+            operation = operation.model_copy(update={"observed": observed})
+            problem = issue(observed, prepared, self.clock())
+            if problem or changed(expected, observed):
+                await self.finish(
+                    operation, OzonPriceChangeState.PARTIAL, problem or OzonPriceChangeIssue.CHANGED
+                )
+                return
+        operation = await self._send(operation, minimum=False)
+        await self._poll(operation, settings.ozon_price_change_verify_attempts)
+
+    async def _send(self, operation: OzonPriceChangeOperation, *, minimum: bool) -> OzonPriceChangeOperation:
+        prepared, original = operation.plan, operation.evidence
+        if prepared is None or original is None:
+            raise ValueError("Missing price plan")
+        payload = OzonPriceChangePayload(
+            prices=(
+                OzonPriceChangeItem(
+                    product_id=original.identity.id,
+                    price=prepared.previous_price if minimum else prepared.price,
+                    old_price=prepared.old_price,
+                    min_price=prepared.min_price,
+                    currency_code=prepared.currency,
+                ),
+            )
+        )
+        now = self.clock()
+        operation = operation.model_copy(
+            update={
+                "sent_at": operation.sent_at or now,
+                "price_sent_at": None if minimum else now,
+            }
+        )
+        operation = await self.finish(operation, OzonPriceChangeState.SENDING)
+        rejected = (
+            OzonPriceChangeState.PARTIAL if operation.minimum_verified_at else OzonPriceChangeState.REJECTED
+        )
+        try:
+            receipt = await self.client.update(payload)
+            item = receipt.result[0]
+            if (
+                len(receipt.result) != 1
+                or item.product_id != original.identity.id
+                or item.offer_id != operation.request.article
+            ):
+                raise ValueError("Unexpected price receipt identity")
+            operation = operation.model_copy(update={"minimum_receipt" if minimum else "receipt": receipt})
+            if item.errors or not item.updated:
+                return await self.finish(operation, rejected, OzonPriceChangeIssue.REJECTED)
+        except OzonApiError as error:
+            if error.status in (
+                HTTPStatus.BAD_REQUEST,
+                HTTPStatus.UNAUTHORIZED,
+                HTTPStatus.FORBIDDEN,
+                HTTPStatus.NOT_FOUND,
+                HTTPStatus.UNPROCESSABLE_ENTITY,
+                HTTPStatus.TOO_MANY_REQUESTS,
+            ):
+                problem = (
+                    OzonPriceChangeIssue.RATE_LIMIT
+                    if error.status == HTTPStatus.TOO_MANY_REQUESTS
+                    else self.read_issue(error)
+                )
+                return await self.finish(operation, rejected, problem)
+            return await self.finish(
+                operation, OzonPriceChangeState.UNCERTAIN, OzonPriceChangeIssue.WRITE_UNCERTAIN
+            )
+        except (ValueError, IndexError, TimeoutError, httpx.TransportError):
+            return await self.finish(
+                operation, OzonPriceChangeState.UNCERTAIN, OzonPriceChangeIssue.WRITE_UNCERTAIN
+            )
+        return await self.finish(operation, OzonPriceChangeState.VERIFYING)
+
+    async def _poll(self, operation: OzonPriceChangeOperation, attempts: int) -> OzonPriceChangeOperation:
+        if operation.state not in OZON_PRICE_CHANGE_PENDING:
+            return operation
+        for attempt in range(attempts):
+            operation = await self.verify(operation)
+            if operation.state != OzonPriceChangeState.UNCERTAIN:
+                break
+            if attempt + 1 < attempts:
+                await asyncio.sleep(settings.ozon_price_change_verify_interval_seconds)
+        return operation
 
     async def verify(self, operation: OzonPriceChangeOperation) -> OzonPriceChangeOperation:
-        original = operation.evidence
+        original, prepared = operation.evidence, operation.plan
         try:
-            if original is not None:
+            if original is not None and prepared is not None:
                 async with asyncio.timeout(settings.ozon_promotions_timeout_seconds):
                     prices = await self.client.price(operation.request.article, original.identity.id)
+                if prices.product_id != original.identity.id or prices.offer_id != original.identity.offer_id:
+                    raise ValueError("Unexpected price identity")
                 observed = OzonPriceChangeEvidence(
                     identity=original.identity,
                     prices=prices,
@@ -339,7 +401,25 @@ class OzonPriceChangeService:
                     received_at=self.clock(),
                 )
                 operation = operation.model_copy(update={"observed": observed})
-                if confirmed_price(operation, prices):
+                if prepared.changes_minimum and operation.price_sent_at is None:
+                    if (
+                        prices.price.currency_code == prepared.currency
+                        and prices.price.min_price == prepared.min_price
+                    ):
+                        operation = operation.model_copy(
+                            update={"minimum_verified_at": operation.minimum_verified_at or self.clock()}
+                        )
+                        if (
+                            prices.price.price != prepared.previous_price
+                            or prices.price.old_price != prepared.old_price
+                        ):
+                            return await self.finish(
+                                operation, OzonPriceChangeState.PARTIAL, OzonPriceChangeIssue.CHANGED
+                            )
+                        if prepared.price != prepared.previous_price:
+                            return await self.finish(operation, OzonPriceChangeState.VERIFYING)
+                        return await self._verified(operation, observed)
+                elif confirmed_price(operation, prices):
                     return await self._verified(operation, observed)
         except Exception:
             logger.exception("ozon_price_change_verify_failed operation=%s", operation.id)
@@ -386,6 +466,14 @@ class OzonPriceChangeService:
                     return self.view(operation)
                 if operation.sent_at:
                     operation = await self.verify(operation)
+                    if (
+                        operation.state == OzonPriceChangeState.VERIFYING
+                        and operation.minimum_verified_at
+                        and operation.price_sent_at is None
+                    ):
+                        operation = await self.finish(
+                            operation, OzonPriceChangeState.PARTIAL, OzonPriceChangeIssue.INTERRUPTED
+                        )
                 elif operation.expires_at <= self.clock():
                     operation = await self.finish(
                         operation, OzonPriceChangeState.FAILED, OzonPriceChangeIssue.INTERRUPTED

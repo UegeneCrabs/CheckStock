@@ -1,8 +1,6 @@
 <template id="ozon-report-publication-template">
     <div class="ue1c-report-publication" id="ue1c-report-publication" hidden>
         <time id="ue1c-report-published-at"></time>
-        <span id="ue1c-report-update-available" role="status" hidden>Доступно обновление</span>
-        <button type="button" id="ue1c-report-refresh" hidden>Обновить таблицу</button>
     </div>
 </template>
 <template id="ozon-profit-prices-template">
@@ -13,12 +11,24 @@
                 <input type="number" data-ozon-calculator-input="base_price" data-ozon-price-input="base_price" min="0" step="0.01" aria-label="Предельная цена без акций" placeholder="—" /><b>₽</b>
             </span>
         </label>
-        <label class="ue1c-calculator-row ozon-price-row">
-            <span>Цена с акц.</span>
-            <span class="ue1c-calculator-field">
-                <input type="number" data-ozon-calculator-input="seller_price" data-ozon-price-input="seller_price" min="0" step="0.01" aria-label="Цена с акцией" placeholder="—" /><b>₽</b>
-            </span>
-        </label>
+        <div class="ozon-seller-prices">
+            <div class="ozon-seller-heading">
+                <label class="ue1c-calculator-row ozon-price-row">
+                    <span>Цена с акц.</span>
+                    <span class="ue1c-calculator-field">
+                        <input type="number" data-ozon-calculator-input="seller_price" data-ozon-price-input="seller_price" min="0" step="0.01" aria-label="Цена с акцией" placeholder="—" /><b>₽</b>
+                    </span>
+                </label>
+                <button type="button" class="ozon-limits-toggle" aria-label="Цены в кабинете Ozon" aria-controls="ozon-price-limits" aria-expanded="false"></button>
+            </div>
+            <div id="ozon-price-limits" hidden>
+                <div>Цена без акций <output data-live-price>—</output></div>
+                <div>Минимум Ozon <output data-live-minimum>—</output></div>
+                <label>Новый минимум, ₽ <input type="number" min="0.01" step="0.01" data-minimum-input disabled></label>
+                <span data-limits-status role="status"></span>
+                <button type="button" data-reload-limits hidden>Повторить загрузку</button>
+            </div>
+        </div>
         <label class="ue1c-calculator-row ozon-price-row">
             <span>Цена с СПП</span>
             <span class="ue1c-calculator-field">
@@ -157,5 +167,6 @@
     </section>
 </template>
 <script src="/static/economics/ozon/table-layout.js?v=20261210-column-filter"></script>
+<script src="/static/economics/ozon/report-updates.js?v=20261211"></script>
 <!-- include: economics/shared/dashboard.html -->
 <link rel="stylesheet" href="/static/economics/ozon/dashboard-layout.css?v=20261210-column-filter" />

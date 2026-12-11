@@ -321,10 +321,20 @@ window.OzonCalculatorHelpContent = (() => {
             d.formula = '(Получено − клиентские возвраты) / (получено + отмены после передачи в доставку) × 100.';
             d.calculation = pct(value);
             d.note = 'Общий выкуп товара по FBO и FBS за 30 завершённых дней.';
-        } else if (key === 'actual' || key === 'total' && !Object.keys(c).length) {
-            d.formula = 'Все учтённые расходы доставки / ' + orderBasis + '.';
-            d.calculation = orderCost(s?.total_expenses, s?.cost_basis, value);
-            d.note = 'Учитываются начисления внутри окна по отправлениям этого окна. Поздние начисления и более старые отправления могут не входить в снимок.';
+        } else if (key === 'actual' || key === 'total' && Object.keys(c).every(field => field === 'buyout_percent')) {
+            const groups = s?.cohorts, basis = s?.cost_basis;
+            const percent = key === 'total' && Object.hasOwn(c, 'buyout_percent') ? c.buyout_percent : basis?.buyout_percent;
+            d.formula = 'Доставка и возвраты завершённых отправлений / фактические выкупы этих отправлений + упаковка и забор / ожидаемые выкупы отправлений с этими услугами.';
+            d.calculation = groups ? lines(
+                'Доставка и возвраты: ' + rub(groups.completed_expenses) + ' / ' + n(groups.retained_units) + ' шт.',
+                Number(groups.early_expenses) !== 0
+                    ? 'Упаковка и забор: ' + rub(groups.early_expenses) + ' / ((' + n(groups.early_units) + ' − ' + n(groups.early_cancelled_units) + ') × ' + n(percent) + ' / 100).'
+                    : 'Упаковка и забор: 0 ₽.',
+                'Итого на штуку: ' + rub(value)
+            ) : 'Для расчёта нужен снимок с детализацией по отправлениям.';
+            d.note = lines('Клиентские возвраты вычтены из полученных штук.', key === 'total' && Object.hasOwn(c, 'buyout_percent') ? 'Для ранних услуг применён введённый процент выкупа.' : 'Для ранних услуг применён процент выкупа карточки за период снимка.',
+                groups && !groups.quantities_known && 'По частичным начислениям нельзя однозначно определить количество штук.',
+                Number(groups?.pending_delivery_expenses) ? 'Расходы доставки по незавершённым отправлениям исключены: ' + rub(groups.pending_delivery_expenses) + '.' : '');
         } else if (key === 'total' || key === 'modeled') {
             const v = key === 'modeled' ? s?.inputs || {} : { ...inputs, ...c };
             d.formula = '(Туда + наценка) / доля выкупа + (обратно + обработка) × (1 − доля выкупа) / доля выкупа + до места выдачи + прочие. Доля выкупа = выкуп / 100.';

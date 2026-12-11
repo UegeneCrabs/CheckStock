@@ -133,13 +133,23 @@ export interface FboCostSnapshot {
   period: {start: string; end: string}
   cost_basis: {ordered: number; cancelled: number; buyout_percent: number | null} | null
 }
+interface LogisticsCohorts {
+  completed_expenses: Amount
+  completed_units: number
+  retained_units: number
+  early_expenses: Amount
+  early_units: number
+  early_cancelled_units: number
+  pending_delivery_expenses: Amount
+  quantities_known: boolean
+}
 export interface Detail extends Omit<Metrics, 'period_issues'> {
   price: Record<PriceField, {amount: Amount | null; currency: string | null; stale: boolean; state: string; received_at: string | null}>
   details: {purchase_cost: number | null; fulfillment_cost: number | null; team_commission_percent: number | null; source_sheet_title: string | null; source_row: number | null; source_synced_at: string | null}
   commission: {amount: Amount | null; percent: Amount | null}
   cabinet: {expenses: Record<string, Amount | null>; target_drr_percent: number; target_roi_percent: number} | null
   calculator: CalculatorMetrics | null
-  logistics: {snapshot: FboCostSnapshot & {total_expenses: Amount; inputs: MarginInputs; actual_per_unit: Amount | null; modeled_per_unit: Amount | null} | null; stale: boolean}
+  logistics: {snapshot: FboCostSnapshot & {total_expenses: Amount; inputs: MarginInputs; actual_per_unit: Amount | null; modeled_per_unit: Amount | null; cohorts?: LogisticsCohorts | null} | null; stale: boolean}
   storage: {snapshot: FboCostSnapshot & {expenses: Amount; per_unit: Amount | null} | null; stale: boolean}
   new_product_costs: {logistics: {volume_l: Amount | null} | null} | null
 }
@@ -149,7 +159,7 @@ export interface Operation {
   issue?: string | null
   price?: {amount: Amount; currency: string}
   plan?: {
-    price: Amount; previous_price: Amount; old_price: Amount; min_price: Amount; currency: string
+    price: Amount; previous_price: Amount; old_price: Amount; min_price: Amount; previous_min_price?: Amount | null; currency: string
     prediction?: Record<PriceField, Amount | null>
     previous_prices?: Record<PriceField, {amount: Amount | null}> | null
     impacts: {action_id: number; title: string; expected_participation: boolean | null}[]

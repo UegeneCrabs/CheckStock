@@ -91,6 +91,7 @@ class OzonHistoryEvidence:
 
 class OzonHistoryDay(DtoModel):
     buyout: OzonEffectiveBuyout = OzonEffectiveBuyout()
+    buyout_formula_version: int | None = None
     date: date
     orders_count: int | None
     turnover_rub: Decimal | None

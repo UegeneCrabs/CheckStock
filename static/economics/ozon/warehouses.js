@@ -47,7 +47,7 @@ window.OzonWarehousesUI = (() => {
             title.append(toggle);
             total.append(title);
             figures(total, group.total, period);
-            const visibleRows = group.rows.filter(item => item.available > 0);
+            const visibleRows = group.rows.filter(item => (item.available ?? 0) !== 0 || item.inbound > 0);
             for (const item of visibleRows) {
                 const row = rows.insertRow();
                 const name = document.createElement('th');

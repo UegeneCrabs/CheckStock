@@ -4,10 +4,10 @@ from datetime import datetime
 from decimal import Decimal
 
 from app.core.constants import OZON_LOGISTICS, OzonLogisticsPart, OzonLogisticsState
-from app.dto.ozon_cabinet import OzonFboCostBasis
 from app.dto.ozon_logistics import (
     LogisticsCalculation,
     LogisticsCharge,
+    LogisticsCohorts,
     LogisticsEvidence,
     LogisticsInputs,
     LogisticsScenario,
@@ -39,11 +39,27 @@ def modeled_cost(values: LogisticsInputs | LogisticsScenario) -> Decimal | None:
 
 def calculate(values: LogisticsScenario) -> LogisticsCalculation:
     modeled = modeled_cost(values)
+    amount = values.cohorts.per_unit(values.buyout_percent) if values.cohorts else modeled
     return LogisticsCalculation(
-        total=values.total if values.total is not None else modeled,
+        total=values.total if values.total is not None else amount,
         modeled=modeled,
         manual=values.total is not None,
     )
+
+
+@dataclass(slots=True, kw_only=True)
+class PostingFees:
+    expenses: Decimal = Decimal(0)
+    units: int = 0
+    entries: int = 0
+
+    def add(self, expense: Decimal, units: int) -> None:
+        self.expenses += expense
+        self.units = max(self.units, units)
+        self.entries += 1
+
+    def coverage_known(self, quantity: int) -> bool:
+        return self.entries <= 1 or self.units == quantity
 
 
 @dataclass(slots=True, kw_only=True)
@@ -52,9 +68,46 @@ class ChargedItem:
     quantity: int
     status: str
     returned: int = 0
+    early: PostingFees = field(default_factory=PostingFees)
+    delivery: PostingFees = field(default_factory=PostingFees)
     amounts: dict[int, Decimal] = field(default_factory=dict)
     quantities: dict[int, int] = field(default_factory=dict)
     confirmed_quantities: dict[int, int] = field(default_factory=dict)
+
+
+def matched_cohorts(lines: list[ChargedItem]) -> LogisticsCohorts:
+    completed_expenses = early_expenses = pending_expenses = Decimal(0)
+    completed = retained = early_units = early_cancelled = 0
+    early_known = retained_known = True
+    for line in lines:
+        early, delivery = line.early, line.delivery
+        cancelled = line.status == OZON_LOGISTICS.cancelled_status
+        early_expenses += early.expenses
+        early_units += early.units
+        if cancelled:
+            early_cancelled += early.units
+        else:
+            early_known &= early.coverage_known(line.quantity)
+        if not (cancelled or line.status == OZON_LOGISTICS.delivered_status):
+            pending_expenses += delivery.expenses
+            continue
+        completed_expenses += delivery.expenses
+        completed += delivery.units
+        if not cancelled and delivery.units and line.returned < line.quantity:
+            retained_known &= delivery.coverage_known(line.quantity)
+            if delivery.units < line.quantity and 0 < line.returned < line.quantity:
+                retained_known = False
+            retained += max(0, delivery.units - line.returned)
+    return LogisticsCohorts(
+        completed_expenses=completed_expenses,
+        completed_units=completed,
+        retained_units=retained,
+        early_expenses=early_expenses,
+        early_units=early_units,
+        early_cancelled_units=early_cancelled,
+        pending_delivery_expenses=pending_expenses,
+        quantities_known=retained_known and (early_known or early_expenses == 0),
+    )
 
 
 def normalize(
@@ -62,7 +115,7 @@ def normalize(
     evidence: LogisticsEvidence,
     articles: tuple[str, ...],
     now: datetime,
-    cost_basis: Callable[[str], OzonFboCostBasis | None],
+    buyout_percent: Callable[[str], float | None],
 ) -> LogisticsStoreSnapshot:
     types = {item.id: item.name for item in evidence.types}
     if len(types) != len(evidence.types):
@@ -73,8 +126,9 @@ def normalize(
     ):
         raise ValueError("Missing Ozon logistics accrual types")
     items: dict[tuple[str, str], ChargedItem] = {}
+    posting_items: dict[str, list[ChargedItem]] = {}
     for posting in evidence.postings:
-        if not posting.products:
+        if not posting.posting_number or not posting.products:
             raise ValueError("Ozon posting has no products")
         for product in posting.products:
             key = (posting.posting_number, product.sku)
@@ -83,35 +137,40 @@ def normalize(
             items[key] = ChargedItem(
                 article=product.offer_id, quantity=product.quantity, status=posting.status
             )
+            posting_items.setdefault(posting.posting_number, []).append(items[key])
     for posting_accruals in evidence.accruals:
         for accrual in posting_accruals.accruals:
             if not evidence.period.start <= accrual.accrual_date <= evidence.period.end:
                 continue
             if accrual.type_id not in types:
                 raise ValueError("Unknown Ozon accrual type")
-            if types[accrual.type_id] not in parts:
+            service = types[accrual.type_id]
+            if service not in parts:
                 continue
+            early_service = service in OZON_LOGISTICS.early_services
             matched = (
                 [items[(posting_accruals.posting_number, accrual.sku)]]
                 if (posting_accruals.posting_number, accrual.sku) in items
                 else []
             )
             if not accrual.sku:
-                matched = [
-                    item
-                    for (posting_number, _), item in items.items()
-                    if posting_number == posting_accruals.posting_number
-                ]
-                if parts[types[accrual.type_id]] != OzonLogisticsPart.EXTRA and len(matched) != 1:
+                matched = posting_items.get(posting_accruals.posting_number, [])
+                if not early_service and len(matched) != 1:
                     raise ValueError("Unallocated logistics service shared by multiple SKUs")
             if not matched or accrual.accrued.currency != OZON_LOGISTICS.currency:
                 raise ValueError("Unallocated or incompatible logistics accrual")
             total_quantity = sum(item.quantity for item in matched)
             for item in matched:
-                count = accrual.quantity if accrual.sku and accrual.quantity is not None else item.quantity
+                count = (
+                    accrual.quantity
+                    if accrual.quantity is not None and (accrual.sku or not early_service)
+                    else item.quantity
+                )
                 if count > item.quantity:
                     raise ValueError("Accrual quantity exceeds posting quantity")
                 amount = accrual.accrued.amount * item.quantity / total_quantity
+                fees = item.early if early_service else item.delivery
+                fees.add(-amount, count)
                 item.amounts[accrual.type_id] = item.amounts.get(accrual.type_id, Decimal(0)) - amount
                 if amount < 0:
                     identified = accrual.quantity if len(matched) == 1 and accrual.quantity is not None else 1
@@ -214,6 +273,7 @@ def normalize(
         )
         products.append(
             LogisticsSnapshot(
+                cohorts=matched_cohorts(lines),
                 store_slug=store,
                 article=article,
                 period=evidence.period,
@@ -247,7 +307,7 @@ def normalize(
                     for type_id, amount in sorted(charge_amounts.items())
                 ),
                 issues=tuple(sorted(issues)),
-            ).with_cost_basis(cost_basis(article))
+            ).with_buyout_percent(buyout_percent(article))
         )
     return LogisticsStoreSnapshot(
         store_slug=store,

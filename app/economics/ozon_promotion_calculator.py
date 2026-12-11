@@ -107,15 +107,25 @@ def calculate_table(
     settings: OzonBoostSettings,
 ) -> tuple[OzonPromotionTableRow, ...]:
     rows = []
-    results: dict[Decimal, OzonMarginResult] = {}
+    results: dict[Decimal, OzonMarginResult | None] = {}
 
     def cached_result(
         scenario: OzonPromotionCalculationRequest, price: Decimal | None
     ) -> OzonMarginResult | None:
-        if price is None or price <= 0 or table.currency != OZON_PROMOTIONS.currency:
+        if (
+            not table.include_results
+            or price is None
+            or price <= 0
+            or table.currency != OZON_PROMOTIONS.currency
+        ):
             return None
         if price not in results:
-            results[price] = result_at_price(scenario.model_copy(update={"price": price}), price_calculator)
+            try:
+                results[price] = result_at_price(
+                    scenario.model_copy(update={"price": price}), price_calculator
+                )
+            except (ValueError, DecimalException):
+                results[price] = None
         return results[price]
 
     for item in table.items:
@@ -130,11 +140,7 @@ def calculate_table(
         if limit is not None and limit.currency != table.currency:
             limit = None
         limit_price = limit.amount if limit is not None else None
-        result = cached_result(scenario, item.price if item.price is not None else limit_price)
-        try:
-            limit_result = cached_result(scenario, limit_price)
-        except (ValueError, DecimalException):
-            limit_result = None
+        limit_result = cached_result(scenario, limit_price)
         eligible = eligible_price(scenario)
         boost = boost_percent(scenario, settings) if eligible else None
         if eligible is False:
@@ -145,7 +151,7 @@ def calculate_table(
                 limit=limit,
                 eligible=eligible,
                 boost_percent=boost,
-                result=result,
+                result=limit_result,
                 roi_at_limit=limit_result.roi if limit_result is not None else None,
             )
         )

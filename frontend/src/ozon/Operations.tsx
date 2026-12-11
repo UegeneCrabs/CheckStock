@@ -9,12 +9,14 @@ import { format, formatTime } from './format'
 
 const pendingStates = ['checking', 'sending', 'verifying']
 const stateLabels: Record<string, string> = {
+  partial: 'Минимум изменён. Проверьте цену и подтвердите отдельную отправку.',
   prepared: 'Готово к подтверждению', blocked: 'Операция недоступна', checking: 'Проверяем', sending: 'Отправляем',
   verifying: 'Проверяем результат в Ozon', uncertain: 'Результат требует проверки', succeeded: 'Выполнено',
   rejected: 'Ozon отклонил операцию', changed: 'Данные Ozon изменились', expired: 'Подтверждение истекло',
   already_participating: 'Товар уже в акции', unchanged: 'Цена уже действует', failed: 'Операция завершилась с ошибкой',
 }
 const issueLabels: Record<string, string> = {
+  minimum_first: 'Новый минимум выше текущей цены без акций.',
   incomplete: 'Ozon вернул неполные данные.', unavailable: 'Данные Ozon временно недоступны.',
   access_denied: 'Проверьте доступы кабинета Ozon.', min_price: 'Цена ниже допустимого минимума.',
   price_limit: 'Цена превышает предел акции.', stock_required: 'Укажите количество товара для акции.',
@@ -97,9 +99,10 @@ export function Operations({endpoint, product, draft, label, enabled, onApplied}
       {current.current_price && <p>Текущая цена · {format(current.current_price.amount, ' ₽')}</p>}
       {current.calculation && <OperationResult result={current.calculation.result} />}
       {current.warnings?.map((warning) => <p key={warning}>{issueLabels[warning] ?? warning}</p>)}
-      {current.plan && <><p>Цена поставщика · {format(current.plan.previous_price)} → {format(current.plan.price)} {current.plan.currency}</p>
+      {current.plan && <><p>Цена без акций · {format(current.plan.previous_price)} → {format(current.plan.price)} {current.plan.currency}</p>
         <dl className="ozon-price-save-limits">
-          <dt>Минимальная цена</dt><dd>{format(current.plan.min_price, ' ₽')}</dd>
+          <dt>Минимальная цена</dt><dd>{current.plan.previous_min_price != null &&
+            <>{format(current.plan.previous_min_price, ' ₽')} → </>}{format(current.plan.min_price, ' ₽')}</dd>
           <dt>Зачёркнутая цена</dt><dd>{format(current.plan.old_price, ' ₽')}</dd>
         </dl>
         {current.plan.prediction && <table className="ozon-detail-table"><thead><tr><th>Цена</th><th>Сейчас</th><th>Оценка</th></tr></thead>

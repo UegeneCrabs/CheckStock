@@ -1,9 +1,9 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import AwareDatetime, Field, StrictBool
+from pydantic import AwareDatetime, Field, StrictBool, model_validator
 
 from app.core.constants import (
     OZON_PRICE_CHANGES,
@@ -34,6 +34,20 @@ class OzonPriceChangeRequest(DtoModel):
     article: str = Field(min_length=1)
     target_field: OzonPriceField
     target_price: PriceChangeAmount
+    new_min_price: PriceChangeAmount | None = None
+    minimum_only: bool = False
+
+    @model_validator(mode="after")
+    def require_minimum(self) -> Self:
+        if self.minimum_only and self.new_min_price is None:
+            raise ValueError("A minimum-only change requires a minimum")
+        return self
+
+
+class OzonPriceLimits(DtoModel):
+    price: PriceAmount | None
+    min_price: PriceAmount | None
+    currency: str | None
 
 
 class OzonPriceChangeConfirm(DtoModel):
@@ -87,10 +101,15 @@ class OzonPriceChangePlan(DtoModel):
     previous_price: PriceAmount
     old_price: PriceAmount
     min_price: PriceAmount
+    previous_min_price: PriceAmount | None = None
     currency: str
     prediction: OzonPriceCalculation
     impacts: tuple[OzonPriceChangeImpact, ...]
     previous_prices: PriceValues | None = None
+
+    @property
+    def changes_minimum(self) -> bool:
+        return self.previous_min_price is not None and self.min_price != self.previous_min_price
 
 
 class OzonPriceChangeItem(DtoModel):
@@ -131,6 +150,9 @@ class OzonPriceChangeOperation(DtoModel):
     updated_at: AwareDatetime
     expires_at: AwareDatetime
     sent_at: AwareDatetime | None = None
+    minimum_verified_at: AwareDatetime | None = None
+    price_sent_at: AwareDatetime | None = None
+    minimum_receipt: OzonPriceChangeReceipt | None = None
     evidence: OzonPriceChangeEvidence | None = None
     observed: OzonPriceChangeEvidence | None = None
     plan: OzonPriceChangePlan | None = None
@@ -153,6 +175,8 @@ class OzonPriceChangeView(DtoModel):
     errors: tuple[OzonPriceChangeError, ...] = ()
     refreshed: PriceValues | None = None
     sent_at: datetime | None = None
+    minimum_verified_at: datetime | None = None
+    price_sent_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
     expires_at: datetime

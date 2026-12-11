@@ -1,7 +1,19 @@
-from sqlalchemy import BigInteger, Integer, String, Text
+from sqlalchemy import BigInteger, Integer, LargeBinary, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.orm import OrmBase
+
+
+class OzonReportSnapshotRecord(OrmBase):
+    __tablename__ = "ozon_table_publications"
+
+    scope: Mapped[str] = mapped_column(String, primary_key=True)
+    source: Mapped[str] = mapped_column(String)
+    version: Mapped[str] = mapped_column(String)
+    started_at: Mapped[str] = mapped_column(String)
+    published_at: Mapped[str] = mapped_column(String, index=True)
+    payload: Mapped[bytes] = mapped_column(LargeBinary)
+    identity_size: Mapped[int] = mapped_column(Integer)
 
 
 class OzonEconomicsRevisionRecord(OrmBase):

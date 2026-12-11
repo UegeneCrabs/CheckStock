@@ -16,8 +16,15 @@ window.OzonHistoryUI = (() => {
         session.wrap.parentElement.removeAttribute('aria-busy');
     }
 
-    async function render(root, product, userKey) {
-        if (sessions.get(root)?.productId === product.id) return;
+    async function render(root, product, userKey, refresh = false) {
+        const current = sessions.get(root);
+        if (current?.productId === product.id) {
+            if (refresh && current.chart) {
+                current.cache.clear();
+                return load(root, product, current);
+            }
+            return;
+        }
         clear(root);
         const wrap = root.querySelector('#ue1c-chart-wrap');
         const heading = wrap.closest('section').querySelector('h3');

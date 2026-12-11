@@ -5,7 +5,12 @@ from app.dto.orders import OzonOrderDayState
 from app.dto.ozon_advertising import AdvertisingFact, AdvertisingPeriod, AdvertisingSnapshot
 from app.dto.ozon_cabinet import OzonBuyoutProduct, OzonBuyoutSnapshot, OzonCabinetValues
 from app.dto.ozon_commissions import FboCommissionValue
-from app.dto.ozon_logistics import LogisticsPeriod, LogisticsSnapshot, LogisticsStoreSnapshot
+from app.dto.ozon_logistics import (
+    LogisticsCohorts,
+    LogisticsPeriod,
+    LogisticsSnapshot,
+    LogisticsStoreSnapshot,
+)
 from app.dto.ozon_prices import PriceValues
 from app.dto.ozon_storage import StoragePeriod, StorageSnapshot, StorageStoreSnapshot
 from app.infrastructure.async_advertising_repository import AsyncAdvertisingRepository
@@ -169,7 +174,17 @@ async def seed(database, today, now):
             inputs={},
             actual_per_unit=50,
             modeled_per_unit=51,
-            total_expenses=50 * (10 * buyout // 100),
+            total_expenses=500,
+            cohorts=LogisticsCohorts(
+                completed_expenses=500,
+                completed_units=10,
+                retained_units=10,
+                early_expenses=0,
+                early_units=0,
+                early_cancelled_units=0,
+                pending_delivery_expenses=0,
+                quantities_known=True,
+            ),
             ordered_units=10,
             paid_units=10,
             forward_units=10,

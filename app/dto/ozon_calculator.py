@@ -14,7 +14,7 @@ from app.core.constants import (
 )
 from app.dto.common import DtoModel
 from app.dto.ozon_advertising import AdvertisingDailyExpense, AdvertisingPeriod
-from app.dto.ozon_logistics import LogisticsScenario
+from app.dto.ozon_logistics import LogisticsCohorts, LogisticsScenario
 from app.dto.ozon_margin import OzonMarginResult
 from app.dto.ozon_new_product_costs import OzonNewLogisticsEstimate, OzonNewProductCosts
 from app.dto.ozon_price_calculator import OzonPriceCalculation, OzonPriceCalculationRequest
@@ -72,6 +72,7 @@ class OzonCalculatorValues(DtoModel):
     orders_count: ScenarioNumber | None = None
     commission_amount: ScenarioNumber | None = None
     logistics_amount: ScenarioSignedNumber | None = None
+    logistics_cohorts: LogisticsCohorts | None = None
     new_product_costs: OzonNewProductCosts | None = None
     new_logistics_overrides: LogisticsScenario | None = None
     new_logistics_estimate: OzonNewLogisticsEstimate | None = None

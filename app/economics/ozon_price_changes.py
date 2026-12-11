@@ -36,6 +36,7 @@ def confirmed_price(operation: OzonPriceChangeOperation, observed: SellerPriceIt
         or observed.product_id != original.identity.id
         or observed.offer_id != original.identity.offer_id
         or observed.price.currency_code != prepared.currency
+        or (prepared.changes_minimum and observed.price.min_price != prepared.min_price)
     ):
         return False
     if observed.price.price == prepared.price:
@@ -135,14 +136,16 @@ def plan(request: OzonPriceChangeRequest, evidence: OzonPriceChangeEvidence) -> 
                 OzonPriceEdit(
                     field=OzonPriceCalculatorField(request.target_field.value), value=request.target_price
                 ),
-            ),
+            )
+            if not request.minimum_only
+            else (),
         )
     )
     if prediction.base_price is None:
         return None
     price = (
         ruble_price(prediction.base_price)
-        if prices.currency_code == OZON_PRICE_CHANGES.currency
+        if prices.currency_code == OZON_PRICE_CHANGES.currency and not request.minimum_only
         else prediction.base_price
     )
     if price <= 0:
@@ -173,7 +176,8 @@ def plan(request: OzonPriceChangeRequest, evidence: OzonPriceChangeEvidence) -> 
         price=price,
         previous_price=prices.price,
         old_price=prices.old_price,
-        min_price=prices.min_price,
+        min_price=request.new_min_price if request.new_min_price is not None else prices.min_price,
+        previous_min_price=prices.min_price,
         currency=prices.currency_code,
         prediction=prediction,
         impacts=tuple(impacts),
@@ -194,7 +198,11 @@ def issue(
         return OzonPriceChangeIssue.PRICE_UNAVAILABLE
     if prepared.currency != OZON_PRICE_CHANGES.currency:
         return OzonPriceChangeIssue.CURRENCY
-    if prepared.price < prepared.min_price:
+    if prepared.changes_minimum and prepared.min_price > prepared.previous_price:
+        return OzonPriceChangeIssue.MINIMUM_FIRST
+    if prepared.price < prepared.min_price or (
+        prepared.prediction.seller_price is not None and prepared.prediction.seller_price < prepared.min_price
+    ):
         return OzonPriceChangeIssue.MIN_PRICE
     if prepared.old_price and prepared.price >= prepared.old_price:
         return OzonPriceChangeIssue.OLD_PRICE

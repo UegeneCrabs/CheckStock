@@ -268,6 +268,8 @@ def calculate(request: OzonCalculatorRequest) -> OzonCalculatorValues:
             changes["other_breakdown"] = None
         if edit.field == OzonScenarioField.STORAGE and values.new_product_costs is not None:
             changes["storage_manual"] = edit.value is not None
+        if edit.field == OzonScenarioField.LOGISTICS_AMOUNT:
+            changes["logistics_cohorts"] = None
         if edit.field == OzonScenarioField.ADVERTISING_AMOUNT:
             changes["advertising_manual"] = True
             changes["total_drr_manual"] = False
@@ -276,6 +278,8 @@ def calculate(request: OzonCalculatorRequest) -> OzonCalculatorValues:
             changes["advertising_manual"] = False
         elif edit.field == OzonScenarioField.BUYOUT:
             changes["advertising_manual"] = False
+            if values.logistics_cohorts is not None:
+                changes["logistics_amount"] = values.logistics_cohorts.per_unit(edit.value)
         if edit.field in (
             OzonScenarioField.BUYOUT,
             OzonScenarioField.CLICK_DRR,

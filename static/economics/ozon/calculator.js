@@ -272,6 +272,15 @@ window.OzonCalculatorUI = (() => {
         session.sourceStorage = original.storage_amount;
         session.sourceBuyout = original.buyout_percent;
         session.sourceLogistics = original.logistics_amount;
+        const sourceCosts = [original.purchase, original.fulfillment, original.team_percent];
+        let unitCostsChanged = false;
+        ['purchase', 'fulfillment', 'team_percent'].forEach((key, index) => {
+            if (session.sourceCosts?.[index] === sourceCosts[index] || session.modified.has(key) ||
+                (key === 'team_percent' && pairModified(session, 'team'))) return;
+            session.values[key] = sourceCosts[index];
+            unitCostsChanged = true;
+        });
+        session.sourceCosts = sourceCosts;
         session.product = product;
         syncExpenses(session, expenses);
         const totalDrr = container.querySelector('[data-calculator-input="drr"]');
@@ -349,7 +358,7 @@ window.OzonCalculatorUI = (() => {
                 session.values.storage_amount = original.storage_amount;
             }
         }
-        if (!session.initialized || session.edits.length || costsChanged || advertisingChanged || buyoutChanged || factChanged || storageChanged) queue(root, session);
+        if (!session.initialized || session.edits.length || costsChanged || advertisingChanged || buyoutChanged || factChanged || storageChanged || unitCostsChanged) queue(root, session);
         else paint(root, session);
     }
 
@@ -357,7 +366,8 @@ window.OzonCalculatorUI = (() => {
         root.querySelectorAll('[data-ozon-scenario-input]').forEach(input => {
             const key = input.dataset.ozonScenarioInput;
             const unavailable = key === 'total_drr' && (session.pending || session.pricePending || !session.initialized || session.error || session.invalid.size);
-            input.value = Object.hasOwn(session.draft, key) ? session.draft[key] : unavailable ? '' : display(session.values[key]);
+            const value = Object.hasOwn(session.draft, key) ? session.draft[key] : unavailable ? '' : display(session.values[key]);
+            if (input.value !== value) input.value = value;
             const row = input.closest('.ue1c-calculator-row');
             if (row.classList.contains('ozon-ad-costs')) {
                 if (key.endsWith('_drr')) window.OzonCalculatorHelp.bind(row, () =>

@@ -992,15 +992,20 @@ class TargetPriceTests(unittest.IsolatedAsyncioTestCase):
 
     # Тест-кейс: расчётная логистика использует доли всего кабинета и тариф текущего процесса.
     async def test_store_locality_and_tariff(self):
-        """Тест-кейс: девять подтверждённых выкупов. Ожидается модель с двумя маршрутами и обновление по TTL."""
+        """Тест-кейс: нет выкупов в выборке доставки. Ожидается модель с двумя маршрутами и обновление по TTL."""
         # Given
         logistics = table_for(OzonLogisticsDailyRecord)
         where = (logistics.c.store_slug == "trusthome", logistics.c.article == "one")
         sales = table_for(SalesOrderLineRecord)
         async with self.db.transaction(write=True) as conn:
             raw = await conn.scalar(select(logistics.c.payload).where(*where))
-            snapshot = LogisticsSnapshot.model_validate_json(raw).model_copy(
-                update={"confirmed_units": 9, "volume_l": Decimal("1")}
+            snapshot = LogisticsSnapshot.model_validate_json(raw)
+            assert snapshot.cohorts is not None
+            snapshot = snapshot.model_copy(
+                update={
+                    "cohorts": snapshot.cohorts.model_copy(update={"retained_units": 0}),
+                    "volume_l": Decimal("1"),
+                }
             )
             await conn.execute(logistics.update().where(*where).values(payload=snapshot.model_dump_json()))
             await conn.execute(

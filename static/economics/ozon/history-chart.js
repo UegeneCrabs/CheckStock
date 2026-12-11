@@ -351,7 +351,8 @@ window.OzonProductChart = (() => {
                     const evidence = key === 'previous_orders' ? previous[i] : rows[i];
                     const quality = evidence?.partial_fields?.includes(flag) ? ' · неполные данные' : '';
                     const stale = evidence?.stale_fields?.includes(flag) ? ' · устарело' : '';
-                    row.append(element('span',label), element('b',v===null?'—':number.format(v)+' '+unit+quality+stale));
+                    const formula = key === 'drr_percent' && evidence?.buyout_formula_version === 2 ? ' · выкуп с учётом всех отмен' : '';
+                    row.append(element('span',label), element('b',v===null?'—':number.format(v)+' '+unit+quality+stale+formula));
                     detail.append(row);
                 });
                 detail.hidden = false;

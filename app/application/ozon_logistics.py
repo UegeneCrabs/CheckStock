@@ -53,7 +53,7 @@ class OzonLogisticsService:
             if moscow_day(now) != period.day:
                 raise ValueError("Logistics acquisition crossed Moscow midnight")
             parameters = await self.cost_parameters(self.store, now)
-            snapshot = normalize(self.store, evidence, articles, now, parameters.cost_basis)
+            snapshot = normalize(self.store, evidence, articles, now, parameters.logistics_buyout_percent)
             await self.unit_of_work.commit(snapshot)
             return LogisticsSyncResult(stores=1, products=len(snapshot.products))
         except Exception as error:

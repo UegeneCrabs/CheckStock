@@ -117,6 +117,7 @@ class OzonPromotionTableItem(DtoModel):
 
 class OzonPromotionTableRequest(DtoModel):
     items: tuple[OzonPromotionTableItem, ...] = Field(max_length=OZON_PROMOTIONS.page_size)
+    include_results: bool = True
     values: OzonCalculatorValues
     prices: OzonPriceCalculationRequest
     currency: str = Field(min_length=1)

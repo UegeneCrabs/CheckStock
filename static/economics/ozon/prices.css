@@ -113,7 +113,15 @@
 .ozon-profit .ozon-profit-prices { display: contents; }
 .ozon-profit .ue1c-calculator-inputs > * { grid-column: 1 / -1; }
 .ozon-profit .ozon-price-row:has([data-ozon-calculator-input="base_price"]) { grid-area: base; }
-.ozon-profit .ozon-price-row:has([data-ozon-calculator-input="seller_price"]) { grid-area: seller; }
+.ozon-profit .ozon-seller-prices { grid-area: seller; min-width: 0; }
+.ozon-seller-heading { display: grid; grid-template: "price toggle" auto / minmax(0, 1fr) 16px; }
+.ozon-seller-heading > .ozon-price-row { grid-area: price; min-width: 0; }
+.ozon-limits-toggle { grid-area: toggle; display: grid; place-items: center; padding: 0; border: 0; border-bottom: 1px solid var(--ue-line); background: transparent; color: var(--ue-accent); cursor: pointer; }
+.ozon-limits-toggle::before { content: ""; width: 7px; height: 7px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.ozon-limits-toggle[aria-expanded="true"]::before { transform: rotate(225deg); }
+#ozon-price-limits { padding: 3px; background: var(--ue-surface-2); font-size: var(--ozon-data-font, 11px); }
+#ozon-price-limits > div, #ozon-price-limits > label { display: flex; justify-content: space-between; gap: 3px; align-items: center; }
+#ozon-price-limits input { width: 40%; min-width: 0; text-align: right; }
 .ozon-profit .ozon-price-row:has([data-ozon-calculator-input="black_price"]) { grid-area: buyer; }
 .ozon-profit .ozon-price-row:has([data-ozon-calculator-input="green_price"]) { grid-area: wallet; }
 .ozon-profit .ozon-price-row:has([data-ozon-calculator-input="spp_percent"]) { grid-area: spp; }

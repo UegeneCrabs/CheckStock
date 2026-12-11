@@ -545,12 +545,11 @@ OZON_FBO_COST_WINDOW_DAYS: Final = 30
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OzonLogisticsConfig:
-    minimum_confirmed_units: int = 10
     cancellation_return_type: str = "Cancellation"
     pre_handoff_reasons: tuple[str, ...] = ("509",)
     handoff_refusal_reasons: tuple[str, ...] = ("79", "587")
     window_days: int = OZON_FBO_COST_WINDOW_DAYS
-    formula_version: int = 2
+    formula_version: int = 3
     run_hour_msk: int = 5
     accrual_path: str = "/v1/finance/accrual/postings"
     types_path: str = "/v1/finance/accrual/types"
@@ -571,6 +570,16 @@ class OzonLogisticsConfig:
     volume_decimal_places: int = 9
     max_volume_l: int = 1_000_000_000
     cluster_max_length: int = 100
+    early_services: frozenset[str] = frozenset(
+        (
+            "PackageCost",
+            "PackingFee",
+            "ItemPacking",
+            "ItemSealing",
+            "CourierPickUpByOzon",
+            "CourierPickUpReinvoice",
+        )
+    )
     accrual_parts: tuple[tuple[str, OzonLogisticsPart], ...] = (
         ("Logistic", OzonLogisticsPart.FORWARD),
         ("ReturnFlowLogistic", OzonLogisticsPart.REVERSE),
@@ -994,6 +1003,7 @@ OZON_CALENDAR: Final = OzonCalendarConfig()
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OzonCabinetConfig:
     legacy_buyout_formula_version: int = 1
+    all_cancellations_buyout_version: int = 2
     buyout_formula_version: int = 3
     percent_factor: int = 100
     percent_precision: int = 2
@@ -1158,6 +1168,7 @@ OZON_PRICE_CHANGES: Final = OzonPriceChangesConfig()
 
 
 class OzonPriceChangeState(StrEnum):
+    PARTIAL = "partial"
     PREPARED = "prepared"
     BLOCKED = "blocked"
     CHECKING = "checking"
@@ -1173,6 +1184,7 @@ class OzonPriceChangeState(StrEnum):
 
 
 class OzonPriceChangeIssue(StrEnum):
+    MINIMUM_FIRST = "minimum_first"
     INCOMPLETE = "incomplete"
     PRICE_UNAVAILABLE = "price_unavailable"
     CURRENCY = "currency"
@@ -1372,6 +1384,7 @@ class OzonReportsConfig:
     report_probe_seconds: int = 5
     report_retry_seconds: int = 30
     report_watch_seconds: int = 300
+    publication_retention_days: int = 2
     history_cache_entries: int = 256
     history_cache_bytes: int = 2 << 20
     history_cache_entry_bytes: int = 128 << 10
@@ -1803,6 +1816,8 @@ class OzonAnalyticsConfig:
     lease_grace_seconds: int = 60
     method_minimum_spacing_seconds: int = 60
     funnel_path: str = "/v1/analytics/data"
+    seller_info_path: str = "/v1/seller/info"
+    extended_subscriptions: tuple[str, ...] = ("PREMIUM_PLUS", "PREMIUM_PRO")
     funnel_dimensions: tuple[str, ...] = ("sku",)
     funnel_metrics: tuple[str, ...] = (
         "hits_tocart",
@@ -2094,7 +2109,7 @@ class JobCatalog:
     ozon_logistics: SyncJobMetadata = SyncJobMetadata(
         name="ozon_logistics_daily_sync",
         title="Логистика Ozon FBO за 30 дней",
-        description="Рассчитывает стоимость доставки на ожидаемый выкуп по начислениям и заказам FBO за 30 завершённых дней.",
+        description="Рассчитывает доставку и возвраты по завершённым отправлениям FBO, упаковку и забор — по ожидаемым выкупам за 30 завершённых дней.",
         schedule="Ежедневно в 05:00 МСК; пропущенный запуск — после старта",
         scope=JobScope.STORE_MARKETPLACES,
         marketplaces=(Marketplace.OZON,),

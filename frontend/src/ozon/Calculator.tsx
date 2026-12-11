@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { ozon, productUrl, write } from './api'
 import type { Amount, Detail, FboCostSnapshot, PriceField } from './api'
 import { useResource } from './store'
@@ -50,6 +50,16 @@ function fboCostHint(snapshot: FboCostSnapshot | null, expenses?: Amount) {
     format(basis.cancelled) + ') × ' + format(basis.buyout_percent, '%') + ')'
 }
 
+function logisticsHint(snapshot: Detail['logistics']['snapshot']) {
+  const groups = snapshot?.cohorts
+  if (!snapshot || !groups) return 'Нет детализации по отправлениям.'
+  const delivery = 'Доставка и возвраты · ' + format(groups.completed_expenses, ' ₽') + ' / ' + groups.retained_units + ' выкупленных шт.'
+  const early = 'Упаковка и забор · ' + format(groups.early_expenses, ' ₽')
+  const expected = Number(groups.early_expenses) === 0 ? '' :
+    ' / ((' + groups.early_units + ' − ' + groups.early_cancelled_units + ') × ' + format(snapshot.cost_basis?.buyout_percent) + ' / 100)'
+  return dayLabel(snapshot.period.start) + ' — ' + dayLabel(snapshot.period.end) + '. ' + delivery + '. ' + early + expected
+}
+
 function setEdit(edits: Edit[], field: string, value: string) {
   return [...edits.filter((edit) => edit.field !== field), {field, value: value === '' ? null : value.replace(',', '.')}]
 }
@@ -68,15 +78,23 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
   const [manualCategory, setManualCategory] = useState<string | null>(null)
   const [categorySearch, setCategorySearch] = useState('')
   const [target, setTarget] = useState({type: 'roi', value: ''})
-  const [pending, setPending] = useState(false)
+  const [pendingFor, setPendingFor] = useState<string | null>(null)
   const [error, setError] = useState<Error | null>(null)
   const [priceSave, setPriceSave] = useState(false)
   const [priceHistory, setPriceHistory] = useState(false)
+  const [limitsOpen, setLimitsOpen] = useState(false)
+  const [minimum, setMinimum] = useState<string | null>(null)
+  const limits = useResource<{min_price: Amount | null; price: Amount | null; currency: string | null}>(
+    'price-limits', limitsOpen ? productUrl(ozon + '/prices/limits', product) : null)
+  const refreshLimits = limits.retry
+  useEffect(() => { if (limitsOpen) void refreshLimits() }, [limitsOpen, refreshLimits])
   const [targetField, setTargetField] = useState<PriceField>('base_price')
   const [targetPrice, setTargetPrice] = useState('')
   const [logistics, setLogistics] = useState(false)
   const [help, setHelp] = useState<'general' | keyof typeof adCostTitles | null>(null)
-  const lock = useRef(false)
+  const requests = useRef({sequence: 0})
+  const [accepted, setAccepted] = useState('')
+  const [manualLogistics, setManualLogistics] = useState<LogisticsOverrides | null>(null)
   const category = useResource<{tariff_id: string | null}>('category', expanded ? productUrl(ozon + '/category', product) : null)
   const tariffs = useResource<{items: Tariff[]; effective_from: string}>('tariffs', expanded ? ozon + '/tariffs' : null)
   const quote = useResource<{rows: Quote[]}>('target-price', productUrl(ozon + '/reports/target-price', product))
@@ -88,11 +106,17 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
     : null
   const estimateOpen = expanded && logistics && !!estimateSource
   const tariffId = manualCategory ?? category.data?.tariff_id ?? undefined
-  const dirty = priceEdits.length > 0 || scenarioEdits.length > 0 || manualCategory !== null && manualCategory !== calculation?.prices.tariff_id
+  const signature = JSON.stringify([original, priceEdits, scenarioEdits, tariffId, manualLogistics])
+  const pending = pendingFor === signature
+  useLayoutEffect(() => {
+    const active = requests.current
+    return () => { active.sequence++ }
+  }, [signature])
+  const dirty = accepted !== signature && Boolean(calculation || priceEdits.length || scenarioEdits.length || manualCategory || manualLogistics)
   const shownPrices: Prices & Record<string, Amount | null | undefined> = {
-    ...applied.prices.values, ...Object.fromEntries(priceEdits.map(({field, value}) => [field, value])),
+    ...applied.prices.values, ...(dirty && Object.fromEntries(priceEdits.map(({field, value}) => [field, value]))),
   }
-  const shownValues = {...applied.values, ...Object.fromEntries(scenarioEdits.map(({field, value}) => [field, value]))}
+  const shownValues = {...applied.values, ...(dirty && Object.fromEntries(scenarioEdits.map(({field, value}) => [field, value])))}
   const result = dirty ? null : applied.values.result ?? product.current_economics
   const week = applied.values.advertising_week
   const advertisingPeriod = week
@@ -105,21 +129,21 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
   ].filter(Boolean).join('\n')
 
   async function calculate(mode: 'scenario' | 'target' | 'break-even', logisticsOverrides?: LogisticsOverrides) {
-    if (lock.current) return
-    lock.current = true
-    setPending(true)
+    const active = requests.current
+    const attempt = ++active.sequence
+    setPendingFor(signature)
     setError(null)
     try {
-      const prices: PriceRequest = {...applied.prices, tariff_id: tariffId, product_tariff_id: category.data?.tariff_id ?? undefined}
-      const linked = await write<Prices>(productUrl(ozon + '/prices/calculate', product), {...prices, initialize: !calculation, edits: priceEdits})
+      const prices: PriceRequest = {...original.prices, tariff_id: tariffId, product_tariff_id: category.data?.tariff_id ?? undefined}
+      const linked = await write<Prices>(productUrl(ozon + '/prices/calculate', product), {...prices, initialize: true, edits: priceEdits})
+      if (attempt !== active.sequence) return
       const edits = [...scenarioEdits]
-      if (priceEdits.length || manualCategory !== null || calculation) edits.push(
+      if (priceEdits.length || manualCategory !== null) edits.unshift(
         {field: 'seller_price', value: linked.seller_price}, {field: 'buyer_price', value: linked.black_price},
         {field: 'wallet_price', value: linked.green_price}, {field: 'commission_amount', value: linked.commission_amount ?? null},
       )
       const values = {
-        ...applied.values, new_product_costs: product.new_product_costs,
-        new_logistics_overrides: logisticsOverrides ?? applied.values.new_logistics_overrides,
+        ...original.values, new_logistics_overrides: logisticsOverrides ?? manualLogistics,
       }
       if (mode === 'target' || mode === 'break-even') {
         const outcome = await write<{values: Scenario; prices: Prices}>(productUrl(ozon + '/calculator/target', product), {
@@ -127,16 +151,19 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
           target: mode === 'break-even' ? 'margin' : target.type,
           value: mode === 'break-even' ? 0 : target.value.replace(',', '.'),
         })
+        if (attempt !== active.sequence) return
         setCalculation({values: outcome.values, prices: {...prices, values: outcome.prices}})
+        setPriceEdits(setEdit(priceEdits, 'seller_price', numericInput(outcome.prices.seller_price)))
       } else {
         const next = await write<Scenario>(productUrl(ozon + '/calculator/calculate', product), {values, edits})
+        if (attempt !== active.sequence) return
+        if (logisticsOverrides) setManualLogistics(logisticsOverrides)
         setCalculation({values: next, prices: {...prices, values: linked}})
       }
-      setPriceEdits([])
-      setScenarioEdits([])
+      setAccepted(signature)
       return true
-    } catch (error) {setError(error as Error)}
-    finally {lock.current = false; setPending(false)}
+    } catch (error) {if (attempt === active.sequence) setError(error as Error)}
+    finally {if (attempt === active.sequence) setPendingFor(null)}
   }
 
   const recalculate = useEffectEvent(() => void calculate('scenario'))
@@ -144,7 +171,7 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
     if (!dirty && (!estimateOpen || logisticsEstimate)) return
     const timer = window.setTimeout(recalculate, dirty ? 450 : 0)
     return () => window.clearTimeout(timer)
-  }, [dirty, priceEdits, scenarioEdits, manualCategory, estimateOpen, logisticsEstimate, estimateSource])
+  }, [dirty, signature, estimateOpen, logisticsEstimate, estimateSource])
 
   function editPrice(field: PriceField, value: string) {
     setPriceEdits((edits) => setEdit(edits, field, value))
@@ -153,6 +180,11 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
   }
 
   function reset() {
+    requests.current.sequence++
+    setPendingFor(null)
+    setAccepted('')
+    setManualLogistics(null)
+    setMinimum(null)
     setPriceEdits([]); setScenarioEdits([]); setManualCategory(null); setError(null); setCalculation(null)
     if (estimateSource) setLogistics(false)
   }
@@ -187,7 +219,7 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
         aria-expanded={help === channel} onClick={() => setHelp(channel)}>?</button></span>
       {adCostFields.map(({key, label, unit}) => {
         const field = channel + '_' + key
-        const edit = scenarioEdits.find((item) => item.field === field)
+        const edit = dirty && scenarioEdits.find((item) => item.field === field)
         const value = applied.values[field]
         return <span key={field} className="ue1c-calculator-field">
           <input inputMode="decimal" placeholder="—" aria-label={title + ' · ' + label}
@@ -227,8 +259,7 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
         <p>Закупка · {format(product.details.purchase_cost, ' ₽')} · ФФ · {format(product.details.fulfillment_cost, ' ₽')}</p>
       </section>
       <section><strong>Исходные начисления FBO на штуку</strong>
-        <p>Расходы / ((заказано FBO − отменено FBO) × процент выкупа / 100).</p>
-        <p>Логистика · {fboCostHint(product.logistics.snapshot, product.logistics.snapshot?.total_expenses)}</p>
+        <p>{logisticsHint(product.logistics.snapshot)}</p>
         {product.logistics.stale && <p>Снимок логистики устарел.</p>}
         <p>Хранение · {fboCostHint(product.storage.snapshot, product.storage.snapshot?.expenses)}</p>
       </section>
@@ -245,12 +276,26 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
       </section>
     </Modal>}
     <div className="ue1c-calculator-body">
-      <fieldset className="ue1c-calculator-inputs ozon-fieldset" disabled={pending}>
-        {priceFields.map((field) => <label className="ue1c-calculator-row" key={field}>
+      <fieldset className="ue1c-calculator-inputs ozon-fieldset">
+        {priceFields.map((field) => <Fragment key={field}><label className="ue1c-calculator-row">
           <span>{priceLabels[field]}</span><span className="ue1c-calculator-field">
             <input inputMode="decimal" value={numericInput(shownPrices[field])} placeholder="—" className={field === 'green_price' ? comparePrice : undefined}
               onChange={(event) => editPrice(field, event.target.value)} /><b>₽</b>
-          </span></label>)}
+          </span></label>
+          {field === 'seller_price' && <details onToggle={(event) => setLimitsOpen(event.currentTarget.open)}>
+            <summary>Минимальная цена Ozon</summary>
+            {limits.loading && <Shimmer label="Загружаем цены Ozon" />}
+            {limits.error && <Failure error={limits.error} retry={refreshLimits} />}
+            {limits.data && !limits.error && <>
+              <p>Цена без акций · {format(limits.data.price, ' ' + (limits.data.currency ?? ''))}</p>
+              <p>Минимум Ozon · {limits.data.min_price != null && Number(limits.data.min_price) === 0 ? 'Не задан' : format(limits.data.min_price, ' ' + (limits.data.currency ?? ''))}</p>
+              {limits.data.min_price == null || limits.data.price == null ? <button type="button" onClick={() => void refreshLimits()}>Повторить загрузку</button> :
+                <label>Новый минимум, ₽ <input type="number" step="0.01" min="0.01" disabled={limits.data.currency !== 'RUB' || limits.loading}
+                  value={minimum ?? (Number(limits.data.min_price) > 0 ? numericInput(limits.data.min_price) : '')}
+                  onChange={(event) => setMinimum(event.target.value)} /></label>}
+            </>}
+          </details>}
+        </Fragment>)}
         {expanded && <>{priceInput('spp_percent', 'СПП, %')}{priceInput('wallet_percent', 'Кошелёк, %')}</>}
         {Object.entries(scenarioFields).filter(([field]) => expanded || compact.includes(field))
           .map(([field, label]) => scenarioInput(field, label))}
@@ -270,7 +315,7 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
           <br />Кошелёк · {format(shownPrices.wallet_percent ?? percentDifference(shownPrices.black_price, shownPrices.green_price), '%')}</p>}
       </aside>
     </div>
-    {expanded && <fieldset className="ozon-detail-expenses ozon-fieldset" disabled={pending} aria-label="Подробные расходы">
+    {expanded && <fieldset className="ozon-detail-expenses ozon-fieldset" aria-label="Подробные расходы">
       <div className="ozon-cost-column">
         {adCosts('click', 'Расх. клик')}
         {adCosts('order', 'Расх. заказ')}
@@ -332,8 +377,10 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
           onChange={(event) => setTargetPrice(event.target.value)} /></label>
       <Operations endpoint={ozon + '/prices'} product={product} enabled label="Проверить изменение цены"
         draft={Number((targetPrice || shownPrices[targetField] || '').toString().replace(',', '.')) > 0 ? {store: product.store_slug, article: product.article,
-          target_field: targetField, target_price: String(targetPrice || shownPrices[targetField]).replace(',', '.')} : null}
-        onApplied={onApplied} />
+          target_field: targetField, target_price: String(targetPrice || shownPrices[targetField]).replace(',', '.'),
+          new_min_price: minimum, minimum_only: minimum !== null && !targetPrice &&
+            Number(shownPrices.base_price) === Number(product.price.base_price.amount)} : null}
+        onApplied={() => {setMinimum(null); void refreshLimits(); onApplied()}} />
       </div>
     </Modal>}
   </section>
@@ -386,7 +433,8 @@ function Logistics({product, pending, estimate, onCalculate}: {
       inputs[field] === undefined ? initial?.[field] ?? (field === 'markup' ? 0 : null) : inputs[field].replace(',', '.') || null]))
     const volume = route.volume_l ? {...Object.fromEntries(Object.entries(route).map(([key, value]) => [key, value || null])),
       volume_l: route.volume_l.replace(',', '.'), seller_price: product.price.seller_price.amount} : undefined
-    const scenario = {...values, volume}
+    const cohorts = !volume && Object.keys(inputs).every(key => key === 'buyout_percent') ? product.logistics.snapshot?.cohorts : undefined
+    const scenario = {...values, volume, cohorts}
     try {
       const result = await write<LogisticsResult>(ozon + '/logistics/calculate', scenario)
       setResult(result)
@@ -394,10 +442,13 @@ function Logistics({product, pending, estimate, onCalculate}: {
     } catch (error) {setError(error as Error)}
     finally {setBusy(false)}
   }
+  const snapshot = product.logistics.snapshot
+  const groups = snapshot?.cohorts
   return <form onSubmit={(event) => {event.preventDefault(); void submit()}}>
-    {estimate ? <p>Тарифная оценка для новинки · Объём упаковки {format(estimate.volume, ' л')}</p>
-      : <p>Начисления на ожидаемый выкуп · {format(product.logistics.snapshot?.actual_per_unit, ' ₽/шт.')}</p>}
-    <fieldset className="ozon-fieldset ozon-extra" disabled={busy || pending}>
+    {estimate ? <p>Тарифная оценка · Объём упаковки {format(estimate.volume, ' л')}</p>
+      : <p>Логистика по начислениям · {format(snapshot?.actual_per_unit, ' ₽/шт.')}</p>}
+    {groups && <p>{logisticsHint(snapshot)}</p>}
+    <fieldset className="ozon-fieldset ozon-extra" disabled={busy}>
       {logisticsFields.map((field) => <label key={field}>{labels[field]} <input inputMode="decimal"
         value={inputs[field] ?? displayedValue(field)} onChange={(event) => setInputs({...inputs, [field]: event.target.value})} /></label>)}
       {options.loading && <Shimmer label="Загружаем тарифы перевозки" />}

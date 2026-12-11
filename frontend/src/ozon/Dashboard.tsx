@@ -5,7 +5,7 @@ import { useSearchParams } from 'react-router'
 import { useSession } from '../auth/session'
 import { commentsUrl, ozon, productKey, request, write } from './api'
 import type { Comment, Context, DashboardMetrics, Product, ReportPublication } from './api'
-import { cancelResource, updateResource, useOzon, useResource } from './store'
+import { cancelResource, refreshAttachedResource, updateResource, useOzon, useResource } from './store'
 import { groups, matchingRows, tableRows, totals } from './table'
 import type { Cell, Column } from './table'
 import { Copy, Failure, Photo, Shimmer } from './ui'
@@ -27,6 +27,10 @@ const groupOrder = groups.map((group) => group.key)
 interface Preferences { order: string[]; hidden: string[]; widths: Record<number, number> }
 declare global {
   interface Window {
+    OzonReportUpdates: {
+      watch(url: string, shown: () => ReportPublication | undefined, apply: (ready: ReportPublication, signal: AbortSignal) => Promise<void>): () => void
+      newer(next?: ReportPublication, current?: ReportPublication): boolean
+    }
     OzonTableLayout: {
       anchorFilter(button: HTMLButtonElement, menu: HTMLElement, close: () => void): () => void
       resizedColumnUnits(heading: HTMLTableCellElement, totalUnits: number, pixels: number): number
@@ -112,7 +116,9 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
   const [dateForm, setDateForm] = useState<{period: string; from: string; to: string} | null>(null)
   const [selectedKey, setSelected] = useState<string | null>(null)
   const tableProducts = metrics.data?.products ?? catalog.data?.products
+  const openProduct = useOzon((state) => (state.resources.detail?.data as {product: Product} | undefined)?.product)
   const selected = tableProducts?.find((item) => productKey(item) === selectedKey)
+    ?? (openProduct && productKey(openProduct) === selectedKey ? openProduct : undefined)
   const [showColumns, setShowColumns] = useState(false)
   const resizeStart = useRef(0)
   const preferenceKey = namespace + '.columns.' + userId
@@ -146,9 +152,7 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
 
   const publication = metrics.data?.publication
   const publishedAt = publication ? new Date(publication.published_at) : null
-  const shownVersion = publication?.version
-  const [availableUpdate, setAvailableUpdate] = useState<{path: string; shown: string} | null>(null)
-  const updateAvailable = availableUpdate?.path === metricsPath && availableUpdate.shown === shownVersion
+  const hasMetrics = Boolean(metrics.data)
   const [publicationHeader, setPublicationHeader] = useState<HTMLElement | null>(null)
   useEffect(() => {
     const laptop = window.matchMedia('(min-width: 761px) and (max-width: 1600px)')
@@ -158,35 +162,24 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
     return () => laptop.removeEventListener('change', placePublication)
   }, [])
   useEffect(() => {
-    if (!shownVersion) return
-    const controller = new AbortController()
-    let checking = false
-    async function checkVersion() {
-      if (document.hidden || checking) return
-      checking = true
-      try {
-        const ready = await request<ReportPublication | null>(ozon + '/table-version?' + tableQuery + '&view=metrics', {
-          signal: controller.signal,
-        })
-        if (!controller.signal.aborted && shownVersion) {
-          setAvailableUpdate(ready && ready.version !== shownVersion ? {path: metricsPath, shown: shownVersion} : null)
+    if (!hasMetrics) return
+    function shown() {
+      const current = useOzon.getState().resources.metrics
+      return current?.path === metricsPath ? (current.data as DashboardMetrics | undefined)?.publication : undefined
+    }
+    return window.OzonReportUpdates.watch('/static/checkstock-ui' + ozon + '/table-version?' + tableQuery + '&view=metrics',
+      shown, async (ready, signal) => {
+        const next = await request<DashboardMetrics>(metricsPath, {signal, headers: {'X-Ozon-Report-Version': ready.version}})
+        if (!next.publication || window.OzonReportUpdates.newer(ready, next.publication)) return
+        await refreshAttachedResource('detail', next.publication.version)
+        if (!signal.aborted && useOzon.getState().resources.metrics?.path === metricsPath &&
+          window.OzonReportUpdates.newer(next.publication, shown())) {
+          cancelResource('metrics')
+          updateResource<DashboardMetrics>('metrics', () => next)
+          await refreshAttachedResource('history', next.publication.version)
         }
-      } catch {
-        return
-      } finally {
-        checking = false
-      }
-    }
-    const timer = window.setInterval(checkVersion, 30_000)
-    window.addEventListener('focus', checkVersion)
-    document.addEventListener('visibilitychange', checkVersion)
-    return () => {
-      controller.abort()
-      window.clearInterval(timer)
-      window.removeEventListener('focus', checkVersion)
-      document.removeEventListener('visibilitychange', checkVersion)
-    }
-  }, [metricsPath, shownVersion, tableQuery])
+      })
+  }, [metricsPath, hasMetrics, tableQuery])
 
   function changePeriod(values: Record<string, string>) {
     const next = new URLSearchParams(params)
@@ -261,11 +254,6 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
     })} в {publishedAt.toLocaleTimeString('ru-RU', {
       timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit',
     })} МСК</time>
-    {updateAvailable && <>
-      <span role="status">Доступно обновление</span>
-      <button type="button" className="ue1c-ghost-button" disabled={metrics.loading}
-        onClick={() => {void metrics.retry()}}>Обновить таблицу</button>
-    </>}
   </div>
 
   return <section className={'ue1c-page is-ozon-preview has-totals' + (selected ? ' has-detail' : '')}

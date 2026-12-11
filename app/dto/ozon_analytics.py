@@ -242,6 +242,8 @@ class OzonAnalyticsFunnelDay(OzonAnalyticsModel):
     source_day: date
     observed_at: datetime
     products: tuple[OzonAnalyticsFunnelValue, ...]
+    unmapped: tuple[OzonAnalyticsFunnelValue, ...] = ()
+    metrics: tuple[str, ...] = ()
     source_timezone: str = OZON_ANALYTICS.source_timezone
     traversal_complete: bool = True
     temporal_finalized: bool = False
@@ -278,12 +280,24 @@ class OzonAnalyticsFunnelPage(OzonAnalyticsModel):
     items: tuple[OzonAnalyticsFunnelValue, ...]
     rows: int = Field(ge=0, le=OZON_ANALYTICS.page_size)
     source_timestamp: str | None = None
+    metrics: tuple[str, ...] = ()
 
     @model_validator(mode="after")
     def row_count(self) -> Self:
         if self.rows != len(self.items):
             raise ValueError(OzonAnalyticsReason.MALFORMED_SOURCE)
         return self
+
+
+class OzonAnalyticsSubscription(OzonAnalyticsModel):
+    model_config = ConfigDict(extra="ignore")
+    type: str
+    is_premium: bool
+
+
+class OzonAnalyticsSellerInfo(OzonAnalyticsModel):
+    model_config = ConfigDict(extra="ignore")
+    subscription: OzonAnalyticsSubscription
 
 
 class OzonAnalyticsSyncResult(OzonAnalyticsModel):

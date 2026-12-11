@@ -1,10 +1,12 @@
 import asyncio
+import json
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from contextvars import Context
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
+from hashlib import sha256
 from time import perf_counter
 from uuid import uuid4
 
@@ -22,7 +24,14 @@ from app.application.loading_cache import (
 from app.application.ozon_report_profile import report_build
 from app.application.ozon_versioned_cache import OzonVersionedCache, SourceRefresh
 from app.config import Settings
-from app.core.constants import OZON_HISTORY, OZON_REPORTS, TIME, OzonCacheBuildResult, OzonCacheRefreshCause
+from app.core.constants import (
+    OZON_HISTORY,
+    OZON_LOGISTICS,
+    OZON_REPORTS,
+    TIME,
+    OzonCacheBuildResult,
+    OzonCacheRefreshCause,
+)
 from app.core.logging_config import log_tags, tagged_logger
 from app.core.request_profile import CacheState, cache_state, current_profile, stage
 from app.dto.ozon_economics import OzonProductsQuery, OzonReportPublication
@@ -36,6 +45,7 @@ from app.infrastructure.ozon_list_revision import (
     RevisionUnavailable,
 )
 from app.infrastructure.ozon_source_revisions import RevisionReport
+from app.infrastructure.ozon_table_publications import OzonTablePublications, TableSnapshot
 
 TARGET_NAMESPACE = "ozon.reports.target_price.v1"
 FULL_NAMESPACE = "ozon.products.full.v1"
@@ -67,10 +77,23 @@ class ListKey:
     gzip_level: int | None
     published: bool = False
 
+    def publication_scope(self) -> str:
+        selection = self.selection.model_dump(mode="json")
+        selection["stores"] = sorted(set(self.selection.stores))
+        scope = [
+            self.namespace,
+            OZON_LOGISTICS.formula_version,
+            self.access,
+            selection,
+            self.custom,
+            self.today.isoformat(),
+            self.gzip_level,
+        ]
+        return sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest()
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class PublishedListBytes(JsonBytes):
-    publication: OzonReportPublication
+class PublishedListBytes(TableSnapshot):
     revision: ListRevision
     refresh_after: float
     store_edit: int
@@ -145,9 +168,16 @@ class ScopedReportKey:
 
 class OzonListCache:
     def __init__(
-        self, config: Settings, revision: RevisionReader, today: Callable[[], date] = calculation_day
+        self,
+        config: Settings,
+        revision: RevisionReader,
+        today: Callable[[], date] = calculation_day,
+        *,
+        publications: OzonTablePublications | None = None,
     ) -> None:
         self.enabled = config.ozon_list_cache_enabled
+        self.publications = publications
+        self.publication_event = asyncio.Event()
         self.full_enabled = config.ozon_full_cache_enabled
         self.target_enabled = config.ozon_target_cache_enabled
         self.dimensions_retry = config.ozon_dimensions_retry
@@ -515,7 +545,7 @@ class OzonListCache:
             self.cache, LIST_NAMESPACE, _adapter, access, selection, custom, day, level, load
         )
 
-    def watch_publication[T](
+    async def watch_publication[T](
         self,
         cache: LoadingCache[ListKey, JsonBytes],
         namespace: str,
@@ -534,6 +564,8 @@ class OzonListCache:
         self._watch(
             cache, key, partial(self._encode, adapter, namespace, level, load), prepare_missing=value is None
         )
+        if self.publications is not None:
+            return await self.publications.latest(key.publication_scope())
         return value.publication if isinstance(value, PublishedListBytes) else None
 
     @staticmethod
@@ -658,6 +690,7 @@ class OzonListCache:
 
         async def assemble() -> JsonBytes:
             started = perf_counter()
+            started_at = datetime.now(UTC)
             build_id = uuid4()
             tags = log_tags(*stores)
             logger.info(
@@ -696,11 +729,21 @@ class OzonListCache:
                         cache.stats.oversized += 1
                         outcome = OzonCacheBuildResult.OVERSIZED
                         return encoded
-                    published = PublishedListBytes(
+                    snapshot = TableSnapshot(
                         encoded.body,
                         encoded.gzip_body,
                         encoded.identity_size,
                         publication=OzonReportPublication(version=build_id, published_at=datetime.now(UTC)),
+                    )
+                    if self.publications is not None and key.namespace in (FULL_NAMESPACE, METRICS_NAMESPACE):
+                        snapshot = await self.publications.publish(
+                            key.publication_scope(), revision, started_at, snapshot, self.refresh_seconds
+                        )
+                    published = PublishedListBytes(
+                        snapshot.body,
+                        snapshot.gzip_body,
+                        snapshot.identity_size,
+                        publication=snapshot.publication,
                         revision=revision,
                         refresh_after=cache.clock() + self.refresh_seconds,
                         store_edit=edit_number,
@@ -709,6 +752,9 @@ class OzonListCache:
                     refresh.prepare_missing = False
                     if cache.peek(key) is published:
                         publication = published.publication
+                        if key.namespace in (FULL_NAMESPACE, METRICS_NAMESPACE):
+                            self.publication_event.set()
+                            self.publication_event = asyncio.Event()
                     else:
                         outcome = OzonCacheBuildResult.NOT_RETAINED
                     return published
@@ -772,6 +818,7 @@ class OzonListCache:
         load: Callable[[], Awaitable[T]],
         *,
         lifetime: Callable[[T], float] | None = None,
+        requested_version: str | None = None,
     ) -> Lookup[JsonBytes]:
         result: Lookup[JsonBytes]
         if namespace == DETAIL_NAMESPACE and cache is self.detail_cache and cache.limits.ttl:
@@ -800,6 +847,7 @@ class OzonListCache:
                         timeout=self.timeout,
                         value_ttl=lambda _: refresh_after,
                     ),
+                    wait_for_fresh=bool(requested_version),
                 )
                 self._profile_state(cache, namespace, result.state)
                 return result
@@ -818,6 +866,17 @@ class OzonListCache:
             refresh = self._watch(cache, key, partial(self._encode, adapter, namespace, level, load))
             value = cache.get(key)
             try:
+                if (
+                    requested_version
+                    and self.publications
+                    and (
+                        not isinstance(value, PublishedListBytes)
+                        or str(value.publication.version) != requested_version
+                    )
+                ):
+                    snapshot = await self.publications.snapshot(key.publication_scope())
+                    if snapshot is not None:
+                        return Lookup(snapshot, CacheState.HIT, 0, 0)
                 edit = self._store_edit(key)
                 if isinstance(value, PublishedListBytes) and (
                     namespace != TARGET_NAMESPACE or value.store_edit == edit.number

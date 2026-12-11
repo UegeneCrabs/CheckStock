@@ -26,13 +26,15 @@ window.OzonPricesUI = (() => {
     }
 
     function reset(root, product) {
+        root.dispatchEvent(new Event('ozon-price-reset'));
         clear(root);
         render(root, product);
     }
 
     function bind(root, session, input, key) {
         input.dataset.ozonCalculatorInput = key;
-        input.value = Object.hasOwn(session.draft, key) ? session.draft[key] : displayed(session.values[key]);
+        const value = Object.hasOwn(session.draft, key) ? session.draft[key] : displayed(session.values[key]);
+        if (input.value !== value) input.value = value;
         input.oninput = () => {
             session.modified = true;
             if (input.hasAttribute('data-ozon-price-input')) {
@@ -50,13 +52,15 @@ window.OzonPricesUI = (() => {
             } else {
                 session.invalid.delete(key);
                 const edit = { field: key, value: input.value === '' ? null : input.value };
+                session.manual.delete(key);
+                session.manual.set(key, edit);
                 if (session.edits.length && session.edits[session.edits.length - 1].field === key) {
                     session.edits[session.edits.length - 1] = edit;
                 } else {
                     session.edits.push(edit);
                 }
             }
-            queue(root, session);
+            queue(root, session, true);
         };
     }
 
@@ -96,11 +100,15 @@ window.OzonPricesUI = (() => {
         let session = sessions.get(root);
         if (!session || session.productId !== product.id) {
             clear(root);
-            session = { productId: product.id, values, sourceSnapshot, draft: {}, edits: [], invalid: new Set(), initialized: false, sequence: 0, helpDiscounts: new Set() };
+            session = { productId: product.id, values, sourceSnapshot, manual: new Map(), draft: {}, edits: [], invalid: new Set(), initialized: false, sequence: 0, helpDiscounts: new Set() };
             sessions.set(root, session);
-        } else if (session.sourceSnapshot !== sourceSnapshot && !session.modified && !session.tariffId) {
+        } else if (session.sourceSnapshot !== sourceSnapshot) {
             session.sourceSnapshot = sourceSnapshot;
+            for (const key of session.manual.keys()) {
+                if (!Object.hasOwn(session.draft, key)) session.draft[key] = displayed(session.values[key]);
+            }
             session.values = values;
+            session.edits = [...session.manual.values()];
             session.initialized = false;
         }
         session.helpProduct = product;
@@ -159,11 +167,11 @@ window.OzonPricesUI = (() => {
         });
     }
 
-    function queue(root, session) {
+    function queue(root, session, userEdit = false) {
         session.helpPending = true;
         session.helpError = '';
         bindHelp(root, session);
-        root.dispatchEvent(new CustomEvent('ozon-prices-pending', { detail: { productId: session.productId, edited: Boolean(session.edits.length) } }));
+        root.dispatchEvent(new CustomEvent('ozon-prices-pending', { detail: { productId: session.productId, edited: userEdit } }));
         window.clearTimeout(session.timer);
         if (session.controller) session.controller.abort();
         const sequence = ++session.sequence;
@@ -193,7 +201,8 @@ window.OzonPricesUI = (() => {
                 if (window.OzonCategoriesUI) window.OzonCategoriesUI.refresh(root, session);
                 root.dispatchEvent(new CustomEvent('ozon-prices-changed', { detail: { productId: session.productId, values: result, modified: Boolean(session.modified || session.tariffId) } }));
                 root.querySelectorAll('[data-ozon-calculator-input]').forEach(input => {
-                    input.value = displayed(result[input.dataset.ozonCalculatorInput]);
+                    const value = displayed(result[input.dataset.ozonCalculatorInput]);
+                    if (input.value !== value) input.value = value;
                 });
                 bindHelp(root, session);
             } catch (error) {
@@ -214,6 +223,8 @@ window.OzonPricesUI = (() => {
         const session = sessions.get(root);
         if (!session || session.productId !== productId) return;
         session.values = values;
+        session.manual.delete('seller_price');
+        session.manual.set('seller_price', { field: 'seller_price', value: values.seller_price });
         session.modified = true;
         session.helpPriceAnchor = 'seller_price';
         session.helpPriceManual = 'seller_price';

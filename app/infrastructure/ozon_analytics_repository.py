@@ -847,7 +847,9 @@ class OzonAnalyticsRepository:
         if valid is None:
             raise OzonAnalyticsConflict()
 
-    async def reserve_attempt(self, run: OzonAnalyticsFunnelRun, now: datetime) -> OzonAnalyticsReservation:
+    async def reserve_attempt(
+        self, run: OzonAnalyticsFunnelRun, now: datetime, *, extended_backfill: bool = False
+    ) -> OzonAnalyticsReservation:
         account = run.account
         table = table_for(OzonAnalyticsAttemptRecord)
         accounts = table_for(OzonAnalyticsAccountRecord)
@@ -855,12 +857,6 @@ class OzonAnalyticsRepository:
             await self._lock_account(connection, account)
             await self._require_lease(connection, run, now)
             state = (await connection.execute(select(accounts).where(accounts.c.account == account))).first()
-            if state and state.next_retry_at and datetime.fromisoformat(state.next_retry_at) > now:
-                return OzonAnalyticsReservation(
-                    allowed=False,
-                    next_retry_at=datetime.fromisoformat(state.next_retry_at),
-                    reason=OzonAnalyticsReason(state.reason) if state.reason else None,
-                )
             attempts = tuple(
                 await connection.scalars(
                     select(table.c.attempted_at)
@@ -872,15 +868,36 @@ class OzonAnalyticsRepository:
                     .order_by(table.c.attempted_at)
                 )
             )
-            if len(attempts) >= OZON_ANALYTICS.daily_attempt_budget:
+            window = timedelta(seconds=OZON_ANALYTICS.budget_window_seconds)
+            normal_limit = OZON_ANALYTICS.daily_attempt_budget - OZON_ANALYTICS.run_attempt_budget
+            if state and state.next_retry_at and datetime.fromisoformat(state.next_retry_at) > now:
+                retry = datetime.fromisoformat(state.next_retry_at)
+                local_budget = (
+                    state.reason == OzonAnalyticsReason.QUOTA_DEFERRED
+                    and len(attempts) >= normal_limit
+                    and any(
+                        datetime.fromisoformat(stamp) + window == retry
+                        for stamp in attempts[: len(attempts) - normal_limit + 1]
+                    )
+                )
+                if not (extended_backfill and local_budget):
+                    return OzonAnalyticsReservation(
+                        allowed=False,
+                        next_retry_at=retry,
+                        reason=OzonAnalyticsReason(state.reason) if state.reason else None,
+                    )
+            if not extended_backfill and len(attempts) >= OZON_ANALYTICS.daily_attempt_budget:
                 return OzonAnalyticsReservation(
                     allowed=False,
                     reason=OzonAnalyticsReason.QUOTA_DEFERRED,
                     next_retry_at=datetime.fromisoformat(attempts[0])
                     + timedelta(seconds=OZON_ANALYTICS.budget_window_seconds),
                 )
-            normal_limit = OZON_ANALYTICS.daily_attempt_budget - OZON_ANALYTICS.run_attempt_budget
-            if run.queue != OZON_ANALYTICS.morning_queue and len(attempts) >= normal_limit:
+            if (
+                not extended_backfill
+                and run.queue != OZON_ANALYTICS.morning_queue
+                and len(attempts) >= normal_limit
+            ):
                 local = now.astimezone(TIME.moscow_timezone)
                 morning = local.replace(
                     hour=OZON_ANALYTICS.funnel_morning_hour, minute=0, second=0, microsecond=0
@@ -966,6 +983,94 @@ class OzonAnalyticsRepository:
             )
             return value
 
+    async def extended_funnel_days(self, store: str, start: date, end: date) -> frozenset[date]:
+        snapshots = await self._payloads(
+            table_for(OzonAnalyticsFunnelDailyRecord),
+            OzonAnalyticsFunnelDay,
+            (store,),
+            start,
+            end,
+            "source_day",
+        )
+        return frozenset(
+            s.source_day
+            for s in snapshots
+            if s.metrics == OZON_ANALYTICS.funnel_metrics or any(p.card_views is not None for p in s.products)
+        )
+
+    async def restore_funnel_page(self, run: OzonAnalyticsFunnelRun, page: OzonAnalyticsFunnelPage) -> bool:
+        if run.offset or page.rows >= OZON_ANALYTICS.page_size or not run.raw_payload or not page.items:
+            return False
+        if run.reason != OzonAnalyticsReason.MAPPING_CONFLICT or not any(p.article for p in page.items):
+            return False
+        runs = table_for(OzonAnalyticsFunnelRunRecord)
+        daily = table_for(OzonAnalyticsFunnelDailyRecord)
+        snapshot = OzonAnalyticsFunnelDay(
+            store_slug=run.store_slug,
+            source_day=run.source_day,
+            observed_at=run.updated_at,
+            source_timestamp=page.source_timestamp,
+            metrics=page.metrics,
+            products=tuple(p for p in page.items if p.article),
+            unmapped=tuple(p for p in page.items if not p.article),
+        )
+        async with self.database.transaction(write=True) as connection:
+            await self._lock_account(connection, run.account)
+            day = run.source_day.isoformat()
+            stored = await connection.scalar(
+                select(runs.c.raw_payload)
+                .where(
+                    runs.c.store_slug == run.store_slug,
+                    runs.c.source_day == day,
+                    runs.c.generation == run.generation,
+                    runs.c.reason == run.reason,
+                    runs.c.offset == 0,
+                    runs.c.state == OzonAnalyticsRunState.FAILED,
+                )
+                .with_for_update()
+            )
+            if stored != run.raw_payload:
+                return False
+            previous = await connection.scalar(
+                select(daily.c.payload).where(daily.c.store_slug == run.store_slug, daily.c.source_day == day)
+            )
+            if previous:
+                published = OzonAnalyticsFunnelDay.model_validate_json(previous)
+                if published.observed_at >= run.updated_at or (
+                    len(page.metrics) < len(OZON_ANALYTICS.funnel_metrics)
+                    and any(p.card_views is not None for p in published.products)
+                ):
+                    return False
+            await connection.execute(
+                upsert(
+                    connection,
+                    daily,
+                    {"store_slug": run.store_slug, "source_day": day, "payload": snapshot.model_dump_json()},
+                    ("store_slug", "source_day"),
+                )
+            )
+            await connection.execute(
+                update(runs)
+                .where(runs.c.store_slug == run.store_slug, runs.c.source_day == day)
+                .values(
+                    state=OzonAnalyticsRunState.COMPLETE,
+                    offset=page.rows,
+                    page_attempts=0,
+                    reason=None,
+                    next_retry_at=None,
+                )
+            )
+            await self._save_status(
+                connection,
+                OzonAnalyticsSourceStatus(
+                    store_slug=run.store_slug,
+                    source=OZON_ANALYTICS.funnel_source,
+                    source_day=run.source_day,
+                    attempted_at=run.updated_at,
+                ),
+            )
+        return True
+
     async def start_run(self, value: OzonAnalyticsFunnelRun) -> None:
         table = table_for(OzonAnalyticsFunnelRunRecord)
         async with self.database.transaction(write=True) as connection:
@@ -1034,9 +1139,8 @@ class OzonAnalyticsRepository:
                             daily.c.source_day == run.source_day.isoformat(),
                         )
                     )
-                    committed = (
-                        OzonAnalyticsFunnelDay.model_validate_json(payload).products if payload else ()
-                    )
+                    snapshot = OzonAnalyticsFunnelDay.model_validate_json(payload) if payload else None
+                    committed = (*snapshot.products, *snapshot.unmapped) if snapshot else ()
                 else:
                     committed = tuple(
                         OzonAnalyticsFunnelValue.model_validate(row)
@@ -1120,7 +1224,9 @@ class OzonAnalyticsRepository:
                     store_slug=run.store_slug,
                     source_day=run.source_day,
                     observed_at=now,
-                    products=products,
+                    products=tuple(item for item in products if item.article),
+                    unmapped=tuple(item for item in products if not item.article),
+                    metrics=page.metrics,
                     source_timestamp=page.source_timestamp,
                 )
                 await connection.execute(

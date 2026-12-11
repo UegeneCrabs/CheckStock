@@ -1,10 +1,17 @@
 from datetime import date, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated, Literal, Self
 
 from pydantic import Field, StrictBool, model_validator
 
-from app.core.constants import OZON_LOGISTICS, TIME, OzonLogisticsPart, OzonLogisticsState, OzonReturnSchema
+from app.core.constants import (
+    OZON_LOGISTICS,
+    OZON_SCENARIO,
+    TIME,
+    OzonLogisticsPart,
+    OzonLogisticsState,
+    OzonReturnSchema,
+)
 from app.dto.common import DtoModel
 from app.dto.ozon_cabinet import OzonFboCostBasis
 from app.dto.ozon_logistics_volume import LogisticsVolumeEstimate, LogisticsVolumeScenario
@@ -164,7 +171,51 @@ class LogisticsInputs(DtoModel):
     buyout_percent: Money | None = None
 
 
+class LogisticsCalculation(DtoModel):
+    total: Money | None
+    modeled: Money | None
+    manual: bool = False
+    volume: LogisticsVolumeEstimate | None = None
+    inputs: LogisticsInputs | None = None
+
+
+class LogisticsCohorts(DtoModel):
+    completed_expenses: Money
+    completed_units: int = Field(ge=0)
+    retained_units: int = Field(ge=0)
+    early_expenses: Money
+    early_units: int = Field(ge=0)
+    early_cancelled_units: int = Field(ge=0)
+    pending_delivery_expenses: Money
+    quantities_known: bool
+
+    @model_validator(mode="after")
+    def valid_quantities(self) -> Self:
+        if self.retained_units > self.completed_units or self.early_cancelled_units > self.early_units:
+            raise ValueError("Logistics outcome exceeds the corresponding cohort")
+        return self
+
+    def early_basis(self, percent: float | Decimal | None) -> OzonFboCostBasis:
+        return OzonFboCostBasis(
+            ordered=self.early_units,
+            cancelled=self.early_cancelled_units,
+            buyout_percent=float(percent) if percent is not None else None,
+        )
+
+    def per_unit(self, percent: float | Decimal | None) -> Decimal | None:
+        if not self.quantities_known or not self.retained_units:
+            return None
+        amount = self.completed_expenses / self.retained_units
+        if self.early_expenses:
+            expected = self.early_basis(percent).expected_units
+            if expected is None or expected <= 0:
+                return None
+            amount += self.early_expenses / expected
+        return amount.quantize(Decimal(OZON_SCENARIO.money_quantum), rounding=ROUND_HALF_UP)
+
+
 class LogisticsScenario(DtoModel):
+    cohorts: LogisticsCohorts | None = None
     forward: ScenarioMoney | None = None
     reverse: ScenarioMoney | None = None
     handling: ScenarioMoney | None = None
@@ -176,15 +227,8 @@ class LogisticsScenario(DtoModel):
     volume: LogisticsVolumeScenario | None = None
 
 
-class LogisticsCalculation(DtoModel):
-    total: Money | None
-    modeled: Money | None
-    manual: bool = False
-    volume: LogisticsVolumeEstimate | None = None
-    inputs: LogisticsInputs | None = None
-
-
 class LogisticsSnapshot(DtoModel):
+    cohorts: LogisticsCohorts | None = None
     cost_basis: OzonFboCostBasis | None = None
     store_slug: str
     article: str
@@ -212,15 +256,19 @@ class LogisticsSnapshot(DtoModel):
     charges: tuple[LogisticsCharge, ...]
     issues: tuple[str, ...] = ()
 
-    def with_cost_basis(self, basis: OzonFboCostBasis | None) -> Self:
-        amount = basis.unit_cost(self.total_expenses) if basis else None
+    def with_buyout_percent(self, percent: float | None) -> Self:
+        cohorts = self.cohorts
+        if cohorts is None:
+            return self.model_copy(
+                update={"actual_per_unit": None, "cost_basis": None, "state": OzonLogisticsState.INSUFFICIENT}
+            )
+        amount = cohorts.per_unit(percent)
         state = OzonLogisticsState.INSUFFICIENT
         if amount is not None:
             state = OzonLogisticsState.PARTIAL if self.pending_paid_units else OzonLogisticsState.AVAILABLE
         return self.model_copy(
             update={
-                "version": OZON_LOGISTICS.formula_version,
-                "cost_basis": basis,
+                "cost_basis": cohorts.early_basis(percent),
                 "actual_per_unit": amount,
                 "state": state,
             }

@@ -141,6 +141,15 @@ window.OzonPromotionTable = (() => {
         const pending = new Set();
         let limitsReady = false;
         let timer, controller, contextKey;
+        let sellerPriceHint;
+
+        function setSellerPrice(price) {
+            const hint = money(price?.state === 'conflict' ? null : price);
+            if (hint === sellerPriceHint) return;
+            sellerPriceHint = hint;
+            for (const row of rows.values()) row.input.placeholder = hint;
+        }
+        setSellerPrice(options.product.price?.seller_price);
 
         function create(item) {
             const tr = tbody.insertRow();
@@ -159,10 +168,10 @@ window.OzonPromotionTable = (() => {
             input.max = '1000000000000';
             input.setAttribute('aria-label', 'Цена акции «' + item.action.title + '», ' + options.currency);
             input.value = drafts.get(item.action.id)?.price || '';
-            input.placeholder = '—';
-            input.title = 'Введите цену для расчёта этой акции. При пустом поле прибыль считается по максимальной цене входа.';
+            input.placeholder = sellerPriceHint;
+            input.title = 'Подсказка показывает текущую цену с учётом акции в Ozon. Введите свою цену для проверки условий и бустинга. Прибыль, маржа и ROI рассчитаны по максимальной цене входа.';
             actionPrice.append(input);
-            const row = { item, boost, limit, input, maximum: undefined, roiAtLimit: null, metrics: [profit, margin, roi] };
+            const row = { item, boost, limit, input, maximum: undefined, resultAtLimit: undefined, metrics: [profit, margin, roi] };
             input.oninput = () => {
                 if (input.value) drafts.set(item.action.id, { price: input.value, fromMaximum: false });
                 else drafts.delete(item.action.id);
@@ -225,21 +234,18 @@ window.OzonPromotionTable = (() => {
 
         function paint(row, calc, price) {
             paintLimit(row, calc, price);
-            if (calc) row.roiAtLimit = calc.roi_at_limit;
             const hasPrice = row.input.value !== '';
             if (!row.input.validity.valid) calc = null;
             row.boost.textContent = calc?.boost_percent == null ? '—' : format.format(Number(calc.boost_percent));
             row.boost.title = hasPrice ? 'Бустинг при цене акции' : 'Бустинг при цене с акцией из калькулятора';
-            const missing = (calc?.result?.missing || []).map(key => window.OzonEconomicsUI?.marginLabels?.[key] || key);
+            const missing = (row.resultAtLimit?.missing || []).map(key => window.OzonEconomicsUI?.marginLabels?.[key] || key);
             ['margin', 'margin_percent', 'roi'].forEach((key, index) => {
                 const cell = row.metrics[index];
-                const value = key === 'roi' ? row.roiAtLimit : calc?.result?.[key];
+                const value = row.resultAtLimit?.[key];
                 cell.textContent = value == null ? '—' : format.format(Number(value));
                 cell.classList.toggle('is-negative', value != null && Number(value) < 0);
                 cell.classList.toggle('is-positive', value != null && Number(value) > 0);
-                cell.title = key === 'roi' ? 'ROI при максимальной цене входа' :
-                    missing.length ? 'Не хватает: ' + missing.join(', ') :
-                    hasPrice ? 'При цене акции' : 'При максимальной цене входа';
+                cell.title = 'При максимальной цене входа' + (missing.length ? '. Не хватает: ' + missing.join(', ') : '');
             });
         }
 
@@ -254,7 +260,7 @@ window.OzonPromotionTable = (() => {
             const key = context && JSON.stringify(context);
             if (!force && key === contextKey) return;
             contextKey = key;
-            for (const row of rows.values()) row.roiAtLimit = null;
+            for (const row of rows.values()) row.resultAtLimit = undefined;
             schedule(context, rows.values());
         }
 
@@ -280,11 +286,13 @@ window.OzonPromotionTable = (() => {
             timer = setTimeout(async () => {
                 try {
                     for (let index = 0; index < items.length; index += batchSize) {
+                        const batch = items.slice(index, index + batchSize);
+                        const includeResults = batch.some(item => rows.get(item.action_id).resultAtLimit === undefined);
                         const query = new URLSearchParams({ store: options.product.store_slug, article: options.product.article });
                         const response = await fetch('/api/unit-economics-1c/ozon/promotions/table?' + query, {
                             method: 'POST', signal,
                             headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Requested-With': 'fetch' },
-                            body: JSON.stringify({ ...context, items: items.slice(index, index + batchSize), currency: options.currency }),
+                            body: JSON.stringify({ ...context, items: batch, currency: options.currency, include_results: includeResults }),
                         });
                         if (response.status === 409) throw new Error('Работа с товаром приостановлена до появления остатка.');
                         if (!response.ok || response.redirected) throw new Error();
@@ -292,6 +300,7 @@ window.OzonPromotionTable = (() => {
                         if (signal.aborted) return;
                         for (const value of values) {
                             const row = rows.get(value.action_id);
+                            if (includeResults) row.resultAtLimit = value.result;
                             paint(row, value, row.input.value || context.prices.values.seller_price);
                             pending.delete(row);
                         }
@@ -345,7 +354,7 @@ window.OzonPromotionTable = (() => {
             status.replaceChildren(node('span', (message || 'Акции недоступны.') + ' '), button('Повторить', options.reload));
         }
 
-        return { refresh, resetPrices, loading, show, error, dispose() {
+        return { refresh, resetPrices, setSellerPrice, loading, show, error, dispose() {
             cancel();
             panel.remove();
         } };

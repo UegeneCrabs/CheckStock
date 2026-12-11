@@ -110,14 +110,19 @@ class BuyoutParameters:
 
     @classmethod
     def from_snapshot(
-        cls, snapshot: OzonBuyoutSnapshot | None, now: datetime, default_percent: float | None
+        cls,
+        snapshot: OzonBuyoutSnapshot | None,
+        now: datetime,
+        default_percent: float | None,
+        *,
+        formula_version: int = OZON_CABINET.buyout_formula_version,
     ) -> "BuyoutParameters":
         today = now.astimezone(TIME.moscow_timezone).date()
         start = today - timedelta(days=OZON_CABINET.default_period_days)
         end = today - timedelta(days=1)
         matches = bool(
             snapshot
-            and snapshot.formula_version == OZON_CABINET.buyout_formula_version
+            and snapshot.formula_version == formula_version
             and snapshot.period_from == start
             and snapshot.period_to == end
         )
@@ -169,8 +174,12 @@ def effective_buyout(
     snapshot: OzonBuyoutSnapshot | None,
     now: datetime,
     default_percent: float | None = None,
+    *,
+    formula_version: int = OZON_CABINET.buyout_formula_version,
 ) -> OzonEffectiveBuyout:
-    parameters = BuyoutParameters.from_snapshot(snapshot, now, default_percent)
+    parameters = BuyoutParameters.from_snapshot(
+        snapshot, now, default_percent, formula_version=formula_version
+    )
     item = (
         next((item for item in snapshot.products if item.article == article), None)
         if snapshot and parameters.matches
@@ -196,6 +205,11 @@ class OzonCabinetParameters:
             if snapshot and self.buyout.matches
             else {}
         )
+
+    def logistics_buyout_percent(self, article: str) -> float | None:
+        if self.buyout.state != OzonBuyoutState.AVAILABLE:
+            return None
+        return self.buyout.resolve(self.products.get(article)).percent
 
     def cost_basis(self, article: str) -> OzonFboCostBasis | None:
         item = self.products.get(article)

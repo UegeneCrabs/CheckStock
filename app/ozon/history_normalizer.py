@@ -1,7 +1,7 @@
 from datetime import date, datetime, time
 from decimal import Decimal
 
-from app.core.constants import OZON_MARGIN, TIME, OzonHistoryField, OzonPriceState
+from app.core.constants import OZON_CABINET, OZON_MARGIN, TIME, OzonHistoryField, OzonPriceState
 from app.dto.ozon_advertising import AdvertisingPeriod
 from app.dto.ozon_history import OzonHistoryDay, OzonHistoryEvidence, OzonHistoryQuery, OzonStockDay
 from app.dto.ozon_prices import PriceValue
@@ -59,7 +59,7 @@ def history_days(
         partial = []
         stale = []
         order = orders.get(day)
-        known_orders = order is not None or day in confirmed or day in eligible
+        known_orders = order is not None or day in confirmed
         if known_orders and day not in confirmed:
             partial.append(OzonHistoryField.ORDERS)
         if known_orders and (day not in eligible or query.store in turnover.stale_stores):
@@ -94,12 +94,18 @@ def history_days(
                 profit = saved_margin.daily_profit_rub
                 stale.append(OzonHistoryField.MARGIN)
         saved_buyout = buyouts.get(day)
+        version = (
+            OZON_CABINET.all_cancellations_buyout_version
+            if saved_buyout and saved_buyout.formula_version == OZON_CABINET.all_cancellations_buyout_version
+            else OZON_CABINET.buyout_formula_version
+        )
         buyout = effective_buyout(
             query.article,
             saved_buyout,
             saved_buyout.observed_at
-            if saved_buyout
+            if saved_buyout and saved_buyout.observed_at.astimezone(TIME.moscow_timezone).date() == day
             else datetime.combine(day, time.min, TIME.moscow_timezone),
+            formula_version=version,
         )
         ratio = metrics(
             AdvertisingPeriod(start=day, end=day),
@@ -152,6 +158,7 @@ def history_days(
         result.append(
             OzonHistoryDay(
                 buyout=buyout,
+                buyout_formula_version=saved_buyout.formula_version if saved_buyout else None,
                 date=day,
                 orders_count=order.ordered if order else 0 if known_orders else None,
                 turnover_rub=order.amount if order else Decimal(0) if known_orders else None,

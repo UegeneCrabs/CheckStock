@@ -1,7 +1,7 @@
 import { useCallback, useEffect } from 'react'
 import { create } from 'zustand'
 import { useSession } from '../auth/session'
-import { request } from './api'
+import { ApiError, request } from './api'
 
 interface Resource<T> {
   path: string
@@ -22,7 +22,7 @@ function save(slot: string, resource: Resource<unknown>) {
   useOzon.setState((state) => ({resources: {...state.resources, [slot]: resource}}))
 }
 
-function load(slot: string, path: string, force = false) {
+function load(slot: string, path: string, force = false, reportVersion?: string) {
   const pending = active.get(slot)
   if (pending?.path === path) return pending.done
   const cached = useOzon.getState().resources[slot]
@@ -31,7 +31,7 @@ function load(slot: string, path: string, force = false) {
   const controller = new AbortController()
   const data = cached?.path === path ? cached.data : undefined
   save(slot, {path, data, loading: true})
-  const done = request<unknown>(path, {signal: controller.signal}).then(
+  const done = request<unknown>(path, {signal: controller.signal, headers: reportVersion ? {'X-Ozon-Report-Version': reportVersion} : undefined}).then(
     (result) => {
       if (active.get(slot)?.controller === controller) save(slot, {path, data: result, loading: false})
     },
@@ -49,6 +49,19 @@ export function cancelResource(slot: string) {
   const pending = active.get(slot)
   active.delete(slot)
   pending?.controller.abort()
+}
+
+export async function refreshAttachedResource(slot: string, reportVersion: string) {
+  const path = attached.get(slot)?.path
+  if (!path) return
+  cancelResource(slot)
+  await load(slot, path, true, reportVersion)
+  const current = useOzon.getState().resources[slot]
+  if (current?.path === path && current.error) {
+    if (current.error instanceof ApiError && [403, 404].includes(current.error.status)) {
+      save(slot, {...current, data: undefined})
+    } else throw current.error
+  }
 }
 
 export function useResource<T>(slot: string, path: string | null, revision = 0) {

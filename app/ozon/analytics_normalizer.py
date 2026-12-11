@@ -1181,15 +1181,13 @@ def funnel_page(rows: tuple[OzonAnalyticsApiRow, ...], mapping: dict[str, str]) 
         if sku in seen:
             raise OzonAnalyticsApiError(OzonAnalyticsReason.REPEATED_PAGE)
         seen.add(sku)
-        if sku not in mapping:
-            raise OzonAnalyticsApiError(OzonAnalyticsReason.MAPPING_CONFLICT)
         carts, *extra = row.metrics
         assert carts is not None
         card, total, position, conversion = extra or [None] * 4
         values.append(
             OzonAnalyticsFunnelValue(
                 sku=sku,
-                article=mapping[sku],
+                article=mapping.get(sku, ""),
                 carts=int(carts),
                 card_views=int(card) if card is not None else None,
                 total_views=int(total) if total is not None else None,

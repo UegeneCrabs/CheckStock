@@ -57,6 +57,7 @@ window.OzonCategoriesUI = (() => {
         session.productTariffId = state.selected.id;
         session.invalid.delete('category');
         ['commission_percent', 'commission_amount'].forEach(key => {
+            session.manual.delete(key);
             session.invalid.delete(key);
             delete session.draft[key];
         });

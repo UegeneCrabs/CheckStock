@@ -94,6 +94,9 @@ interface HistoryDay {
   date: string; orders_count: number | null; sales_units: number | null; turnover_rub: Amount | null; advertising_rub: Amount | null
   drr_percent: number | null; stock_units: number | null; price_with_spp_rub: Amount | null; margin_rub: Amount | null
   coinvest_percent: Amount | null; partial_fields: string[]; stale_fields: string[]
+  buyout_formula_version?: number; card_views: number | null; total_views: number | null; carts: number | null
+  search_position: number | null; cart_conversion: number | null; ad_ctr: number | null
+  margin_percent: Amount | null; supplier_price: Amount | null; order_price: Amount | null
 }
 interface HistoryData {today: string; period_from: string; period_to: string; days: HistoryDay[]}
 const barSeries = [
@@ -101,6 +104,15 @@ const barSeries = [
   ['sales', 'sales_units', 'Продажи API', 'шт.'],
 ] as const
 const optionalSeries = [
+  ['card_views', 'card_views', 'Показы карточки', ''],
+  ['total_views', 'total_views', 'Показы всего', ''],
+  ['carts', 'carts', 'В корзину всего', 'шт.'],
+  ['search_position', 'search_position', 'Позиция в поиске и категории', ''],
+  ['cart_conversion', 'cart_conversion', 'Конверсия из карточки в корзину', '%'],
+  ['ad_ctr', 'ad_ctr', 'CTR рекламный', '%'],
+  ['margin_percent', 'margin_percent', 'Факт. маржа', '%'],
+  ['supplier_price', 'supplier_price', 'Цена поставщика', '₽'],
+  ['order_price', 'order_price', 'Цена заказа', '₽'],
   ['stock', 'stock_units', 'Остатки', 'шт.'],
   ['margin', 'margin_rub', 'Прибыль', '₽'],
   ['ads', 'advertising_rub', 'Реклама', '₽'],
@@ -109,6 +121,8 @@ const optionalSeries = [
   ['coinvest', 'coinvest_percent', 'Соинвест Ozon', '%'],
 ] as const
 const series = [...barSeries, ...optionalSeries] as const
+const historyQuality: Record<string, string> = {card_views: 'funnel', total_views: 'funnel', carts: 'funnel',
+  search_position: 'funnel', cart_conversion: 'funnel', order_price: 'orders', margin_percent: 'margin'}
 type BarKey = typeof barSeries[number][1]
 type Series = typeof optionalSeries[number][0]
 interface ChartPreference {days: number; bars: BarKey[]; series: Series[]; compare: boolean; priceSeriesVersion: 1}
@@ -240,8 +254,9 @@ function History({product, userId}: {product: Product; userId: number}) {
         {unitsBounds.axis && <div className="oz-history-resize" ref={heightHandle} />}
         {unitsBounds.axis && selected && <div className="ozon-chart-values"><strong>{selected.date}</strong>{series.filter(([key, field]) =>
           field === 'orders_count' || field === 'sales_units' ? prefs.bars.includes(field) : lines.some(line => line.key === key)).map(([key, field, label, unit]) =>
-          <span key={key}>{label} · {format(selected[field], ' ' + unit)}{selected.partial_fields.includes(key) ? ' · неполные данные' : ''}
-            {selected.stale_fields.includes(key) ? ' · данные устарели' : ''}</span>)}
+          <span key={key}>{label} · {format(selected[field], ' ' + unit)}{selected.partial_fields.includes(historyQuality[key] ?? key) ? ' · неполные данные' : ''}
+            {selected.stale_fields.includes(historyQuality[key] ?? key) ? ' · данные устарели' : ''}
+            {key === 'drr' && selected.buyout_formula_version === 2 ? ' · выкуп с учётом всех отмен' : ''}</span>)}
           {compare && <span>Заказы неделей ранее · {format(index.get(weekEarlier(selected.date))?.orders_count, ' шт.')}</span>}
         </div>}
         {!unitsBounds.axis && <p>{prefs.bars.length || prefs.series.length || prefs.compare ? 'Данных для выбранных показателей пока нет.' : 'Выберите показатели графика.'}</p>}

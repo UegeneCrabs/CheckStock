@@ -28,6 +28,7 @@ export function originalCalculation(product: Detail): Calculation {
     advertising_week: product.calculator?.advertising_week ?? null,
     seller_price: price('seller_price'), buyer_price: price('black_price'), wallet_price: price('green_price'),
     commission_amount: product.commission.amount, logistics_amount: product.logistics.snapshot?.actual_per_unit ?? null,
+    logistics_cohorts: product.new_product_costs?.logistics ? null : product.logistics.snapshot?.cohorts ?? null,
     storage_amount: product.storage.snapshot?.per_unit ?? null, new_product_costs: product.new_product_costs,
     orders_count: product.calculator?.orders_count ?? null, other_spend: product.calculator?.other_spend ?? null,
     other_breakdown: product.calculator?.other_breakdown ?? null, turnover: product.calculator?.turnover ?? null,

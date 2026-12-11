@@ -20,6 +20,7 @@ from app.dto.ozon_analytics import (
     OzonAnalyticsApiResponse,
     OzonAnalyticsFunnelPage,
     OzonAnalyticsFunnelRequest,
+    OzonAnalyticsSellerInfo,
     OzonAnalyticsStock,
     OzonAnalyticsStocksPage,
     OzonAnalyticsTransit,
@@ -128,18 +129,7 @@ class AsyncOzonAnalyticsClient:
         ):
             raise OzonAnalyticsApiError(OzonAnalyticsReason.MALFORMED_SOURCE)
         try:
-            mapping = article_index(catalog)
-            missing = tuple(
-                dict.fromkeys(
-                    row.dimensions[0].id for row in parsed.result.data if row.dimensions[0].id not in mapping
-                )
-            )
-            if missing:
-                resolved = article_index(await self.seller.product_articles(missing))
-                mapping.update(resolved)
-            return funnel_page(parsed.result.data, mapping).model_copy(
-                update={"source_timestamp": parsed.timestamp}
-            )
+            return await self.map_funnel(parsed, catalog)
         except (OzonAnalyticsApiError, OzonApiError) as error:
             reason = (
                 error.reason
@@ -149,6 +139,34 @@ class AsyncOzonAnalyticsClient:
                 else OzonAnalyticsReason.MAPPING_CONFLICT
             )
             raise OzonAnalyticsApiError(reason, raw_payload=parsed.model_dump_json()) from error
+
+    async def has_extended_analytics(self) -> bool:
+        info = OzonAnalyticsSellerInfo.model_validate(await self._json(OZON_ANALYTICS.seller_info_path, {}))
+        return (
+            info.subscription.is_premium and info.subscription.type in OZON_ANALYTICS.extended_subscriptions
+        )
+
+    async def map_funnel(
+        self, parsed: OzonAnalyticsApiResponse, catalog: OzonArticleIndex
+    ) -> OzonAnalyticsFunnelPage:
+        mapping = article_index(catalog)
+        missing = tuple(
+            dict.fromkeys(
+                row.dimensions[0].id for row in parsed.result.data if row.dimensions[0].id not in mapping
+            )
+        )
+        if missing:
+            mapping.update(article_index(await self.seller.product_articles(missing)))
+        rows = parsed.result.data
+        metric_count = len(rows[0].metrics) if rows else len(OZON_ANALYTICS.funnel_metrics)
+        if any(len(row.metrics) != metric_count for row in rows):
+            raise OzonAnalyticsApiError(OzonAnalyticsReason.MALFORMED_SOURCE)
+        return funnel_page(rows, mapping).model_copy(
+            update={
+                "source_timestamp": parsed.timestamp,
+                "metrics": OZON_ANALYTICS.funnel_metrics[:metric_count],
+            }
+        )
 
     async def transit(
         self, store: str, now: datetime, *, include_to_customer: bool = False

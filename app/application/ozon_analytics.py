@@ -325,7 +325,13 @@ class OzonAnalyticsService:
         return len(snapshot.products)
 
     async def sync_funnel_account(
-        self, account: str, stores: tuple[OzonAnalyticsAccountStore, ...], *, morning_only: bool = False
+        self,
+        account: str,
+        stores: tuple[OzonAnalyticsAccountStore, ...],
+        *,
+        morning_only: bool = False,
+        requested_days: tuple[date, ...] | None = None,
+        extended_backfill: bool = False,
     ) -> OzonAnalyticsSyncResult:
         token = uuid4().hex
         if not await self.repository.acquire_account(account, token, self.clock()):
@@ -333,6 +339,7 @@ class OzonAnalyticsService:
         attempts = 0
         completed = 0
         pending: OzonAnalyticsFunnelRun | None = None
+        visited: set[tuple[str, date]] = set()
         try:
             async with asyncio.timeout(OZON_ANALYTICS.run_timeout_seconds):
                 while attempts < OZON_ANALYTICS.run_attempt_budget:
@@ -341,7 +348,32 @@ class OzonAnalyticsService:
                     last_queue = await self.repository.last_queue(account)
                     for target in stores:
                         runs = await self.repository.runs(target.store)
-                        selected = next_source_day(runs, self.clock(), last_queue)
+                        if requested_days is None:
+                            selected = next_source_day(runs, self.clock(), last_queue)
+                        else:
+                            now = self.clock()
+                            deferred = {
+                                r.source_day
+                                for r in runs
+                                if r.next_retry_at
+                                and r.next_retry_at > now
+                                and not (extended_backfill and r.reason == OzonAnalyticsReason.QUOTA_DEFERRED)
+                            }
+                            day = next(
+                                (
+                                    d
+                                    for d in requested_days
+                                    if (target.store, d) not in visited and d not in deferred
+                                ),
+                                None,
+                            )
+                            selected = (
+                                OzonAnalyticsDaySelection(
+                                    day=day, queue=OZON_ANALYTICS.backfill_queue, priority=0, attempted_at=now
+                                )
+                                if day is not None
+                                else None
+                            )
                         if selected is not None and (
                             not morning_only or selected.queue == OZON_ANALYTICS.morning_queue
                         ):
@@ -353,6 +385,8 @@ class OzonAnalyticsService:
                         now = self.clock()
                         progress = True
                         day, queue = selected.day, selected.queue
+                        if requested_days is not None:
+                            visited.add((target.store, day))
                         previous = next((item for item in runs if item.source_day == day), None)
                         resumable = (
                             previous is not None
@@ -406,7 +440,9 @@ class OzonAnalyticsService:
                                     failed=True,
                                 )
                                 break
-                            reservation = await self.repository.reserve_attempt(pending, self.clock())
+                            reservation = await self.repository.reserve_attempt(
+                                pending, self.clock(), extended_backfill=extended_backfill
+                            )
                             if not reservation.allowed:
                                 await self.repository.defer_run(
                                     pending,

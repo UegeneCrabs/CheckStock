@@ -27,6 +27,7 @@ from app.infrastructure.inbound_read_repository import InboundReadRepository
 from app.infrastructure.ozon_list_cache import OzonListCache
 from app.infrastructure.ozon_list_revision import OzonListRevisionReader
 from app.infrastructure.ozon_source_revisions import source_revisions_ready
+from app.infrastructure.ozon_table_publications import OzonTablePublications
 from app.infrastructure.ozon_warehouse_cache import OzonWarehouseCache
 from app.infrastructure.ozon_warehouse_repository import OzonWarehouseRepository
 from app.ozon.async_categories import AsyncCategoryReader
@@ -64,6 +65,7 @@ class AsyncResources:
                 advertising_daily=settings.ozon_advertising_daily_path,
                 advertising_credentials=settings.ozon_tokens_path,
             ),
+            publications=OzonTablePublications(self.database),
         )
         self.ozon_products_cache = OzonProductsCache(
             settings.ozon_products_cache_seconds,
