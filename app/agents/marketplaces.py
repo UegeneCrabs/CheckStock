@@ -1,4 +1,4 @@
-from app.core.constants import AGENT_OZON, AGENT_YANDEX_PRICE_HISTORY
+from app.core.constants import AGENT_ANALYZER_PRO, AGENT_OZON, AGENT_YANDEX_PRICE_HISTORY
 
 
 def supports(name: str, marketplace: str) -> bool:
@@ -7,6 +7,8 @@ def supports(name: str, marketplace: str) -> bool:
 
     if name == AGENT_YANDEX_PRICE_HISTORY:
         return marketplace == "YANDEX MARKET"
+    if name == AGENT_ANALYZER_PRO:
+        return marketplace in {"WB", "YANDEX MARKET"}
     if marketplace == AGENT_OZON.marketplace:
         return name in AGENT_OZON.supported
     if name in AGENT_OZON.exclusive:
