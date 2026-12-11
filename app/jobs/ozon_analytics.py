@@ -1,6 +1,7 @@
 import asyncio
 import logging
 from collections import defaultdict
+from functools import partial
 
 from app.application.ozon_analytics import OzonAnalyticsAccountStore
 from app.application.ozon_limits import account_digest
@@ -30,7 +31,9 @@ async def sync_all(
                 results.append(OzonAnalyticsSyncResult(stores=1, products=products))
                 client_id, api_key = tokens.get_credentials(store)
                 client = AsyncOzonAnalyticsClient(
-                    resources.http, OzonCredentials(client_id=client_id, api_key=api_key)
+                    resources.http,
+                    OzonCredentials(client_id=client_id, api_key=api_key),
+                    posting_articles=partial(resources.catalog.ozon_posting_articles, store),
                 )
                 accounts[account_digest(client_id)].append(
                     OzonAnalyticsAccountStore(

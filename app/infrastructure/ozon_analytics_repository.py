@@ -71,6 +71,7 @@ from app.dto.ozon_analytics import (
 from app.dto.ozon_cabinet import OzonBuyoutSnapshot, OzonCabinetForecast, OzonCabinetSave, OzonCabinetUpdate
 from app.dto.ozon_economics import OzonConfirmedDay, OzonProductsQuery, OzonTurnoverData
 from app.infrastructure.async_advertising_repository import AsyncAdvertisingRepository
+from app.infrastructure.async_catalog_repository import AsyncCatalogRepository
 from app.infrastructure.async_database import AsyncDatabase, table_for, upsert
 from app.infrastructure.async_prices_repository import stored_price_values
 from app.infrastructure.async_turnover_repository import AsyncTurnoverRepository, OzonTurnoverSource
@@ -983,8 +984,8 @@ class OzonAnalyticsRepository:
             )
             return value
 
-    async def extended_funnel_days(self, store: str, start: date, end: date) -> frozenset[date]:
-        snapshots = await self._payloads(
+    async def _funnel_days(self, store: str, start: date, end: date) -> tuple[OzonAnalyticsFunnelDay, ...]:
+        return await self._payloads(
             table_for(OzonAnalyticsFunnelDailyRecord),
             OzonAnalyticsFunnelDay,
             (store,),
@@ -992,6 +993,44 @@ class OzonAnalyticsRepository:
             end,
             "source_day",
         )
+
+    async def remap_posting_skus(self, store: str, start: date, end: date) -> int:
+        days = [d for d in await self._funnel_days(store, start, end) if d.unmapped]
+        skus = tuple({p.sku for d in days for p in d.unmapped})
+        offers = await AsyncCatalogRepository(self.database).ozon_posting_articles(store, skus)
+        if not offers:
+            return 0
+        daily = table_for(OzonAnalyticsFunnelDailyRecord)
+        remapped = 0
+        async with self.database.transaction(write=True) as connection:
+            for day in sorted(days, key=lambda d: d.source_day):
+                key = (daily.c.store_slug == store, daily.c.source_day == day.source_day.isoformat())
+                raw = await connection.scalar(select(daily.c.payload).where(*key).with_for_update())
+                if raw is None:
+                    continue
+                current = OzonAnalyticsFunnelDay.model_validate_json(raw)
+                known = {p.sku for p in current.products}
+                resolved = tuple(
+                    p.model_copy(update={"article": offers[p.sku]})
+                    for p in current.unmapped
+                    if p.sku in offers and p.sku not in known
+                )
+                if resolved:
+                    moved = {p.sku for p in resolved}
+                    revised = current.model_copy(
+                        update={
+                            "products": (*current.products, *resolved),
+                            "unmapped": tuple(p for p in current.unmapped if p.sku not in moved),
+                        }
+                    )
+                    await connection.execute(
+                        update(daily).where(*key).values(payload=revised.model_dump_json())
+                    )
+                    remapped += len(resolved)
+        return remapped
+
+    async def extended_funnel_days(self, store: str, start: date, end: date) -> frozenset[date]:
+        snapshots = await self._funnel_days(store, start, end)
         return frozenset(
             s.source_day
             for s in snapshots

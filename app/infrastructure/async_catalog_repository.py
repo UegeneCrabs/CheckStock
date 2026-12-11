@@ -1,10 +1,13 @@
+import json
+from collections import defaultdict
+
 from sqlalchemy import select
 
 from app.core.constants import Marketplace
 from app.dto.orders import OzonArticleIndex, OzonCatalogArticle
 from app.dto.ozon_related import OzonRelatedItem, OzonRelatedProducts
 from app.infrastructure.async_database import AsyncDatabase, table_for
-from app.infrastructure.orm import StockItemRecord
+from app.infrastructure.orm import SalesOrderLineRecord, StockItemRecord
 from app.infrastructure.ozon_stock_repository import OzonStockRepository
 
 
@@ -51,3 +54,33 @@ class AsyncCatalogRepository:
             return OzonArticleIndex(
                 items=tuple(OzonCatalogArticle(sku=row.mp_sku, article=row.article) for row in rows)
             )
+
+    async def ozon_posting_articles(self, store: str, skus: tuple[str, ...]) -> dict[str, str]:
+        if not skus:
+            return {}
+        lines = table_for(SalesOrderLineRecord)
+        offers: dict[str, set[str]] = defaultdict(set)
+        async with self.database.transaction() as connection:
+            rows = await connection.stream(
+                select(lines.c.line_key, lines.c.raw_json).where(
+                    lines.c.marketplace == Marketplace.OZON,
+                    lines.c.store_slug == store,
+                    lines.c.line_key.in_(skus),
+                    lines.c.raw_json.is_not(None),
+                )
+            )
+            async for sku, raw in rows:
+                try:
+                    posting = json.loads(raw)
+                except (TypeError, ValueError):
+                    continue
+                products = posting.get("products") if isinstance(posting, dict) else None
+                if not isinstance(products, list):
+                    continue
+                for product in products:
+                    if not isinstance(product, dict) or str(product.get("sku")) != sku:
+                        continue
+                    article = product.get("offer_id")
+                    if isinstance(article, str) and article.strip():
+                        offers[sku].add(article.strip())
+        return {sku: next(iter(articles)) for sku, articles in offers.items() if len(articles) == 1}

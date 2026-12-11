@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 from datetime import date, datetime, timedelta
+from functools import partial
 
 from app.application.ozon_analytics import OzonAnalyticsAccountStore, OzonAnalyticsService
 from app.application.ozon_limits import account_digest
@@ -15,7 +16,11 @@ from app.ozon.async_analytics import AsyncOzonAnalyticsClient
 
 async def backfill(store: str, days: tuple[date, ...], resources: AsyncResources) -> bool:
     client_id, key = tokens.get_credentials(store)
-    client = AsyncOzonAnalyticsClient(resources.http, OzonCredentials(client_id=client_id, api_key=key))
+    client = AsyncOzonAnalyticsClient(
+        resources.http,
+        OzonCredentials(client_id=client_id, api_key=key),
+        posting_articles=partial(resources.catalog.ozon_posting_articles, store),
+    )
     repository = OzonAnalyticsRepository(resources.database)
     catalog = await resources.catalog.get_ozon_articles(store)
     restored = 0
@@ -29,6 +34,7 @@ async def backfill(store: str, days: tuple[date, ...], resources: AsyncResources
             response = OzonAnalyticsApiResponse.model_validate_json(run.raw_payload)
             page = await client.map_funnel(response, catalog)
             restored += int(await repository.restore_funnel_page(run, page))
+    remapped = await repository.remap_posting_skus(store, days[-1], days[0])
     covered = await repository.extended_funnel_days(store, days[-1], days[0])
     missing = tuple(day for day in days if day not in covered)
     attempts = 0
@@ -47,7 +53,10 @@ async def backfill(store: str, days: tuple[date, ...], resources: AsyncResources
         )
         attempts = result.attempts
         covered = await repository.extended_funnel_days(store, days[-1], days[0])
-    print(f"{store}: restored={restored} requests={attempts} days={len(covered)}/{len(days)}", flush=True)
+    print(
+        f"{store}: restored={restored} remapped_rows={remapped} requests={attempts} days={len(covered)}/{len(days)}",
+        flush=True,
+    )
     return len(covered) == len(days)
 
 

@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import date, datetime
 
 import httpx
@@ -35,10 +36,17 @@ logger = logging.getLogger(__name__)
 
 
 class AsyncOzonAnalyticsClient:
-    def __init__(self, http: AsyncHttp, credentials: OzonCredentials):
+    def __init__(
+        self,
+        http: AsyncHttp,
+        credentials: OzonCredentials,
+        *,
+        posting_articles: Callable[[tuple[str, ...]], Awaitable[dict[str, str]]] | None = None,
+    ):
         if http.limits is None:
             raise ValueError(OzonAnalyticsReason.LIMITER_REQUIRED)
         self.http = http
+        self.posting_articles = posting_articles
         self.seller = AsyncSellerApi(http, credentials)
         self.headers = self.seller.headers
 
@@ -169,6 +177,9 @@ class AsyncOzonAnalyticsClient:
         )
         if missing:
             mapping.update(article_index(await self.seller.product_articles(missing)))
+            unresolved = tuple(sku for sku in missing if sku not in mapping)
+            if unresolved and self.posting_articles is not None:
+                mapping.update(await self.posting_articles(unresolved))
         rows = parsed.result.data
         metric_count = len(rows[0].metrics) if rows else len(OZON_ANALYTICS.funnel_metrics)
         if any(len(row.metrics) != metric_count for row in rows):
