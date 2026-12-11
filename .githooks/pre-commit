@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+
+if [ -x .venv/Scripts/python.exe ]; then
+    python=.venv/Scripts/python.exe
+elif [ -x .venv/bin/python ]; then
+    python=.venv/bin/python
+else
+    printf '%s\n' 'pre-commit: Python environment .venv is missing. Create it and install requirements-dev.txt.' >&2
+    exit 1
+fi
+
+if ! command -v node >/dev/null 2>&1; then
+    printf '%s\n' 'pre-commit: Node.js is required for the existing client tests.' >&2
+    exit 1
+fi
+
+printf '%s\n' 'pre-commit: running the full unittest suite, including client checks.'
+exec "$python" -m unittest discover -s tests -v

@@ -12,8 +12,12 @@ React-оболочка на TypeScript и Vite находится в `frontend/`
 
 | Задача | Сначала открыть |
 |---|---|
+| Планирование и утверждение задачи, SDD/TDD | [Корневые инструкции](../AGENTS.md), [правила планирования](../.agents/skills/checkstock-task-guide/SKILL.md), [планы по именам веток](tasks/) |
+| Разработка backend | [Инструкции backend](../app/AGENT.md) |
+| Разработка frontend | [Инструкции frontend](../frontend/AGENT.md) |
+| Описание тест-кейсов | [Backend-кейсы и правила](test-cases/backend/AGENT.md), [frontend-кейсы и правила](test-cases/frontend/AGENT.md), [единые правила тестирования](../.agents/skills/checkstock-testing/SKILL.md) |
 | Перенос интерфейса на React | [Скилл переноса](../.agents/skills/checkstock-react-migration/SKILL.md), `frontend/`, текущая страница в `templates/`, `static/` и `app/web/routers/` |
-| Правила разработки Ozon перед изменением кода | [Единый источник правил в скилле](../.agents/skills/checkstock-task-guide/SKILL.md#обязательные-правила-разработки-ozon) |
+| Архитектурные правила Ozon | [Новый и изменяемый код Ozon и затронутая общая инфраструктура](../.agents/skills/checkstock-backend/SKILL.md#обязательные-правила-разработки-ozon) |
 | Сборка приложения и список подключённых роутеров | `app/main.py`, `app/web/routers/__init__.py` |
 | URL, права и обработка запроса | `app/web/routers/`, `app/web/middleware.py`, `app/web/dependencies.py` |
 | Пользователи, сессии, ежедневная очистка и прежняя матрица доступа | `app/application/identity.py`, `app/jobs/background.py`, `app/repositories/identity_migration.py`, [контракт и миграция](authentication.md) |
@@ -135,7 +139,7 @@ React-оболочка на TypeScript и Vite находится в `frontend/`
 
 Из корня проекта установите `requirements-dev.txt`, скопируйте `.env.example` в `.env`, добавьте необходимые файлы в `secrets/` и запустите `python run.py` с активированным окружением. Команда запускает сайт с reload и планировщик в одном терминале; `Ctrl+C` останавливает оба процесса. Для Docker используйте `docker compose --env-file .env -f deploy/docker-compose.yml up --build -d`; Compose запускает отдельный сервис `scheduler` и требует `POSTGRES_PASSWORD` в `.env`. Веб проверяется через `/healthz` и `/readyz`, планировщик — командой `python -m app.jobs.worker --healthcheck`.
 
-Статические проверки: `python -m ruff format --check app scripts run.py` и `python -m ruff check app scripts run.py`. Регрессионные Python-тесты находятся в `tests/` (`python -m unittest discover -s tests -v`), клиентские — в `tests/*.cjs` (`node --test` с нужными файлами). Расположение тестов, оформление тест-кейсов и команды проверки определяет [скилл тестирования](../.agents/skills/checkstock-testing/SKILL.md). Проверки поведения описаны в предметных документах; интеграции с внешними API, браузером, Google и FTP требуют отдельных доступов и проверки в соответствующем окружении.
+Статические проверки: `python -m ruff format --check app scripts run.py` и `python -m ruff check app scripts run.py`. Регрессионные Python-тесты находятся в `tests/` (`python -m unittest discover -s tests -v`), клиентский сценарий `tests/web/ozon_list_totals.cjs` запускается из `tests/web/test_ozon_product_list.py` с подготовленными данными и входит в этот unittest-прогон. Полный набор перед коммитом запускает [Git pre-commit hook](../.githooks/README.md); подключение требуется в каждом клоне. Отдельный полный ручной прогон после каждой правки не требуется, TDD для кода сохраняется. Расположение тестов, оформление тест-кейсов и команды проверки определяет [скилл тестирования](../.agents/skills/checkstock-testing/SKILL.md). Проверки поведения описаны в предметных документах; интеграции с внешними API, браузером, Google и FTP требуют отдельных доступов и проверки в соответствующем окружении.
 
 После объединения локальной ветки и stash 19 октября 2026 года модули Ozon подключены через `app/jobs/ozon.py`, `app/web/ozon_jobs.py` и `app/web/routers/ozon_economics.py`. Страница использует асинхронный JSON API; пять задач обслуживают заказы, цены с комиссией, закрытие дней, рекламу и дневную логистику. Общие складские страницы сохраняют прежние обработчики; [фактические подключения и совместимость](architecture.md#состояние-объединения-19-октября-2026).
 
