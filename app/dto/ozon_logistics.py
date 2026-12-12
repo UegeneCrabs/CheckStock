@@ -205,12 +205,15 @@ class LogisticsCohorts(DtoModel):
     def per_unit(self, percent: float | Decimal | None) -> Decimal | None:
         if not self.quantities_known or not self.retained_units:
             return None
-        amount = self.completed_expenses / self.retained_units
-        if self.early_expenses:
-            expected = self.early_basis(percent).expected_units
-            if expected is None or expected <= 0:
-                return None
-            amount += self.early_expenses / expected
+        if self.early_units > 0 and self.early_cancelled_units == self.early_units:
+            amount = (self.completed_expenses + self.early_expenses) / self.retained_units
+        else:
+            amount = self.completed_expenses / self.retained_units
+            if self.early_expenses:
+                expected = self.early_basis(percent).expected_units
+                if expected is None or expected <= 0:
+                    return None
+                amount += self.early_expenses / expected
         return amount.quantize(Decimal(OZON_SCENARIO.money_quantum), rounding=ROUND_HALF_UP)
 
 

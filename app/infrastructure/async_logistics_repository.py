@@ -1,11 +1,12 @@
 from collections.abc import Mapping
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
 
-from sqlalchemy import delete, select
+from sqlalchemy import JSON, cast, delete, select, type_coerce
 from sqlalchemy.engine import ScalarResult
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from app.core.constants import OZON_LOGISTICS, TIME, Marketplace
+from app.core.constants import OZON_LOGISTICS, TIME, DatabaseDialect, Marketplace
 from app.dto.ozon_logistics import LogisticsSnapshot, LogisticsStoreData, LogisticsStoreSnapshot
 from app.infrastructure.async_database import AsyncDatabase, table_for, upsert
 from app.infrastructure.orm import StockItemRecord
@@ -152,6 +153,56 @@ class AsyncLogisticsRepository:
                 query.order_by(table.c.day, table.c.store_slug, table.c.article)
             )
             return tuple(LogisticsSnapshot.model_validate_json(row) for row in rows)
+
+    async def measured_volumes(
+        self, day: date, observations: Mapping[tuple[str, str], datetime]
+    ) -> dict[tuple[str, str], Decimal]:
+        if not observations:
+            return {}
+        daily = table_for(OzonLogisticsDailyRecord)
+        runs = table_for(OzonLogisticsRunRecord)
+        payload = (
+            cast(daily.c.payload, JSON)
+            if self.database.dialect == DatabaseDialect.POSTGRESQL
+            else type_coerce(daily.c.payload, JSON)
+        )
+        volume = payload["volume_l"].as_string()
+        window = timedelta(days=OZON_LOGISTICS.window_days)
+        query = (
+            select(
+                daily.c.store_slug,
+                daily.c.article,
+                daily.c.observed_at,
+                runs.c.completed_at,
+                volume.label("volume"),
+            )
+            .join(runs, (runs.c.store_slug == daily.c.store_slug) & (runs.c.day == daily.c.day))
+            .where(
+                daily.c.day.between((day - window).isoformat(), day.isoformat()),
+                runs.c.completed_at.is_not(None),
+                volume.is_not(None),
+            )
+        )
+        latest: dict[tuple[str, str], datetime] = {}
+        volumes: dict[tuple[str, str], Decimal] = {}
+        async with self.database.transaction() as connection:
+            for predicate in product_key_filters(
+                daily.c.store_slug, daily.c.article, frozenset(observations)
+            ):
+                for row in await connection.execute(query.where(*predicate)):
+                    key = (row.store_slug, row.article)
+                    cutoff = observations[key]
+                    measured_at = datetime.fromisoformat(row.observed_at)
+                    if (
+                        not cutoff - window <= measured_at <= cutoff
+                        or datetime.fromisoformat(row.completed_at) > cutoff
+                    ):
+                        continue
+                    value = Decimal(str(row.volume))
+                    if value.is_finite() and value > 0 and (key not in latest or measured_at > latest[key]):
+                        latest[key] = measured_at
+                        volumes[key] = value
+        return volumes
 
     async def latest(
         self,

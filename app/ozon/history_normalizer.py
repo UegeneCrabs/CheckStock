@@ -172,6 +172,15 @@ def history_days(
                 price_with_spp_rub=price_amount,
                 margin_rub=profit,
                 margin_percent=margin_percent,
+                logistics_estimated=OZON_MARGIN.logistics_estimated in margin.issues
+                and (
+                    margin_percent is not None
+                    or (
+                        profit is not None
+                        and margin.expected_buyouts is not None
+                        and margin.expected_buyouts > 0
+                    )
+                ),
                 sales_units=evidence.sales.get(day, 0 if day in confirmed else None),
                 carts=counter_sum(tuple(item.carts for item in items), complete_funnel),
                 card_views=counter_sum(tuple(item.card_views for item in items), complete_funnel),

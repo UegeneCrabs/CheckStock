@@ -325,15 +325,26 @@ window.OzonCalculatorHelpContent = (() => {
             const groups = s?.cohorts, basis = s?.cost_basis;
             const percent = key === 'total' && Object.hasOwn(c, 'buyout_percent') ? c.buyout_percent : basis?.buyout_percent;
             d.formula = 'Доставка и возвраты завершённых отправлений / фактические выкупы этих отправлений + упаковка и забор / ожидаемые выкупы отправлений с этими услугами.';
-            d.calculation = groups ? lines(
-                'Доставка и возвраты: ' + rub(groups.completed_expenses) + ' / ' + n(groups.retained_units) + ' шт.',
-                Number(groups.early_expenses) !== 0
-                    ? 'Упаковка и забор: ' + rub(groups.early_expenses) + ' / ((' + n(groups.early_units) + ' − ' + n(groups.early_cancelled_units) + ') × ' + n(percent) + ' / 100).'
-                    : 'Упаковка и забор: 0 ₽.',
-                'Итого на штуку: ' + rub(value)
-            ) : 'Для расчёта нужен снимок с детализацией по отправлениям.';
-            d.note = lines('Клиентские возвраты вычтены из полученных штук.', key === 'total' && Object.hasOwn(c, 'buyout_percent') ? 'Для ранних услуг применён введённый процент выкупа.' : 'Для ранних услуг применён процент выкупа карточки за период снимка.',
-                groups && !groups.quantities_known && 'По частичным начислениям нельзя однозначно определить количество штук.',
+            if (!groups) {
+                d.calculation = 'Для расчёта нужен снимок с детализацией по отправлениям.';
+            } else if (!groups.quantities_known || !groups.retained_units) {
+                d.calculation = !groups.quantities_known ? 'Количество единиц с начислениями не подтверждено.' : 'В завершённой выборке нет оставленных покупателями единиц.';
+            } else if (Number(groups.early_expenses) !== 0 && groups.early_units > 0 && groups.early_units === groups.early_cancelled_units) {
+                d.formula = '(Доставка и возвраты завершённых отправлений + упаковка и забор отменённых единиц) / фактические выкупы.';
+                d.calculation = '(' + rub(groups.completed_expenses) + ' + ' + rub(groups.early_expenses) + ') / ' + n(groups.retained_units) + ' шт. = ' + rub(value);
+            } else if (Number(groups.early_expenses) !== 0 && (!groups.early_units || !(Number(percent) > 0))) {
+                d.calculation = 'Для распределения расходов на упаковку и забор недостаточно данных об ожидаемых выкупах.';
+            } else {
+                d.calculation = lines(
+                    'Доставка и возвраты: ' + rub(groups.completed_expenses) + ' / ' + n(groups.retained_units) + ' шт.',
+                    Number(groups.early_expenses) === 0 ? 'Упаковка и забор: 0 ₽.'
+                        : 'Упаковка и забор: ' + rub(groups.early_expenses) + ' / ((' + n(groups.early_units) + ' − ' + n(groups.early_cancelled_units) + ') × ' + n(percent) + ' / 100).',
+                    'Итого на штуку: ' + rub(value)
+                );
+            }
+            d.note = lines('Клиентские возвраты вычтены из полученных штук.',
+                groups?.early_units > groups?.early_cancelled_units && Number(groups.early_expenses) !== 0 && Number(percent) > 0
+                    && (key === 'total' && Object.hasOwn(c, 'buyout_percent') ? 'Для ранних услуг применён введённый процент выкупа.' : 'Для ранних услуг применён процент выкупа карточки за период снимка.'),
                 Number(groups?.pending_delivery_expenses) ? 'Расходы доставки по незавершённым отправлениям исключены: ' + rub(groups.pending_delivery_expenses) + '.' : '');
         } else if (key === 'total' || key === 'modeled') {
             const v = key === 'modeled' ? s?.inputs || {} : { ...inputs, ...c };

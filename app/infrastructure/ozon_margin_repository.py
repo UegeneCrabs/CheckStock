@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from datetime import date, datetime
 from pathlib import Path
 
@@ -8,14 +9,17 @@ from app.core.request_profile import stage
 from app.dto.ozon_advertising import AdvertisingPeriod
 from app.dto.ozon_cabinet import OzonProductGoals
 from app.dto.ozon_economics import OzonProductsQuery
-from app.dto.ozon_logistics import LogisticsData
+from app.dto.ozon_logistics import LogisticsData, LogisticsPeriod
 from app.dto.ozon_margin import OzonMarginSnapshot, OzonMarginSource
+from app.dto.ozon_new_product_costs import OzonFboLocality, OzonNewLogisticsSource
 from app.dto.ozon_prices import PriceValues
 from app.dto.ozon_storage import StorageData
 from app.economics import ozon_commissions, ozon_margin
+from app.economics.ozon_new_product_costs import estimate_logistics
 from app.infrastructure.async_commissions_repository import AsyncCommissionsRepository
 from app.infrastructure.async_database import AsyncDatabase, table_for, upsert
 from app.infrastructure.async_logistics_repository import AsyncLogisticsRepository
+from app.infrastructure.async_orders_repository import AsyncOrdersRepository
 from app.infrastructure.async_prices_repository import AsyncPricesRepository
 from app.infrastructure.async_storage_repository import AsyncStorageRepository
 from app.infrastructure.async_turnover_repository import AsyncTurnoverRepository
@@ -28,6 +32,7 @@ from app.infrastructure.ozon_margin_orm import OzonMarginDailyRecord
 from app.infrastructure.ozon_stock_repository import OzonStockRepository
 from app.ozon.advertising_normalizer import source_days, spend_summary
 from app.ozon.advertising_read_index import AdvertisingReadIndex
+from app.ozon.margin_normalizer import money
 from app.ozon.price_normalizer import price_freshness
 
 
@@ -92,7 +97,7 @@ class OzonMarginRepository:
             for p in v.products
         }
         default_goals = OzonProductGoals()
-        return tuple(
+        snapshots = tuple(
             ozon_margin.snapshot(
                 item,
                 price,
@@ -107,6 +112,55 @@ class OzonMarginRepository:
             for item in sources
             for price in (prices.get((item.store_slug, item.mp_product_id or ""), PriceValues()),)
         )
+        return await self.with_logistics_estimates(snapshots, day)
+
+    async def with_logistics_estimates(
+        self,
+        snapshots: tuple[OzonMarginSnapshot, ...],
+        day: date,
+        *,
+        localities: Mapping[str, OzonFboLocality] | None = None,
+    ) -> tuple[OzonMarginSnapshot, ...]:
+        eligible = {
+            (item.store_slug, item.article): item.observed_at
+            for item in snapshots
+            if item.day == day
+            and item.inputs.logistics_amount is None
+            and item.inputs.seller_price is not None
+            and item.inputs.seller_price > 0
+            and item.buyout_percent is not None
+            and item.buyout_percent > 0
+        }
+        volumes = await AsyncLogisticsRepository(self.database).measured_volumes(day, eligible)
+        if not volumes:
+            return snapshots
+        if localities is None:
+            stores = tuple(sorted({store for store, _ in volumes}))
+            localities = await AsyncOrdersRepository(self.database).fbo_localities(
+                stores, LogisticsPeriod.for_day(day)
+            )
+        estimated = []
+        for item in snapshots:
+            key = (item.store_slug, item.article)
+            if (
+                key in volumes
+                and (locality := localities.get(item.store_slug)) is not None
+                and item.day == day
+                and item.inputs.logistics_amount is None
+            ):
+                source = OzonNewLogisticsSource(volume_l=volumes[key], locality=locality)
+                amount = money(
+                    estimate_logistics(source, item.inputs.seller_price, item.buyout_percent, None).total
+                )
+                if amount is not None:
+                    item = item.model_copy(
+                        update={
+                            "inputs": item.inputs.model_copy(update={"logistics_amount": amount}),
+                            "issues": tuple(dict.fromkeys((*item.issues, OZON_MARGIN.logistics_estimated))),
+                        }
+                    )
+            estimated.append(item)
+        return tuple(estimated)
 
     async def history(
         self,

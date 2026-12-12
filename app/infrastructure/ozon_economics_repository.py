@@ -857,10 +857,14 @@ class OzonEconomicsRepository:
                 )
             ]
         )
+        locality_stores = tuple(dict.fromkeys(p.store_slug for p in products if self.needs_logistics(p)))
+        localities = await AsyncOrdersRepository(self.database).fbo_localities(
+            locality_stores, LogisticsPeriod.for_day(today), order_states=order_states
+        )
         if target is not None:
             finish_stage("products.compose", stage_start)
             return result.model_copy(
-                update={"products": await self._with_estimates(products, today, storage_stores, order_states)}
+                update={"products": self._with_estimates(products, storage_stores, localities)}
             )
         unallocated = (
             ()
@@ -900,7 +904,8 @@ class OzonEconomicsRepository:
             )
         )
         finish_stage("products.compose", stage_start)
-        historical = await OzonMarginRepository(self.database).read_history(
+        margin_repository = OzonMarginRepository(self.database)
+        historical = await margin_repository.read_history(
             query.stores, query.period_from, query.period_to, article=query.article, excluded=excluded
         )
         current = tuple(
@@ -931,6 +936,7 @@ class OzonEconomicsRepository:
                 if product.cabinet is not None
             ]
         )
+        current = await margin_repository.with_logistics_estimates(current, today, localities=localities)
         journals = await OzonCalendarRepository(self.database).read_journals(historical, current)
         history = {
             (item.store_slug, item.article, item.day): item
@@ -1036,7 +1042,7 @@ class OzonEconomicsRepository:
             )
         if list_only:
             return result.model_copy(update={"products": (*enriched, *paused_rows)})
-        estimated = await self._with_estimates(enriched, today, storage_stores, order_states)
+        estimated = self._with_estimates(enriched, storage_stores, localities)
         return result.model_copy(
             update={
                 "products": (*estimated, *paused_rows),
@@ -1044,25 +1050,13 @@ class OzonEconomicsRepository:
             }
         )
 
-    async def _with_estimates(
+    def _with_estimates(
         self,
         products: Iterable[OzonProduct],
-        today: date,
         storage_stores: tuple[StorageStoreData, ...],
-        order_states: OzonOrderStateEvidence,
+        localities: Mapping[str, OzonFboLocality],
     ) -> tuple[OzonProduct, ...]:
         products = tuple(products)
-        stores = tuple(
-            dict.fromkeys(product.store_slug for product in products if self.needs_logistics(product))
-        )
-        localities = (
-            await AsyncOrdersRepository(self.database).fbo_localities(
-                stores, LogisticsPeriod.for_day(today), order_states=order_states
-            )
-            if stores
-            else {}
-        )
-
         needs_storage = {
             product.store_slug
             for product in products

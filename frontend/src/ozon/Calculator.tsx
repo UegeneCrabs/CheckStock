@@ -53,11 +53,21 @@ function fboCostHint(snapshot: FboCostSnapshot | null, expenses?: Amount) {
 function logisticsHint(snapshot: Detail['logistics']['snapshot']) {
   const groups = snapshot?.cohorts
   if (!snapshot || !groups) return 'Нет детализации по отправлениям.'
+  const period = dayLabel(snapshot.period.start) + ' — ' + dayLabel(snapshot.period.end) + '. '
+  if (!groups.quantities_known) return period + 'Количество единиц с начислениями не подтверждено.'
+  if (!groups.retained_units) return period + 'В завершённой выборке нет оставленных покупателями единиц.'
+  if (Number(groups.early_expenses) !== 0 && groups.early_units > 0 && groups.early_units === groups.early_cancelled_units) {
+    return period + 'Все единицы с упаковкой и забором отменены. (' + format(groups.completed_expenses, ' ₽') +
+      ' + ' + format(groups.early_expenses, ' ₽') + ') / ' + groups.retained_units + ' выкупленных шт.'
+  }
+  if (Number(groups.early_expenses) !== 0 && (!groups.early_units || !snapshot.cost_basis?.buyout_percent)) {
+    return period + 'Для распределения расходов на упаковку и забор недостаточно данных об ожидаемых выкупах.'
+  }
   const delivery = 'Доставка и возвраты · ' + format(groups.completed_expenses, ' ₽') + ' / ' + groups.retained_units + ' выкупленных шт.'
   const early = 'Упаковка и забор · ' + format(groups.early_expenses, ' ₽')
   const expected = Number(groups.early_expenses) === 0 ? '' :
     ' / ((' + groups.early_units + ' − ' + groups.early_cancelled_units + ') × ' + format(snapshot.cost_basis?.buyout_percent) + ' / 100)'
-  return dayLabel(snapshot.period.start) + ' — ' + dayLabel(snapshot.period.end) + '. ' + delivery + '. ' + early + expected
+  return period + delivery + '. ' + early + expected
 }
 
 function setEdit(edits: Edit[], field: string, value: string) {

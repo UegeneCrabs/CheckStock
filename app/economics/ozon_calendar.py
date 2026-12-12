@@ -63,13 +63,16 @@ def effective(journal: OzonCalendarJournal) -> OzonMarginSnapshot:
         return journal.source
     inputs = journal.source.inputs.model_dump()
     buyout = journal.source.buyout_percent
+    issues = journal.source.issues
     for change in journal.overrides:
         if change.field == OzonCalendarField.BUYOUT:
             buyout = change.value
         else:
             inputs[change.field] = change.value
+            if change.field == OzonCalendarField.LOGISTICS:
+                issues = tuple(issue for issue in issues if issue != OZON_MARGIN.logistics_estimated)
     return journal.source.model_copy(
-        update={"inputs": OzonMarginInputs.model_validate(inputs), "buyout_percent": buyout}
+        update={"inputs": OzonMarginInputs.model_validate(inputs), "buyout_percent": buyout, "issues": issues}
     )
 
 

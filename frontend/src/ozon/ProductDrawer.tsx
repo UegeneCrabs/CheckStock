@@ -97,6 +97,7 @@ interface HistoryDay {
   buyout_formula_version?: number; card_views: number | null; total_views: number | null; carts: number | null
   search_position: number | null; cart_conversion: number | null; ad_ctr: number | null
   margin_percent: Amount | null; supplier_price: Amount | null; order_price: Amount | null
+  logistics_estimated?: boolean
 }
 interface HistoryData {today: string; period_from: string; period_to: string; days: HistoryDay[]}
 const barSeries = [
@@ -256,6 +257,7 @@ function History({product, userId}: {product: Product; userId: number}) {
           field === 'orders_count' || field === 'sales_units' ? prefs.bars.includes(field) : lines.some(line => line.key === key)).map(([key, field, label, unit]) =>
           <span key={key}>{label} · {format(selected[field], ' ' + unit)}{selected.partial_fields.includes(historyQuality[key] ?? key) ? ' · неполные данные' : ''}
             {selected.stale_fields.includes(historyQuality[key] ?? key) ? ' · данные устарели' : ''}
+            {(key === 'margin_percent' || key === 'margin') && selected[field] != null && selected.logistics_estimated ? ' · тарифная оценка логистики' : ''}
             {key === 'drr' && selected.buyout_formula_version === 2 ? ' · выкуп с учётом всех отмен' : ''}</span>)}
           {compare && <span>Заказы неделей ранее · {format(index.get(weekEarlier(selected.date))?.orders_count, ' шт.')}</span>}
         </div>}
