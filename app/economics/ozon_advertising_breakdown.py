@@ -35,6 +35,7 @@ from app.infrastructure.async_resources import AsyncResources
 from app.infrastructure.ozon_article_daily_repository import ArticleDailyRepository, open_article_repository
 from app.jobs import async_locks
 from app.ozon import tokens
+from app.ozon.advertising_article_days import attach_report_articles
 from app.ozon.advertising_normalizer import (
     all_product_facts,
     campaign_kind,
@@ -214,20 +215,26 @@ async def cpc_snapshot(
 
 
 async def source_snapshot(
-    client: AsyncPerformanceClient, store: str, source: AdvertisingSource, period: AdvertisingPeriod
+    client: AsyncPerformanceClient,
+    store: str,
+    source: AdvertisingSource,
+    period: AdvertisingPeriod,
+    resolver: AdvertisingArticleResolver,
 ) -> AdvertisingSnapshot:
     if source == AdvertisingSource.CPC:
-        return await cpc_snapshot(client, store, period)
+        return await resolver.attach(await cpc_snapshot(client, store, period))
     if source == AdvertisingSource.CAMPAIGNS:
-        return await campaign_snapshot(client, store, period)
+        return await resolver.attach(await campaign_snapshot(client, store, period))
+    all_products = None
     over_expenses = Decimal(0)
     if source == AdvertisingSource.SELECTED:
         report = await client.selected_orders(period)
         facts = selected_facts(report)
         over_expenses = report.over_expenses
     else:
-        facts = all_product_facts(await client.all_product_orders(period))
-    return AdvertisingSnapshot(
+        all_products = await client.all_product_orders(period)
+        facts = all_product_facts(all_products)
+    snapshot = AdvertisingSnapshot(
         store_slug=store,
         source=source,
         period=period,
@@ -236,6 +243,8 @@ async def source_snapshot(
         over_expenses=over_expenses,
         unavailable_kinds=(AdvertisingKind.CPO_SELECTED, AdvertisingKind.CPO_COMBO) if over_expenses else (),
     )
+    resolved = await resolver.attach(snapshot)
+    return attach_report_articles(resolved, all_products) if all_products is not None else resolved
 
 
 def safe_error(error: Exception) -> str:
@@ -390,7 +399,7 @@ async def sync_store(
                             attempted_at=datetime.now(UTC),
                         )
                     )
-                snapshot = await source_snapshot(client, store, item.source, item.period)
+                snapshot = await source_snapshot(client, store, item.source, item.period, resolver)
                 snapshot = snapshot.model_copy(
                     update={
                         "finalized": item.period.end < today.start,
@@ -400,7 +409,6 @@ async def sync_store(
                         else snapshot.synced_at,
                     }
                 )
-                snapshot = await resolver.attach(snapshot)
                 if batch is not None and not await batch.save(
                     snapshot, batch.needed(item.source, item.period)
                 ):
