@@ -70,6 +70,7 @@
 .oz-history-resize:focus-visible { outline: 2px solid var(--ue-accent, #315cdd); outline-offset: -2px; }
 .oz-history-plot svg text { fill: #000; font: 10px sans-serif; }
 .oz-history-plot .oz-grid { stroke: var(--ue-line, #dce1ed); }
+.oz-history-plot .oz-zero { stroke: var(--ue-text, #152032); stroke-width: 1.6; vector-effect: non-scaling-stroke; }
 .oz-history-plot .oz-cursor { stroke: var(--ue-muted); stroke-dasharray: 3 3; pointer-events: none; }
 .oz-history-values {
     position: fixed;
@@ -94,5 +95,8 @@
 .oz-history-value { display: grid; grid-template-columns: 10px minmax(0, 1fr) minmax(0, auto); align-items: baseline; gap: 7px; }
 .oz-history-value::before { content: ''; width: 10px; height: 10px; background: var(--series); border-radius: 3px; }
 .oz-history-value b { text-align: right; font-variant-numeric: tabular-nums; }
+.oz-history-value.has-skus { row-gap: 2px; overflow-wrap: anywhere; }
+.oz-history-value.has-skus > span:first-child { grid-column: 2 / -1; }
+.oz-history-value.has-skus > span:not(:first-child) { grid-column: 2; color: #5c677a; }
 .oz-history-notice { display: block; color: var(--ue-muted); margin-top: 4px; }
 .oz-history-notice:empty { display: none; }

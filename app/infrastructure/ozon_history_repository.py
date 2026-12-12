@@ -1,10 +1,11 @@
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
 from sqlalchemy import case, func, select, text
+from sqlalchemy.sql.elements import TextClause
 
-from app.core.constants import DatabaseDialect, Marketplace, StockScheme
+from app.core.constants import TIME, DatabaseDialect, Marketplace, StockScheme
 from app.dto.ozon_advertising import AdvertisingPeriod
 from app.dto.ozon_analytics import OzonAnalyticsFunnelValue
 from app.dto.ozon_cabinet import OzonBuyoutSnapshot
@@ -16,6 +17,7 @@ from app.dto.ozon_history import (
     OzonPriceDay,
     OzonStockDay,
 )
+from app.dto.ozon_orders import optional_date
 from app.infrastructure.async_database import AsyncDatabase, table_for, upsert
 from app.infrastructure.async_prices_repository import stored_price_values
 from app.infrastructure.async_turnover_repository import AsyncTurnoverRepository
@@ -32,6 +34,35 @@ from app.infrastructure.ozon_article_reports import article_advertising_history
 from app.infrastructure.ozon_cabinet_orm import OzonBuyoutDailyRecord
 from app.infrastructure.ozon_margin_repository import OzonMarginRepository
 from app.infrastructure.ozon_prices_orm import OzonPriceDailyRecord
+from app.ozon.history_normalizer import article_funnel, posting_confirms_sku
+
+
+def _report_boundary(day: date) -> str:
+    return datetime.combine(day, time.min, UTC).astimezone(TIME.moscow_timezone).isoformat()
+
+
+def _funnel_query(dialect: DatabaseDialect) -> TextClause:
+    if dialect == DatabaseDialect.POSTGRESQL:
+        payload = "CAST(payload AS jsonb)"
+        products = "jsonb_array_elements(d.payload->'products')"
+        traversal = "CAST(d.payload->>'traversal_complete' AS boolean)"
+    else:
+        payload = "payload"
+        products = "json_each(d.payload, '$.products')"
+        traversal = "json_extract(d.payload, '$.traversal_complete')"
+    return text(f"""
+        WITH reports AS MATERIALIZED (
+            SELECT source_day, {payload} AS payload
+            FROM ozon_analytics_funnel_daily
+            WHERE store_slug = :store AND source_day BETWEEN :start AND :end
+        )
+        SELECT d.source_day, CAST(p.value AS TEXT) AS product, {traversal} AS traversal_complete,
+               EXISTS (
+                   SELECT 1 FROM {products} other
+                   WHERE other.value->>'sku' = p.value->>'sku' AND other.value->>'article' <> :article
+               ) AS conflict
+        FROM reports d JOIN {products} p ON p.value->>'article' = :article
+    """)
 
 
 class OzonHistoryRepository:
@@ -63,7 +94,7 @@ class OzonHistoryRepository:
         async with self.database.transaction() as connection:
             product = (
                 await connection.execute(
-                    select(catalog.c.mp_product_id).where(
+                    select(catalog.c.mp_product_id, catalog.c.mp_sku).where(
                         catalog.c.store_slug == query.store,
                         catalog.c.marketplace == Marketplace.OZON,
                         catalog.c.article == query.article,
@@ -133,20 +164,8 @@ class OzonHistoryRepository:
                 )
                 for values in (stored_price_values(row.last_payload),)
             )
-            if connection.dialect.name == DatabaseDialect.POSTGRESQL:
-                expansion = "LATERAL jsonb_array_elements(CAST(d.payload AS jsonb)->'products') p(value)"
-                article_filter = "p.value->>'article'"
-                complete = "CAST(CAST(d.payload AS jsonb)->>'mapping_complete' AS boolean)"
-            else:
-                expansion = "json_each(d.payload, '$.products') p"
-                article_filter = "json_extract(p.value, '$.article')"
-                complete = "json_extract(d.payload, '$.mapping_complete')"
             funnel_rows = await connection.execute(
-                text(f"""
-                SELECT d.source_day, CAST(p.value AS TEXT) AS product, {complete} AS complete
-                FROM ozon_analytics_funnel_daily d JOIN {expansion} ON {article_filter} = :article
-                WHERE d.store_slug = :store AND d.source_day BETWEEN :start AND :end
-            """),
+                _funnel_query(self.database.dialect),
                 {
                     "store": query.store,
                     "article": query.article,
@@ -155,13 +174,37 @@ class OzonHistoryRepository:
                 },
             )
             funnel: dict[date, list[OzonAnalyticsFunnelValue]] = defaultdict(list)
-            complete_days: set[date] = set()
+            incomplete_days: set[date] = set()
             for funnel_row in funnel_rows:
                 source_day = date.fromisoformat(funnel_row.source_day)
-                funnel[source_day].append(OzonAnalyticsFunnelValue.model_validate_json(funnel_row.product))
-                if funnel_row.complete:
-                    complete_days.add(source_day)
+                if not funnel_row.traversal_complete or funnel_row.conflict:
+                    incomplete_days.add(source_day)
+                if not funnel_row.conflict:
+                    funnel[source_day].append(
+                        OzonAnalyticsFunnelValue.model_validate_json(funnel_row.product)
+                    )
             lines = table_for(SalesOrderLineRecord)
+            posting_skus: dict[date, set[str]] = {day: set() for day in funnel}
+            if product.mp_sku and funnel:
+                postings = select(lines.c.ordered_at, lines.c.line_key, lines.c.raw_json).where(
+                    lines.c.marketplace == Marketplace.OZON,
+                    lines.c.store_slug == query.store,
+                    lines.c.article == query.article,
+                    lines.c.ordered_at >= _report_boundary(start),
+                    lines.c.ordered_at < _report_boundary(end + timedelta(days=1)),
+                    lines.c.line_key != product.mp_sku,
+                    lines.c.raw_json.is_not(None),
+                )
+                async with connection.stream(postings) as rows:
+                    async for posting in rows:
+                        ordered_at = optional_date(posting.ordered_at)
+                        if ordered_at is None:
+                            continue
+                        expected = posting_skus.get(ordered_at.astimezone(UTC).date())
+                        if expected is None or posting.line_key in expected:
+                            continue
+                        if posting_confirms_sku(posting.raw_json, posting.line_key, query.article):
+                            expected.add(posting.line_key)
             sold_day = func.substr(lines.c.sold_at, 1, 10)
             sales = {
                 date.fromisoformat(row.day): int(row.units)
@@ -205,6 +248,13 @@ class OzonHistoryRepository:
             buyouts=buyout_days,
             margins=margins,
             sales=sales,
-            funnel={day: tuple(items) for day, items in funnel.items()},
-            complete_funnel_days=frozenset(complete_days),
+            funnel={
+                day: article_funnel(
+                    items,
+                    catalog_sku=product.mp_sku,
+                    posting_skus=posting_skus[day],
+                    complete=day not in incomplete_days,
+                )
+                for day, items in funnel.items()
+            },
         )

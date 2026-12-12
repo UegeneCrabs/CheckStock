@@ -1,9 +1,19 @@
+import json
+from collections.abc import Sequence, Set
 from datetime import date, datetime, time
 from decimal import Decimal
 
 from app.core.constants import OZON_CABINET, OZON_MARGIN, TIME, OzonHistoryField, OzonPriceState
 from app.dto.ozon_advertising import AdvertisingPeriod
-from app.dto.ozon_history import OzonHistoryDay, OzonHistoryEvidence, OzonHistoryQuery, OzonStockDay
+from app.dto.ozon_analytics import OzonAnalyticsFunnelValue
+from app.dto.ozon_history import (
+    OzonHistoryDay,
+    OzonHistoryEvidence,
+    OzonHistoryFunnel,
+    OzonHistoryFunnelSku,
+    OzonHistoryQuery,
+    OzonStockDay,
+)
 from app.dto.ozon_prices import PriceValue
 from app.economics.ozon_margin import calculate_day
 from app.economics.ozon_price_calculator import discount_percent
@@ -31,9 +41,52 @@ def counter_sum(values: tuple[int | None, ...], complete: bool) -> int | None:
     return total if total or complete else None
 
 
-def single_metric(values: tuple[float | None, ...]) -> float | None:
-    # Ozon publishes rates and positions per SKU without the weights for merging SKUs.
-    return values[0] if values and len(set(values)) == 1 else None
+def posting_confirms_sku(raw: str, sku: str, article: str) -> bool:
+    if not sku.isdecimal():
+        return False
+    try:
+        posting = json.loads(raw)
+    except ValueError:
+        return False
+    products = posting.get("products") if isinstance(posting, dict) else None
+    if not isinstance(products, list):
+        return False
+    offers = {
+        offer.strip()
+        for item in products
+        if isinstance(item, dict)
+        and str(item.get("sku")) == sku
+        and isinstance(offer := item.get("offer_id"), str)
+        and offer.strip()
+    }
+    return offers == {article}
+
+
+def article_funnel(
+    items: Sequence[OzonAnalyticsFunnelValue],
+    *,
+    catalog_sku: str | None,
+    posting_skus: Set[str],
+    complete: bool,
+) -> OzonHistoryFunnel:
+    unique: dict[str, OzonAnalyticsFunnelValue] = {}
+    conflicting: set[str] = set()
+    for item in items:
+        if not item.sku:
+            complete = False
+            continue
+        if item.sku in unique:
+            complete = False
+            if item != unique[item.sku]:
+                conflicting.add(item.sku)
+        else:
+            unique[item.sku] = item
+    for sku in conflicting:
+        del unique[sku]
+    return OzonHistoryFunnel(
+        items=tuple(unique.values()),
+        complete=complete and catalog_sku in unique and posting_skus <= unique.keys(),
+    )
 
 
 def history_days(
@@ -144,10 +197,15 @@ def history_days(
             and any(stale_price(value) for value in (price_day.seller, price_day.value, price_day.wallet))
         ):
             stale.append(OzonHistoryField.COINVEST)
-        items = evidence.funnel.get(day, ())
-        complete_funnel = day in evidence.complete_funnel_days
-        if items and not complete_funnel:
+        funnel = evidence.funnel.get(day, OzonHistoryFunnel())
+        items = funnel.items
+        if items and not funnel.complete:
             partial.append(OzonHistoryField.FUNNEL)
+        positions = {item.search_position for item in items}
+        conversions = {item.cart_conversion for item in items}
+        details: tuple[OzonHistoryFunnelSku, ...] = ()
+        if len(positions) > 1 or len(conversions) > 1:
+            details = tuple(OzonHistoryFunnelSku.model_validate(item) for item in items)
         traffic = traffic_metrics(AdvertisingPeriod(start=day, end=day), sources, article=query.article)
         if traffic.ctr is not None and not traffic.coverage.complete:
             partial.append(OzonHistoryField.AD_CTR)
@@ -182,11 +240,12 @@ def history_days(
                     )
                 ),
                 sales_units=evidence.sales.get(day, 0 if day in confirmed else None),
-                carts=counter_sum(tuple(item.carts for item in items), complete_funnel),
-                card_views=counter_sum(tuple(item.card_views for item in items), complete_funnel),
-                total_views=counter_sum(tuple(item.total_views for item in items), complete_funnel),
-                search_position=single_metric(tuple(item.search_position for item in items)),
-                cart_conversion=single_metric(tuple(item.cart_conversion for item in items)),
+                carts=counter_sum(tuple(item.carts for item in items), funnel.complete),
+                card_views=counter_sum(tuple(item.card_views for item in items), funnel.complete),
+                total_views=counter_sum(tuple(item.total_views for item in items), funnel.complete),
+                search_position=items[0].search_position if len(positions) == 1 else None,
+                cart_conversion=items[0].cart_conversion if len(conversions) == 1 else None,
+                funnel_skus=details,
                 ad_ctr=traffic.ctr,
                 supplier_price=supplier,
                 order_price=money(order.amount / order.ordered) if order and order.ordered > 0 else None,

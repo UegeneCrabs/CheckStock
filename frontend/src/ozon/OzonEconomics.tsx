@@ -11,7 +11,7 @@ const styles = [
   'shared/logistics.css?v=20261020-volume',
   'ozon/prices.css?v=20261210-narrow-card',
   'ozon/calculator-help.css?v=20261029-click',
-  'ozon/history-chart.css?v=20261211-coverage',
+  'ozon/history-chart.css?v=20261212-ozon-zero',
   'ozon/promotions.css?v=20261210-narrow-card',
   'ozon/dashboard-layout.css?v=20261211-silent-refresh',
 ]

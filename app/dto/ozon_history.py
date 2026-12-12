@@ -8,7 +8,7 @@ from pydantic import Field, model_validator
 from app.core.constants import OZON_HISTORY, OzonHistoryField, OzonHistoryPeriod
 from app.dto.common import DtoModel
 from app.dto.ozon_advertising import AdvertisingSourceStatus
-from app.dto.ozon_analytics import OzonAnalyticsFunnelValue
+from app.dto.ozon_analytics import AnalyticsNumber, OzonAnalyticsFunnelValue
 from app.dto.ozon_cabinet import OzonBuyoutSnapshot, OzonEffectiveBuyout
 from app.dto.ozon_economics import OzonTurnoverData
 from app.dto.ozon_margin import OzonMarginSnapshot
@@ -77,6 +77,12 @@ class OzonPriceDay(DtoModel):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class OzonHistoryFunnel:
+    items: tuple[OzonAnalyticsFunnelValue, ...] = ()
+    complete: bool = False
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class OzonHistoryEvidence:
     turnover: OzonTurnoverData
     advertising: tuple[AdvertisingSourceStatus, ...]
@@ -85,8 +91,13 @@ class OzonHistoryEvidence:
     buyouts: tuple[OzonBuyoutSnapshot, ...] = ()
     margins: tuple[OzonMarginSnapshot, ...] = ()
     sales: dict[date, int] = field(default_factory=dict)
-    complete_funnel_days: frozenset[date] = frozenset()
-    funnel: dict[date, tuple[OzonAnalyticsFunnelValue, ...]] = field(default_factory=dict)
+    funnel: dict[date, OzonHistoryFunnel] = field(default_factory=dict)
+
+
+class OzonHistoryFunnelSku(DtoModel):
+    sku: str = Field(min_length=1)
+    search_position: AnalyticsNumber | None
+    cart_conversion: AnalyticsNumber | None
 
 
 class OzonHistoryDay(DtoModel):
@@ -112,6 +123,7 @@ class OzonHistoryDay(DtoModel):
     total_views: int | None = None
     search_position: float | None = None
     cart_conversion: float | None = None
+    funnel_skus: tuple[OzonHistoryFunnelSku, ...] = ()
     ad_ctr: float | None = None
     supplier_price: Decimal | None = None
     order_price: Decimal | None = None

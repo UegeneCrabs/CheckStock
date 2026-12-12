@@ -26,6 +26,11 @@ window.OzonProductChart = (() => {
     const users = new Map();
     let tooltipId = 0;
     const settingsUrl = '/api/unit-economics-1c/ozon/history/settings';
+    function skuDetails(day, key) {
+        if (key !== 'search_position' && key !== 'cart_conversion') return null;
+        const items = day.funnel_skus;
+        return day[key] == null && items?.some(item => item[key] != null) ? items : null;
+    }
     function element(tag, label, cls) {
         const node = document.createElement(tag);
         if (label) node.textContent = label;
@@ -311,6 +316,7 @@ window.OzonProductChart = (() => {
             }
             const lines = active.filter(key => !pinned.includes(key)).map(key => ({
                 key, unit: metrics[key][1], values: rows.map((_, i) => value(i, key)),
+                hasDetails: rows.some(day => skuDetails(day, key)),
             }));
             const units = window.OzonHistoryBars.layout(rows, active, lines, chartHeight);
             heightHandle.hidden = !units.axis;
@@ -353,7 +359,17 @@ window.OzonProductChart = (() => {
                     const stale = evidence?.stale_fields?.includes(flag) ? ' · устарело' : '';
                     const estimate = flag === 'margin' && evidence?.logistics_estimated ? ' · тарифная оценка логистики' : '';
                     const formula = key === 'drr_percent' && evidence?.buyout_formula_version === 2 ? ' · выкуп с учётом всех отмен' : '';
-                    row.append(element('span',label), element('b',v===null?'—':number.format(v)+' '+unit+quality+stale+estimate+formula));
+                    const items = skuDetails(evidence, key);
+                    if (items) {
+                        row.className += ' has-skus';
+                        row.append(element('span', label + quality + stale));
+                        for (const item of items) {
+                            const shown = item[key] == null ? '—' : number.format(item[key]) + ' ' + unit;
+                            row.append(element('span', 'SKU ' + item.sku), element('b', shown));
+                        }
+                    } else {
+                        row.append(element('span',label), element('b',v===null?'—':number.format(v)+' '+unit+quality+stale+estimate+formula));
+                    }
                     detail.append(row);
                 });
                 detail.hidden = false;
