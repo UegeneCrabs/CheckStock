@@ -123,8 +123,8 @@
         }
     }
 
-    filters.elements.date_from.value = config.date_from;
-    filters.elements.date_to.value = config.date_to;
+    const period = window.CheckStockReportDaily.bindPeriod(filters.elements.date_from, filters.elements.date_to);
+    period.set(config.date_from, config.date_to);
     config.stores.forEach(store => addOption(filters.elements.store, store.slug, store.name));
     Object.entries(config.formats).forEach(([key, label]) => addOption(filters.elements.format, key, label));
     filters.addEventListener('submit', event => { event.preventDefault(); load(); });

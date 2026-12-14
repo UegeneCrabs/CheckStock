@@ -175,6 +175,7 @@
         confirmWarning: id('ue1c-price-confirm-warning'),
         toast: id('ue1c-toast'),
     };
+    var period = window.CheckStockReportDaily.bindPeriod(nodes.periodFrom, nodes.periodTo);
 
     var columnGroups = [
         { key: 'product', label: 'Товар', fixed: true, columns: [{ index: 0, label: 'Товар', width: config.ozonPreview ? 300 : 260 }] },
@@ -370,10 +371,11 @@
         var parts = String(value || '').split('-');
         return parts.length === 3 ? parts[2] + '.' + parts[1] : String(value || '');
     }
+    var editingPeriod = false;
     function syncPeriodControls() {
+        editingPeriod = false;
         nodes.periodDays.value = state.periodMode === 'custom' ? 'custom' : String(state.periodDays);
-        nodes.periodFrom.value = state.periodFrom;
-        nodes.periodTo.value = state.periodTo;
+        period.set(state.periodFrom, state.periodTo);
         nodes.periodFrom.max = state.lastCompleteDay;
         nodes.periodTo.max = state.lastCompleteDay;
     }
@@ -1152,8 +1154,7 @@
         nodes.search.disabled = loading;
         nodes.store.disabled = loading;
         nodes.periodDays.disabled = loading || (placeholderMode && !config.periodSelection);
-        nodes.periodFrom.disabled = loading || (placeholderMode && !config.periodSelection);
-        nodes.periodTo.disabled = loading || (placeholderMode && !config.periodSelection);
+        period.disable(nodes.periodDays.disabled);
         nodes.periodApply.disabled = loading || (placeholderMode && !config.periodSelection);
         nodes.pageSize.disabled = loading;
         if (config.ozonPreview) nodes.ozonProductFilter.disabled = loading;
@@ -1262,7 +1263,11 @@
             state.periodTo = String(result.period_to || state.periodTo);
             state.lastCompleteDay = String(result.last_complete_day || state.lastCompleteDay);
             state.periodMode = result.period_mode || requestedMode;
-            syncPeriodControls();
+            if (silent && editingPeriod) {
+                nodes.periodFrom.max = nodes.periodTo.max = state.lastCompleteDay;
+            } else {
+                syncPeriodControls();
+            }
             renderTableHeader();
             if (window.CheckStockTableFilter && typeof window.CheckStockTableFilter.refresh === 'function') {
                 window.CheckStockTableFilter.refresh(nodes.table, { applyFilters: !silent && !options.preserveFilters });
@@ -3762,9 +3767,11 @@
         loadProducts();
     }
     function markCustomPeriod() {
+        editingPeriod = true;
         nodes.periodDays.value = 'custom';
     }
     function applyCustomPeriod() {
+        if (!period.from.reportValidity() || !period.to.reportValidity()) return;
         var dateFrom = String(nodes.periodFrom.value || '');
         var dateTo = String(nodes.periodTo.value || '');
         var days = periodDayCount(dateFrom, dateTo);
@@ -3804,10 +3811,10 @@
         syncPeriodControls();
         reloadForPeriod();
     });
-    nodes.periodFrom.addEventListener('input', markCustomPeriod);
-    nodes.periodTo.addEventListener('input', markCustomPeriod);
+    period.from.addEventListener('input', markCustomPeriod);
+    period.to.addEventListener('input', markCustomPeriod);
     nodes.periodApply.addEventListener('click', applyCustomPeriod);
-    [nodes.periodFrom, nodes.periodTo].forEach(function (input) {
+    [period.from, period.to].forEach(function (input) {
         input.addEventListener('keydown', function (event) {
             if (event.key !== 'Enter') return;
             event.preventDefault();

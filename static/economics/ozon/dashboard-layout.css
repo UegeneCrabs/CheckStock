@@ -148,9 +148,9 @@
         & .ue1c-search-field { flex: 1 1 155px; }
         & .ue1c-toolbar > select { width: auto; max-width: min(100%, calc(180 * var(--ozon-density-unit))); }
         & .ue1c-period-select { flex: 0 0 calc(92 * var(--ozon-density-unit)); }
-        & .ue1c-period-select > span, & .ue1c-period-range label > span { top: 2px; }
+        & .ue1c-period-select > span, & .ue1c-period-range label > span:first-child { top: 2px; }
         & .ue1c-period-range { flex: 0 1 calc(290 * var(--ozon-density-unit)); }
-        & .ue1c-period-range input { padding-inline: 5px; }
+        & .ue1c-period-range .report-date input[type="text"] { padding-inline: 4px 24px; }
     }
 }
 
@@ -169,20 +169,20 @@
         }
         & .ue1c-toolbar > select { min-width: 0; max-width: 100%; }
         & .ue1c-toolbar .ue1c-select { padding-inline: 5px 0; }
-        & .ue1c-toolbar :is(input[type="search"], input[type="date"], select, .ue1c-period-apply, .ue1c-ghost-button) {
+        & .ue1c-toolbar :is(input[type="search"], input[type="date"], .report-date input[type="text"], select, .ue1c-period-apply, .ue1c-ghost-button) {
             display: block;
             height: 28px;
             font-size: var(--ozon-data-font);
         }
         & .ue1c-search-field > span { left: 6px; font-size: 13px; }
         & .ue1c-search-field input { padding-inline: 22px 4px; text-overflow: ellipsis; }
-        & .ue1c-period-select > span, & .ue1c-period-range label > span { top: 1px; left: 5px; }
+        & .ue1c-period-select > span, & .ue1c-period-range label > span:first-child { top: 1px; left: 5px; }
         & .ue1c-period-range {
             grid-column: auto;
             grid-template-columns: minmax(0, 1fr) 6px minmax(0, 1fr) max-content;
             gap: 2px;
         }
-        & .ue1c-period-range input { padding: 10px 2px 0 4px; }
+        & .ue1c-period-range .report-date input[type="text"] { padding: 10px 24px 0 4px; }
         & .ue1c-toolbar :is(.ue1c-period-apply, .ue1c-ghost-button) { padding-inline: 6px; }
         & .ue1c-redesign-table th .tf-th-inner { gap: 1px; }
         & .ue1c-redesign-table th :is(.tf-btn, .ozon-filter) { width: 14px; height: 14px; padding: 0; }

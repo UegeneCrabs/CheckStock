@@ -250,7 +250,7 @@ body:has(.ue1c-page.is-ozon-preview) {
     position: relative;
     min-width: 0;
 }
-.ue1c-period-range label > span {
+.ue1c-period-range label > span:first-child {
     position: absolute;
     z-index: 1;
     top: 5px;
@@ -280,6 +280,14 @@ body:has(.ue1c-page.is-ozon-preview) {
     cursor: pointer;
     font-weight: 720;
     white-space: nowrap;
+}
+@media (max-width: 520px) {
+    .ue1c-period-range {
+        grid-template-columns: minmax(0, 1fr) 10px minmax(0, 1fr);
+    }
+    .ue1c-period-apply {
+        grid-column: 1 / -1;
+    }
 }
 .ue1c-period-apply:hover {
     border-color: #aeb9cb;

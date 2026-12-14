@@ -50,6 +50,7 @@
         pagePrev: document.getElementById('ue1cr-page-prev'),
         pageNext: document.getElementById('ue1cr-page-next'),
     };
+    var period = window.CheckStockReportDaily.bindPeriod(nodes.from, nodes.to);
     var preferenceKey = 'unit-profit-report-view-v1' + (config.marketplace === 'YM' ? '-ym' : config.marketplace === 'OZON' ? '-ozon' : '');
     var preferences = {};
     try {
@@ -972,6 +973,10 @@
     }
     function updateExportLink() {
         if (!nodes.export) return;
+        if (!period.from.validity.valid || !period.to.validity.valid) {
+            nodes.export.removeAttribute('href');
+            return;
+        }
         nodes.export.href =
             (config.exportEndpoint || '/sales/unit-economics-1c/reports/unit-profit.xlsx') + '?' + reportQuery(true).toString();
     }
@@ -1022,7 +1027,7 @@
     }
     async function downloadExcel(event) {
         event.preventDefault();
-        if (state.exportBusy) return;
+        if (state.exportBusy || !period.from.reportValidity() || !period.to.reportValidity()) return;
         updateExportLink();
         setExportBusy(true);
         nodes.error.hidden = true;
@@ -1064,7 +1069,7 @@
     async function load(options) {
         options = options || {};
         var silent = options.silent === true;
-        if (state.loading) return;
+        if (state.loading || !period.from.validity.valid || !period.to.validity.valid) return;
         state.loading = true;
         if (!silent) {
             nodes.submit.disabled = true;
@@ -1160,8 +1165,7 @@
         if (!force && Date.now() - state.lastLoadedAt < AUTO_REFRESH_STALE_MS) return;
         if (state.followCurrentPeriod) {
             var today = moscowToday();
-            nodes.to.value = today;
-            nodes.from.value = daysBefore(today, 6);
+            period.set(daysBefore(today, 6), today);
             updateExportLink();
         }
         load({ silent: true });
@@ -1193,13 +1197,16 @@
         }
     }
 
+    [period.from, period.to].forEach(function (input) {
+        input.addEventListener('input', function () {
+            state.unpaginatedSnapshot = null;
+            state.followCurrentPeriod = false;
+            updateExportLink();
+        });
+    });
     root.addEventListener('change', function (event) {
         var kind = event.target.dataset.filterOption;
         if (!kind) {
-            if (event.target === nodes.from || event.target === nodes.to) {
-                state.unpaginatedSnapshot = null;
-                state.followCurrentPeriod = false;
-            }
             updateExportLink();
             return;
         }
@@ -1399,8 +1406,7 @@
     window.setInterval(function () {
         refreshReportIfStale(true);
     }, AUTO_REFRESH_INTERVAL_MS);
-    nodes.from.value = config.defaultDateFrom;
-    nodes.to.value = config.defaultDateTo;
+    period.set(config.defaultDateFrom, config.defaultDateTo);
     nodes.showImages.checked = state.showImages;
     nodes.pageSize.value = String(state.pageSize);
     nodes.tableTitle.textContent = state.viewMode === 'categories' ? 'Категории' : 'Товары';

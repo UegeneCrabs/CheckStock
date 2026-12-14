@@ -9,6 +9,7 @@
     A.localize(root, config);
     const market = config.labels.marketplace;
     const $ = id => root.querySelector('#' + id);
+    const period = window.CheckStockReportDaily.bindPeriod($('start'), $('end'));
     const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[char]));
     const fmt = value => value == null ? '—' : Number(value).toLocaleString('ru-RU');
     const shortDate = day => new Date(day + 'T12:00:00').toLocaleDateString('ru-RU', {day: '2-digit', month: '2-digit'});
@@ -143,8 +144,7 @@
             state.sort = M.turnover.index; state.direction = -1;
             $('period-label').textContent = periodLabel();
             $('day-count').textContent = `${body.dates.length} дн.`;
-            $('start').value = body.date_from;
-            $('end').value = body.date_to;
+            period.set(body.date_from, body.date_to);
             $('start').max = $('end').max = body.today;
             $('start').min = $('end').min = '2000-01-01';
             $('full-period').disabled = !body.available_from;
@@ -171,6 +171,7 @@
         }
     }
     function applyPeriod() {
+        if (!period.from.reportValidity() || !period.to.reportValidity()) return;
         const start = $('start').value, end = $('end').value;
         const length = (new Date(end + 'T12:00:00Z') - new Date(start + 'T12:00:00Z')) / 86400000 + 1;
         if (!start || !end || !Number.isFinite(length) || length < 1 || start < '2000-01-01' || end > config.today || length > config.maxDays) {
@@ -220,8 +221,7 @@
     $('full-period').addEventListener('click', () => {
         if (!payload?.available_from) return;
         const earliest = addDays(payload.available_to, 1 - config.maxDays);
-        $('start').value = payload.available_from < earliest ? earliest : payload.available_from;
-        $('end').value = payload.available_to;
+        period.set(payload.available_from < earliest ? earliest : payload.available_from, payload.available_to);
         if (payload.available_from < earliest) toast(`Выбраны последние ${config.maxDays} загруженных дней`);
         applyPeriod();
     });

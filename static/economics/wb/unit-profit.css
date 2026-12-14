@@ -47,6 +47,7 @@
 .ue1cr-date-separator {
     color: var(--muted);
 }
+.ue1cr-date-range input[type='text'],
 .ue1cr-filters input[type='date'],
 .ue1cr-filters input[type='search'],
 .ue1cr-filters select {
@@ -59,6 +60,7 @@
     background: var(--bg);
     color: var(--text);
 }
+.ue1cr-date-range input[type='text']:focus,
 .ue1cr-filters input[type='date']:focus,
 .ue1cr-filters input[type='search']:focus,
 .ue1cr-filters select:focus {

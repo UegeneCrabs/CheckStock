@@ -35,7 +35,7 @@
 :is(.spp-period__title,.wb-period__title){font-weight:700;color:#284882}
 @media(max-width:440px){:is(.spp-period,.wb-period){grid-template-columns:1fr}:is(.spp-period__title,.wb-period__title){grid-column:1}}
 :is(.spp-date-control,.wb-date-control){display:flex;position:relative;min-width:0}
-:is(.spp-filters,.wb-filters) :is(.spp-date-control,.wb-date-control)>input[type="text"]{padding-right:44px;cursor:pointer}
+:is(.spp-filters,.wb-filters) :is(.spp-date-control,.wb-date-control)>input[type="text"]{padding-right:44px;cursor:text}
 :is(.spp-date-picker,.wb-date-picker){position:absolute;right:5px;top:5px;bottom:5px;width:34px;border:0;border-radius:7px;background:#e8effc;color:#234995;font-size:20px;line-height:1;cursor:pointer}
 :is(.spp-date-picker,.wb-date-picker):hover{background:#dce8fc}
 :is(.spp-filters,.wb-filters) :is(.spp-date-native,.wb-date-native){position:absolute;width:1px;min-height:1px;height:1px;opacity:0;pointer-events:none;right:10px;bottom:0;padding:0;border:0}
