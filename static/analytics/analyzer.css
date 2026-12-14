@@ -445,3 +445,51 @@ body:has(.content--analyzer) {overflow:hidden}
 #analyzer.compact #table .thumb {width:27px;height:36px}
 @media(max-width:1250px){#analyzer .store-summary-wrap{min-width:530px}#analyzer .jumps{display:none}#analyzer .table-top{flex-wrap:wrap}}
 @media(max-width:750px){#analyzer .store-summary-wrap{flex:none;min-width:0;width:100%}#analyzer .report-search{flex:none;width:100%}}
+
+/* The WB card shares the table workspace on desktop and overlays it on small screens. */
+.analyzer .wb-analyzer-card {
+    display: contents;
+}
+.analyzer .wb-analyzer-card .ue1c-drawer {
+    display: none;
+    position: relative;
+    inset: auto;
+    z-index: 3;
+    width: min(620px, 48%);
+    flex: none;
+    min-width: 0;
+    border: 1px solid var(--ue-line);
+    border-radius: 12px;
+    box-shadow: none;
+    transform: none;
+}
+.analyzer .wb-analyzer-card .ue1c-drawer.is-open {display: flex}
+.wb-analyzer-card .wb-card-period {margin: 0 0 12px; color: var(--ue-muted); font-size: 12px}
+.wb-analyzer-card .wb-card-period.has-warnings {color: var(--ue-warning)}
+.wb-analyzer-card .wb-card-notes .drawer-body {padding: 0}
+.wb-analyzer-card .wb-card-notes .drawer-bottom {margin-top: 12px; padding: 12px 0}
+.wb-analyzer-card .ue1c-drawer-head h2 {overflow-wrap: anywhere}
+.wb-analyzer-card .ue1c-toast {z-index: 480}
+.wb-analyzer-card .ue1c-modal-backdrop {z-index: 450}
+.wb-analyzer-card .ue1c-modal-backdrop[aria-hidden="true"] {visibility: hidden}
+.wb-analyzer-card .ue1c-modal {max-height: 94dvh; overflow-y: auto}
+@media (max-width: 1050px) {
+    .analyzer .wb-analyzer-card .ue1c-drawer {
+        position: fixed;
+        inset: 0 0 0 auto;
+        width: min(620px, 100vw);
+        height: 100dvh;
+        border-radius: 0;
+        z-index: 390;
+    }
+    .wb-analyzer-card .ue1c-overlay {z-index: 380}
+}
+@media (max-width: 560px) {
+    .wb-analyzer-card .ue1c-drawer-head {padding: 10px; grid-template-columns: 38px minmax(0, 1fr) 32px}
+    .wb-analyzer-card .ue1c-drawer-thumb {width: 38px; height: 46px}
+    .wb-analyzer-card .ue1c-drawer-body {padding: 12px 8px 20px}
+    .wb-analyzer-card .ue1c-drawer-tabs {padding-inline: 8px; gap: 6px}
+    .wb-analyzer-card .ue1c-drawer-tab {padding-inline: 4px; font-size: 12px}
+    .wb-analyzer-card .ue1c-calculator-body {grid-template-columns: minmax(0, 1fr)}
+    .wb-analyzer-card .ue1c-calculator-actions {flex-wrap: wrap}
+}

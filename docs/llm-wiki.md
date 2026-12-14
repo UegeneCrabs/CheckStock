@@ -74,7 +74,7 @@ React-оболочка на TypeScript и Vite находится в `frontend/`
 | Сценарий объёма Ozon в литрах и тариф маршрута FBO | `app/economics/ozon_logistics_volume.py`, `app/dto/ozon_logistics_volume.py`, `app/infrastructure/ozon_logistics_tariffs.py`, [источник тарифов, границы и ограничения](ozon-logistics.md#сценарий-объёма-в-подробном-калькуляторе) |
 | Хранение Ozon FBO, дневные снимки за 30 дней | `app/application/ozon_storage.py`, `app/ozon/{async_storage,storage_normalizer}.py`, `app/infrastructure/async_storage_repository.py`, [источники и формула](ozon-storage.md) |
 | Реклама Ozon каждые 30 минут, пропуски, кэш отчётов, привязка SKU и лимиты | `app/economics/ozon_advertising_breakdown.py`, `app/economics/ozon_advertising_articles.py`, `app/ozon/async_performance.py`, `app/infrastructure/async_advertising_repository.py`, [контракт и ограничения](ozon-performance-api.md) |
-| Анализатор ПРО WB | `app/analytics/analyzer.py`, `static/analytics/analyzer-model.js`, [контракт](wb-analyzer.md) |
+| Анализатор ПРО WB | `app/analytics/analyzer.py`, `static/analytics/analyzer-model.js`, `static/analytics/analyzer.js`, `templates/analytics/wb/analyzer.html`, [таблица и карточка Юнитки](wb-analyzer.md) |
 | Расписание поставок FBO/FBW/FBY | `app/jobs/inbound_schedule.py`, `INBOUND_SCHEDULE`, [поставки](inbound-supplies.md) |
 | Эфемериды, ручные цели и недельные комментарии WB | `app/analytics/ephemerides.py`, `app/infrastructure/ephemerides_goal_repository.py`, `app/repositories/ephemerides.py`, `app/jobs/wb_transit.py`, `app/jobs/wb_ephemerides.py`, [контракт](ephemerides.md) |
 | Внешний финансовый отчёт Яндекс Маркета | `app/access/sections.py`, пункт «Финансовые отчёты → Яндекс» в обеих шапках, [инструкция](yandex-finance.md) |

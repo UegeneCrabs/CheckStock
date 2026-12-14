@@ -13,6 +13,7 @@ from app.access.authentication import is_active_user
 from app.access.resources import accessible_stores
 from app.analytics import analyzer
 from app.core.domain import MOSCOW_TIMEZONE
+from app.core.stores import STORES
 from app.dto.identity import coerce_user
 from app.repositories import analyzer as repository
 from app.web.templating import fill_template, render_page
@@ -20,23 +21,30 @@ from app.web.templating import fill_template, render_page
 router = APIRouter()
 
 
-def authorize(request, *, write=False):
+def authorize(request: Request, *, write: bool = False) -> tuple[str, ...]:
     if not is_active_user(request.state.user):
         raise HTTPException(403, "Нет доступа к анализатору или прав на изменение записей")
     return accessible_stores(request.state.user, "WB")
 
 
 @router.get("/analytics/analyzer", response_class=HTMLResponse)
-async def analyzer_page(request: Request):
-    authorize(request)
+async def analyzer_page(request: Request) -> str:
+    stores = authorize(request)
+    today = datetime.now(MOSCOW_TIMEZONE).date()
+    can_edit = is_active_user(request.state.user)
+    card = {
+        "analyzerCard": True,
+        "userKey": str(request.state.user["id"]),
+        "canEdit": can_edit,
+        "stores": [{"slug": slug, "name": STORES[slug]["name"]} for slug in stores],
+        "periodDays": 7,
+        "periodFrom": (today - timedelta(days=7)).isoformat(),
+        "periodTo": (today - timedelta(days=1)).isoformat(),
+    }
     content = fill_template(
-        "analytics/analyzer.html",
-        analyzer_config=json.dumps(
-            {
-                "canEdit": is_active_user(request.state.user),
-                "today": datetime.now(MOSCOW_TIMEZONE).date().isoformat(),
-            }
-        ).replace("</", "<\\/"),
+        "analytics/wb/analyzer.html",
+        analyzer_config=json.dumps({"canEdit": can_edit, "today": today.isoformat()}),
+        unit_1c_config=json.dumps(card).replace("</", "<\\/"),
     )
     return render_page(
         "CheckStock — Анализатор", "analyzer", content, request.state.user, content_class="content--analyzer"

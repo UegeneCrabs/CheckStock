@@ -6,6 +6,14 @@
     if (!root || !configNode) return;
 
     var config = JSON.parse(configNode.textContent || '{}');
+    var analyzerCard = config.analyzerCard === true;
+    var cardHost = null;
+    var cardEdited = false;
+    var settingsEdited = false;
+    var blockedStores = new Set();
+    var detailController = null;
+    var previewSequence = 0;
+    var savingSettings = new Set();
     if (config.ozonPreview === true) {
         root.querySelector('.ue1c-drawer-tabs').remove();
         root.querySelector('#ue1c-panel-params').remove();
@@ -59,7 +67,7 @@
     });
     var userKey = String(config.userKey || 'anonymous');
     var storageNamespace = String(config.storageNamespace || 'checkstock.unit-economics-1c');
-    var comments = window.CheckStockProductComments.create(
+    var comments = analyzerCard ? null : window.CheckStockProductComments.create(
         config.ozonPreview ? 'OZON' : config.yandexEconomics ? 'YANDEX MARKET' : 'WB',
         storageNamespace + '.comments.' + userKey,
     );
@@ -67,6 +75,8 @@
     var chartKey = storageNamespace + '.chart.' + userKey;
     var priceJobsKey = storageNamespace + '.price-jobs.' + userKey;
     var pendingPriceJobs = readJson(priceJobsKey, []);
+    var jobProductsKey = priceJobsKey + '.products';
+    var jobProducts = readJson(jobProductsKey, {});
     var sentPriceNotifications = Object.create(null);
     if (!Array.isArray(pendingPriceJobs)) pendingPriceJobs = [];
     var configuredPeriodDays =
@@ -78,7 +88,7 @@
     var sendingPrice = false;
     var editedPriceKind = 'retail';
     var pendingPriceChange = null;
-    var pendingTargetCalculator = placeholderMode ? null : readTargetCalculatorLink();
+    var pendingTargetCalculator = placeholderMode || analyzerCard ? null : readTargetCalculatorLink();
     var targetCalculatorContext = null;
     var calculatorSessionProductId = null;
     var calculatorDraft = null;
@@ -175,7 +185,7 @@
         confirmWarning: id('ue1c-price-confirm-warning'),
         toast: id('ue1c-toast'),
     };
-    var period = window.CheckStockReportDaily.bindPeriod(nodes.periodFrom, nodes.periodTo);
+    var period = analyzerCard ? null : window.CheckStockReportDaily.bindPeriod(nodes.periodFrom, nodes.periodTo);
 
     var columnGroups = [
         { key: 'product', label: 'Товар', fixed: true, columns: [{ index: 0, label: 'Товар', width: config.ozonPreview ? 300 : 260 }] },
@@ -2216,7 +2226,7 @@
                 content_2: history
                     .map(function (item) {
                         var orders =
-                            (config.yandexEconomics || config.ozonPreview) && item.orders_count == null
+                            (config.yandexEconomics || config.ozonPreview || analyzerCard) && item.orders_count == null
                                 ? null
                                 : Math.max(0, Math.round(finite(item.orders_count, 0)));
                         return window.CheckStockUI.render(
@@ -2240,7 +2250,7 @@
                         return (
                             item.label +
                             ' — ' +
-                            ((config.yandexEconomics || config.ozonPreview) && item.orders_count == null
+                            ((config.yandexEconomics || config.ozonPreview || analyzerCard) && item.orders_count == null
                                 ? 'нет данных'
                                 : Math.max(0, Math.round(finite(item.orders_count, 0))))
                         );
@@ -2707,8 +2717,35 @@
         });
         id('ue1c-panel-economics').hidden = tabName !== 'economics';
         id('ue1c-panel-params').hidden = tabName !== 'params';
+        if (cardHost) {
+            var notes = tabName === 'analyzer';
+            cardHost.notes.hidden = !notes;
+            var loading = root.classList.contains('is-detail-loading');
+            nodes.detailLoading.hidden = notes || !loading;
+            id('wb-card-period').hidden = notes || loading;
+        }
+    }
+    function blockStoreWrites(product) {
+        if (!cardHost) return;
+        blockedStores.add(product.store_slug);
+        if (productsById[state.selected]?.store_slug !== product.store_slug) return;
+        canEdit = false;
+        previewSequence++;
+        nodes.parameters.querySelectorAll('input, button').forEach(function (control) {
+            control.disabled = true;
+        });
+        closePriceConfirmation();
+        updateSaveState();
+    }
+    function hasPendingPrice() {
+        return Object.values(jobProducts).includes(state.selected);
     }
     function updateSaveState() {
+        if (analyzerCard) {
+            var waiting = hasPendingPrice();
+            nodes.savePrice.disabled = !canEdit || sendingPrice || waiting;
+            nodes.savePrice.textContent = waiting ? 'Цена отправляется…' : 'Сохранить цену';
+        }
         nodes.savePrice.setAttribute('aria-busy', sendingPrice ? 'true' : 'false');
     }
     function renderDrawerMedia(product) {
@@ -3038,6 +3075,18 @@
         renderGluedProducts(product);
         renderChart(product);
         loadTargetReportPrice(product);
+        if (cardHost) {
+            var from = product.advertising?.period_from || config.periodFrom;
+            var to = product.advertising?.period_to || config.periodTo;
+            var warnings = (product.data_errors || []).join(' · ');
+            var periodLabel = id('wb-card-period');
+            periodLabel.textContent = 'Экономика за ' + [from, to].map(function (day) {
+                return day.split('-').reverse().join('.');
+            }).join(' – ') + (warnings ? ' · ' + warnings : '');
+            periodLabel.classList.toggle('has-warnings', !!warnings);
+            setDetailTab(tabName);
+            return;
+        }
         setDetailTab(tabName);
         Array.prototype.forEach.call(nodes.rows.querySelectorAll('tr'), function (row) {
             row.classList.toggle('is-selected', row.dataset.productId === product.id);
@@ -3052,15 +3101,20 @@
         });
         var result = await response.json();
         if (!response.ok || !result.ok || !result.product) {
-            throw Object.assign(new Error(result.error || 'Не удалось загрузить карточку товара'), { status: response.status });
+            throw Object.assign(new Error(result.error || result.detail || 'Не удалось загрузить карточку товара'), { status: response.status });
+        }
+        if (cardHost && (result.product.store_slug !== product.store_slug ||
+            String(result.product.article) !== product.article || result.product.id !== product.id)) {
+            throw new Error('Получены данные другого товара. Повторите загрузку.');
         }
         return config.ozonPreview && window.OzonEconomicsUI
             ? window.OzonEconomicsUI.product(result.product)
             : result.product;
     }
-    async function fetchProductDetail(product) {
+    async function fetchProductDetail(product, signal) {
         if (placeholderMode && (!config.ozonPreview || product.stock_paused)) return product;
-        var detail = await readProductDetail(product);
+        var detail = await readProductDetail(product, signal);
+        if (signal && (signal.aborted || state.selected !== product.id)) return product;
         var tableProduct = config.ozonPreview && productsById[product.id];
         if (tableProduct && Object.hasOwn(tableProduct, 'cabinet')) detail.cabinet = tableProduct.cabinet;
         Object.assign(product, detail);
@@ -3091,7 +3145,7 @@
         clearTargetCalculator();
         state.selected = product.id;
         editedPriceKind = 'retail';
-        root.classList.add('has-detail');
+        if (!analyzerCard) root.classList.add('has-detail');
         nodes.detail.classList.add('is-open');
         nodes.detail.setAttribute('aria-hidden', 'false');
         nodes.overlay.classList.add('is-open');
@@ -3102,6 +3156,15 @@
             escapeHtml(product.store_name) + ' · ' + copyValue('Арт.', product.article, 'Артикул');
         root.classList.add('is-detail-loading');
         nodes.detailLoading.hidden = false;
+        if (cardHost) {
+            detailController?.abort();
+            detailController = new AbortController();
+            canEdit = config.canEdit === true && !blockedStores.has(product.store_slug);
+            nodes.detailLoading.querySelector('i').hidden = false;
+            nodes.detailLoading.querySelector('span').textContent = 'Загружаем расчёты и график…';
+            id('ue1c-detail-retry').hidden = true;
+            setDetailTab('economics');
+        }
         if (config.ozonPreview) {
             nodes.ozonStockPause.hidden = true;
             nodes.detailLoading.querySelector('i').hidden = false;
@@ -3111,15 +3174,22 @@
         var commissionsLoad = ensureSubjectCommissions();
         try {
             if (!product._detailLoaded) {
-                await fetchProductDetail(product);
+                await fetchProductDetail(product, detailController?.signal);
             }
             await commissionsLoad;
             if (state.selected === product.id && detailRequestId === requestId) {
-                renderDetailProduct(product);
+                renderDetailProduct(product, analyzerCard);
                 if (preset) applyTargetCalculator(product, preset);
             }
         } catch (error) {
             if (state.selected !== product.id || detailRequestId !== requestId) return;
+            if (cardHost) {
+                nodes.detailLoading.querySelector('i').hidden = true;
+                nodes.detailLoading.querySelector('span').textContent = error.status
+                    ? error.message : 'Не удалось загрузить данные Юнитки.';
+                id('ue1c-detail-retry').hidden = error.status === 403 || error.status === 404;
+                return;
+            }
             if (config.ozonPreview) {
                 nodes.detailLoading.querySelector('i').hidden = true;
                 nodes.detailLoading.querySelector('span').textContent = error.message || 'Не удалось загрузить калькулятор';
@@ -3196,6 +3266,13 @@
         if (config.ozonPreview && window.OzonHistoryUI) window.OzonHistoryUI.clear(root);
         if (config.ozonPreview && window.OzonWarehousesUI) window.OzonWarehousesUI.clear(root);
         detailRequestId += 1;
+        detailController?.abort();
+        detailController = null;
+        if (cardHost) {
+            previewSequence++;
+            closePriceConfirmation();
+            hideChartSeriesTooltip();
+        }
         window.clearTimeout(calculatorVerifyTimer);
         calculatorVerifySequence += 1;
         if (calculatorVerifyController) calculatorVerifyController.abort();
@@ -3215,6 +3292,7 @@
         nodes.detail.setAttribute('aria-hidden', 'true');
         nodes.overlay.classList.remove('is-open');
         hideChartTooltip();
+        if (cardHost) return;
         Array.prototype.forEach.call(nodes.rows.querySelectorAll('tr.is-selected'), function (row) {
             row.classList.remove('is-selected');
         });
@@ -3337,6 +3415,7 @@
     }
     function closePriceConfirmation() {
         if (sendingPrice) return;
+        if (cardHost && pendingPriceChange) nodes.savePrice.focus({ preventScroll: true });
         pendingPriceChange = null;
         nodes.confirmModal.classList.remove('is-open');
         nodes.confirmModal.setAttribute('aria-hidden', 'true');
@@ -3384,6 +3463,8 @@
             if (!canEdit) showToast('Нет права изменять цены');
             return;
         }
+        if (analyzerCard && (sendingPrice || nodes.savePrice.disabled || pendingPriceChange || !product._detailLoaded)) return;
+        var check = ++previewSequence;
         var targetValue = calculatorTargetValue();
         if (targetValue === null || targetValue <= 0) {
             showToast('Укажите целевую цену больше нуля');
@@ -3408,6 +3489,9 @@
                 body: JSON.stringify(payload),
             });
             var result = await response.json();
+            if (analyzerCard && (check !== previewSequence || product.id !== state.selected ||
+                targetValue !== calculatorTargetValue() || payload.data[0].target_kind !== calculatorTargetKind())) return;
+            if (response.status === 403) blockStoreWrites(product);
             var plan = Array.isArray(result.accepted) ? result.accepted[0] : null;
             if (!response.ok || !plan) {
                 var previewError =
@@ -3416,19 +3500,37 @@
                         : result.error;
                 throw new Error(previewError || 'Не удалось рассчитать параметры WB');
             }
+            if (cardHost && (plan.product_id !== product.id || plan.article !== product.article ||
+                plan.target_kind !== payload.data[0].target_kind || plan.target_price !== targetValue)) {
+                throw new Error('Проверка вернула другой товар или цену. Повторите расчёт.');
+            }
             openPriceConfirmation(product, payload, plan);
         } catch (error) {
-            showToast(error.message || 'Не удалось рассчитать параметры WB');
+            if (!analyzerCard || check === previewSequence || (product === productsById[state.selected] && !canEdit))
+                showToast(error.message || 'Не удалось рассчитать параметры WB', 'error');
         } finally {
-            nodes.savePrice.disabled = false;
-            nodes.savePrice.textContent = 'Сохранить цену';
+            if (!analyzerCard || check === previewSequence) {
+                if (cardHost) updateSaveState();
+                else {
+                    nodes.savePrice.disabled = false;
+                    nodes.savePrice.textContent = 'Сохранить цену';
+                }
+            }
         }
     }
     async function sendConfirmedPrice() {
         if (!pendingPriceChange || sendingPrice) return;
         var pending = pendingPriceChange;
         var product = productsById[pending.productId];
+        if (analyzerCard && (!product || !canEdit || state.selected !== pending.productId ||
+            pending.payload.data[0].target_price !== calculatorTargetValue() ||
+            pending.payload.data[0].target_kind !== calculatorTargetKind())) {
+            closePriceConfirmation();
+            showToast('Проверьте цену ещё раз', 'error');
+            return;
+        }
         sendingPrice = true;
+        if (cardHost) cardEdited = false;
         nodes.confirmSend.disabled = true;
         nodes.confirmCancel.disabled = true;
         nodes.confirmClose.disabled = true;
@@ -3441,13 +3543,13 @@
                 body: JSON.stringify(pending.payload),
             });
             var result = await response.json();
+            if (response.status === 403) blockStoreWrites(product);
             if (!response.ok || !result.job_id)
                 throw new Error(result.error || result.detail || 'Не удалось запустить отправку');
             pendingPriceChange = null;
             nodes.confirmModal.classList.remove('is-open');
             nodes.confirmModal.setAttribute('aria-hidden', 'true');
-            if (pendingPriceJobs.indexOf(result.job_id) === -1) pendingPriceJobs.push(result.job_id);
-            writeJson(priceJobsKey, pendingPriceJobs);
+            savePriceJob(result.job_id, pending.productId);
             showToast(config.yandexEconomics
                 ? 'Цена передана на отправку в Яндекс Маркет. Ожидаем приёма запроса.'
                 : 'Цена отправляется в фоне — можно продолжать работу');
@@ -3456,6 +3558,7 @@
             showToast(error.message || 'Не удалось передать цену', 'error');
         } finally {
             sendingPrice = false;
+            if (cardHost && !canEdit) closePriceConfirmation();
             nodes.confirmSend.disabled = false;
             nodes.confirmCancel.disabled = false;
             nodes.confirmClose.disabled = false;
@@ -3463,12 +3566,21 @@
             if (product && !config.yandexEconomics) updateSaveState(product);
         }
     }
-    function finishPriceJob(jobId) {
-        delete sentPriceNotifications[jobId];
-        pendingPriceJobs = pendingPriceJobs.filter(function (item) {
-            return item !== jobId;
-        });
+    function savePriceJob(jobId, productId) {
+        // The dashboard and Analyzer can be open in different tabs of the same session.
+        var jobs = readJson(priceJobsKey, pendingPriceJobs);
+        if (Array.isArray(jobs)) pendingPriceJobs = jobs;
+        pendingPriceJobs = pendingPriceJobs.filter(function (id) { return id !== jobId; });
+        if (productId) pendingPriceJobs.push(jobId);
+        else delete sentPriceNotifications[jobId];
+        if (!placeholderMode) {
+            jobProducts = readJson(jobProductsKey, jobProducts);
+            if (productId) jobProducts[jobId] = productId;
+            else delete jobProducts[jobId];
+            writeJson(jobProductsKey, jobProducts);
+        }
         writeJson(priceJobsKey, pendingPriceJobs);
+        if (cardHost) updateSaveState();
     }
     async function pollPriceJob(jobId) {
         try {
@@ -3480,7 +3592,8 @@
             );
             var job = await response.json();
             if (response.status === 404 || response.status === 403) {
-                finishPriceJob(jobId);
+                savePriceJob(jobId);
+                if (analyzerCard) showToast('Проверка отправки недоступна. Проверьте цену в кабинете WB', 'error');
                 if (config.yandexEconomics) showToast('Проверка отправки недоступна. Проверьте цену в кабинете Маркета', 'error');
                 return;
             }
@@ -3495,8 +3608,11 @@
                 }, 2500);
                 return;
             }
-            finishPriceJob(jobId);
-            var refreshed = await loadProducts({ silent: true, refreshDetail: true });
+            var accepted = job.result?.accepted_product_ids || [jobProducts[jobId]];
+            savePriceJob(jobId);
+            var refreshed = cardHost
+                ? job.status === 'success' && await refreshAnalyzerProduct(accepted)
+                : await loadProducts({ silent: true, refreshDetail: true });
             if (job.status === 'success') {
                 if (config.yandexEconomics) {
                     var selectedProduct = productsById[state.selected];
@@ -3519,7 +3635,7 @@
                         : '. Обновите страницу, чтобы увидеть свежие данные');
                 var priceWarning = job.result && job.result.warning;
                 showToast(
-                    config.yandexEconomics
+                    config.yandexEconomics || analyzerCard
                         ? appliedMessage + (priceWarning ? '. ' + priceWarning : '')
                         : priceWarning || appliedMessage,
                     refreshed ? undefined : 'error',
@@ -3533,16 +3649,38 @@
             }, 5000);
         }
     }
+    async function refreshAnalyzerProduct(accepted) {
+        var product = productsById[state.selected];
+        var requestId = detailRequestId;
+        try {
+            var refreshed = await cardHost.refresh();
+            if (!product?._detailLoaded || detailRequestId !== requestId || !accepted.includes(product.id)) return refreshed;
+            if (savingSettings.has(product.id)) return false;
+            var fresh = await readProductDetail(product, detailController?.signal);
+            if (detailRequestId !== requestId) return refreshed;
+            if (savingSettings.has(product.id) || settingsEdited || pendingPriceChange) return false;
+            Object.assign(product, fresh);
+            if (!cardEdited) {
+                calculatorSessionProductId = null;
+                editedPriceKind = 'retail';
+            }
+            renderDetailProduct(product, true);
+            return refreshed;
+        } catch {
+            return false;
+        }
+    }
     async function saveSelectedProductSettings() {
         var product = productsById[state.selected];
-        if (!product || !canEdit) return;
+        if (!product || !canEdit || savingSettings.has(product.id)) return;
+        if (cardHost && !product._detailLoaded) return;
         var payload = { article: product.article };
         var valid = true;
         Array.prototype.forEach.call(
             nodes.parameters.querySelectorAll('[data-product-setting]'),
             function (input) {
                 var value = Number(input.value);
-                if (!Number.isFinite(value) || value < 0) {
+                if (!Number.isFinite(value) || value < 0 || (cardHost && (!input.value || value > 1000000))) {
                     valid = false;
                     return;
                 }
@@ -3558,6 +3696,9 @@
         var stateNode = nodes.parameters.querySelector('[data-product-settings-state]');
         button.disabled = true;
         button.textContent = 'Сохраняем…';
+        savingSettings.add(product.id);
+        var fields = nodes.parameters.querySelectorAll('[data-product-setting]');
+        if (cardHost) fields.forEach(function (field) { field.readOnly = true; });
         try {
             var response = await window.fetch(
                 '/api/unit-economics-1c/product-settings/' + encodeURIComponent(product.store_slug),
@@ -3572,8 +3713,11 @@
                 },
             );
             var result = await response.json();
+            if (response.status === 403) blockStoreWrites(product);
             if (!response.ok || !result.ok) throw new Error(result.error || 'Не удалось сохранить параметры');
             var saved = result.settings;
+            if (cardHost && (saved.store_slug !== product.store_slug || saved.article !== product.article))
+                throw new Error('Параметры другого товара не применены. Обновите карточку.');
             product.product_settings = {
                 store_slug: saved.store_slug,
                 marketplace: saved.marketplace,
@@ -3594,261 +3738,365 @@
             product.details.paid_acceptance_cost = saved.paid_acceptance_cost;
             product.details.delivery_with_returns = saved.delivery_with_returns;
             product.details.logistics = saved.delivery_with_returns;
+            if (cardHost) {
+                product.details.storage_sum = product.details.storage_days == null || saved.storage_wb_rub == null
+                    ? null : saved.storage_wb_rub * product.details.storage_days;
+                var refreshed = await cardHost.refresh();
+                if (product !== productsById[state.selected]) return;
+                settingsEdited = false;
+            }
             renderParameters(product);
+            if (cardHost) {
+                setCalculatorValue('logistics', saved.delivery_with_returns);
+                setCalculatorValue('storage', saved.storage_wb_rub);
+                setCalculatorValue('storageTotal', product.details.storage_sum);
+                rememberCalculatorDraft();
+            }
             renderPriceCalculation(product);
-            showToast('Параметры товара сохранены');
+            showToast(cardHost && !refreshed
+                ? 'Параметры сохранены. Обновите таблицу, чтобы увидеть изменения.'
+                : 'Параметры товара сохранены');
         } catch (error) {
-            button.disabled = false;
+            if (cardHost && product !== productsById[state.selected]) return;
+            button.disabled = !canEdit;
             button.textContent = 'Сохранить параметры';
             if (stateNode) stateNode.textContent = 'Не удалось сохранить';
             showToast(error.message || 'Не удалось сохранить параметры');
+        } finally {
+            savingSettings.delete(product.id);
+            if (cardHost) fields.forEach(function (field) { field.readOnly = false; });
         }
     }
-    nodes.search.addEventListener('input', function () {
-        state.query = nodes.search.value;
-        resetPageAndRender(true);
-    });
-    if (config.ozonPreview) {
-        nodes.table._tfAnchorFilter = window.OzonTableLayout.anchorFilter;
-        var narrowOzonLayout = window.matchMedia('(max-width: 1050px)');
-        root.insertBefore(nodes.detail, nodes.tableWrap.closest('.ue1c-table-card'));
-        nodes.detailClose.hidden = true;
-        nodes.search.addEventListener('keydown', function (event) {
-            if (event.key !== 'Enter' || !nodes.search.value.trim()) return;
-            event.preventDefault();
-            resetPageAndRender(true);
-            if (state.selected && narrowOzonLayout.matches) nodes.detail.scrollIntoView({ block: 'nearest' });
-        });
-        nodes.tableHead.addEventListener('pointerdown', function (event) {
-            var handle = event.target.closest('[data-column-resize]');
-            if (!handle || event.button !== 0) return;
-            var start = event.clientX;
-            var width = handle.closest('th').getBoundingClientRect().width;
-            event.preventDefault();
-            handle.setPointerCapture(event.pointerId);
-            function resize(move) {
-                if (move.pointerId === event.pointerId) resizeOzonColumn(handle, width + move.clientX - start);
+    // The Analyzer hosts the same WB card without mounting a second report table.
+    function attachAnalyzerCard(host) {
+        cardHost = host;
+        var notes = host.notes;
+        notes.classList.remove('drawer');
+        notes.classList.add('wb-card-notes');
+        notes.querySelector('.drawer-head').hidden = true;
+        notes.setAttribute('role', 'tabpanel');
+        nodes.detail.querySelector('.ue1c-drawer-body').append(notes);
+        nodes.detailLoading.append(id('wb-detail-status').content);
+        nodes.detail.querySelector('.ue1c-drawer-body').prepend(id('wb-card-period'));
+        host.workspace.append(root);
+        id('ue1c-detail-retry').onclick = function () {
+            if (state.selected) openDetail(productsById[state.selected]);
+        };
+        nodes.detail.addEventListener('input', function (event) {
+            if (event.target.matches('[data-product-setting]')) settingsEdited = true;
+            if (event.target.closest('.ue1c-calculator')) {
+                cardEdited = true;
+                previewSequence++;
+                updateSaveState();
             }
-            handle.addEventListener('pointermove', resize);
-            handle.addEventListener('lostpointercapture', function () {
-                handle.removeEventListener('pointermove', resize);
-                writeJson(columnsKey, columnPreferences);
-            }, { once: true });
         });
-        nodes.tableHead.addEventListener('keydown', function (event) {
-            var handle = event.target.closest('[data-column-resize]');
-            if (!handle || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
-            event.preventDefault();
-            var width = handle.closest('th').getBoundingClientRect().width;
-            resizeOzonColumn(handle, width + (event.key === 'ArrowLeft' ? -10 : 10));
-            writeJson(columnsKey, columnPreferences);
+        root.addEventListener('click', function (event) {
+            var copy = event.target.closest('[data-copy-value]');
+            if (copy && !nodes.gluedProducts.contains(copy)) copyText(copy);
         });
-    }
-    nodes.store.addEventListener('change', function () {
-        state.store = nodes.store.value;
-        resetPageAndRender(true);
-    });
-    nodes.columnsToggle.addEventListener('click', function () {
-        var opening = nodes.columnPanel.hidden;
-        nodes.columnPanel.hidden = !opening;
-        nodes.columnsToggle.setAttribute('aria-expanded', String(opening));
-    });
-    nodes.columnList.addEventListener('change', function (event) {
-        var option = event.target.closest('[data-column-key]');
-        if (!option || event.target.type !== 'checkbox') return;
-        var key = option.dataset.columnKey;
-        columnPreferences.hidden = columnPreferences.hidden.filter(function (item) {
-            return item !== key;
-        });
-        if (!event.target.checked) columnPreferences.hidden.push(key);
-        saveColumnPreferences();
-    });
-    nodes.columnList.addEventListener('click', function (event) {
-        var button = event.target.closest('[data-column-move]');
-        var option = event.target.closest('[data-column-key]');
-        if (!button || !option) return;
-        var index = columnPreferences.order.indexOf(option.dataset.columnKey);
-        var next = button.dataset.columnMove === 'up' ? index - 1 : index + 1;
-        if (index < 0 || next < 0 || next >= columnPreferences.order.length) return;
-        var moved = columnPreferences.order.splice(index, 1)[0];
-        columnPreferences.order.splice(next, 0, moved);
-        saveColumnPreferences();
-    });
-    nodes.columnList.addEventListener('dragstart', function (event) {
-        var option = event.target.closest('[data-column-key]');
-        if (!option) return;
-        draggedColumnKey = option.dataset.columnKey;
-        option.classList.add('is-dragging');
-        option.setAttribute('aria-grabbed', 'true');
-        if (event.dataTransfer) {
-            event.dataTransfer.effectAllowed = 'move';
-            event.dataTransfer.setData('text/plain', draggedColumnKey);
-        }
-    });
-    nodes.columnList.addEventListener('dragover', function (event) {
-        var option = event.target.closest('[data-column-key]');
-        if (!option || !draggedColumnKey || option.dataset.columnKey === draggedColumnKey) return;
-        event.preventDefault();
-        option.classList.add('is-drag-target');
-        if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-    });
-    nodes.columnList.addEventListener('dragleave', function (event) {
-        var option = event.target.closest('[data-column-key]');
-        if (option) option.classList.remove('is-drag-target');
-    });
-    nodes.columnList.addEventListener('drop', function (event) {
-        var option = event.target.closest('[data-column-key]');
-        if (!option || !draggedColumnKey) return;
-        event.preventDefault();
-        var from = columnPreferences.order.indexOf(draggedColumnKey);
-        var to = columnPreferences.order.indexOf(option.dataset.columnKey);
-        if (from >= 0 && to >= 0 && from !== to) {
-            var moved = columnPreferences.order.splice(from, 1)[0];
-            columnPreferences.order.splice(to, 0, moved);
-            saveColumnPreferences();
-        }
-    });
-    nodes.columnList.addEventListener('dragend', function () {
-        draggedColumnKey = null;
-        Array.prototype.forEach.call(
-            nodes.columnList.querySelectorAll('.is-dragging, .is-drag-target'),
-            function (item) {
-                item.classList.remove('is-dragging', 'is-drag-target');
-                item.setAttribute('aria-grabbed', 'false');
+        pendingPriceJobs.slice().forEach(pollPriceJob);
+        return {
+            open: function (row, showNotes) {
+                if (state.selected !== row.id) {
+                    closeDetail();
+                    var product = {
+                        id: row.id, store_slug: row.store_slug, store_name: row.project,
+                        article: row.article, name: row.name, image_url: row.image, marketplace: 'WB',
+                    };
+                    productsById = { [row.id]: product };
+                    cardEdited = false;
+                    settingsEdited = false;
+                    openDetail(product);
+                }
+                setDetailTab(showNotes ? 'analyzer' : 'economics');
+                root.querySelector('[data-detail-tab][aria-selected="true"]').focus({ preventScroll: true });
+                nodes.detail.querySelector('.ue1c-drawer-body').scrollTop = 0;
             },
-        );
-    });
-    Array.prototype.forEach.call(root.querySelectorAll('[data-state-filter]'), function (button) {
-        button.addEventListener('click', function () {
-            state.status = button.dataset.stateFilter;
-            Array.prototype.forEach.call(root.querySelectorAll('[data-state-filter]'), function (item) {
-                item.classList.toggle('is-active', item === button);
-            });
+            close: closeDetail,
+        };
+    }
+    function bindChartPreferences() {
+        Array.prototype.forEach.call(root.querySelectorAll('[data-chart-series]'), function (input) {
+            input.checked = chartPreferences.series.indexOf(input.dataset.chartSeries) !== -1;
+        });
+        var compareControl = root.querySelector('[data-chart-compare]');
+        if (compareControl) compareControl.checked = chartPreferences.compare;
+    }
+    function bindTableControls() {
+        nodes.search.addEventListener('input', function () {
+            state.query = nodes.search.value;
             resetPageAndRender(true);
         });
-    });
-    if (config.ozonPreview) {
-        setOzonStatus(state.status);
-        nodes.ozonProductFilter.hidden = false;
-        nodes.ozonProductFilter.addEventListener('change', function () {
-            var previousView = ozonStockView(state.status);
-            var next = nodes.ozonProductFilter.value;
-            setOzonStatus(next);
-            if (previousView === ozonStockView(next)) {
+        if (config.ozonPreview) {
+            nodes.table._tfAnchorFilter = window.OzonTableLayout.anchorFilter;
+            var narrowOzonLayout = window.matchMedia('(max-width: 1050px)');
+            root.insertBefore(nodes.detail, nodes.tableWrap.closest('.ue1c-table-card'));
+            nodes.detailClose.hidden = true;
+            nodes.search.addEventListener('keydown', function (event) {
+                if (event.key !== 'Enter' || !nodes.search.value.trim()) return;
+                event.preventDefault();
                 resetPageAndRender(true);
-            } else {
-                closeDetail();
-                loadProducts({ preserveFilters: true });
+                if (state.selected && narrowOzonLayout.matches) nodes.detail.scrollIntoView({ block: 'nearest' });
+            });
+            nodes.tableHead.addEventListener('pointerdown', function (event) {
+                var handle = event.target.closest('[data-column-resize]');
+                if (!handle || event.button !== 0) return;
+                var start = event.clientX;
+                var width = handle.closest('th').getBoundingClientRect().width;
+                event.preventDefault();
+                handle.setPointerCapture(event.pointerId);
+                function resize(move) {
+                    if (move.pointerId === event.pointerId) resizeOzonColumn(handle, width + move.clientX - start);
+                }
+                handle.addEventListener('pointermove', resize);
+                handle.addEventListener('lostpointercapture', function () {
+                    handle.removeEventListener('pointermove', resize);
+                    writeJson(columnsKey, columnPreferences);
+                }, { once: true });
+            });
+            nodes.tableHead.addEventListener('keydown', function (event) {
+                var handle = event.target.closest('[data-column-resize]');
+                if (!handle || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+                event.preventDefault();
+                var width = handle.closest('th').getBoundingClientRect().width;
+                resizeOzonColumn(handle, width + (event.key === 'ArrowLeft' ? -10 : 10));
+                writeJson(columnsKey, columnPreferences);
+            });
+        }
+        nodes.store.addEventListener('change', function () {
+            state.store = nodes.store.value;
+            resetPageAndRender(true);
+        });
+        nodes.columnsToggle.addEventListener('click', function () {
+            var opening = nodes.columnPanel.hidden;
+            nodes.columnPanel.hidden = !opening;
+            nodes.columnsToggle.setAttribute('aria-expanded', String(opening));
+        });
+        nodes.columnList.addEventListener('change', function (event) {
+            var option = event.target.closest('[data-column-key]');
+            if (!option || event.target.type !== 'checkbox') return;
+            var key = option.dataset.columnKey;
+            columnPreferences.hidden = columnPreferences.hidden.filter(function (item) {
+                return item !== key;
+            });
+            if (!event.target.checked) columnPreferences.hidden.push(key);
+            saveColumnPreferences();
+        });
+        nodes.columnList.addEventListener('click', function (event) {
+            var button = event.target.closest('[data-column-move]');
+            var option = event.target.closest('[data-column-key]');
+            if (!button || !option) return;
+            var index = columnPreferences.order.indexOf(option.dataset.columnKey);
+            var next = button.dataset.columnMove === 'up' ? index - 1 : index + 1;
+            if (index < 0 || next < 0 || next >= columnPreferences.order.length) return;
+            var moved = columnPreferences.order.splice(index, 1)[0];
+            columnPreferences.order.splice(next, 0, moved);
+            saveColumnPreferences();
+        });
+        nodes.columnList.addEventListener('dragstart', function (event) {
+            var option = event.target.closest('[data-column-key]');
+            if (!option) return;
+            draggedColumnKey = option.dataset.columnKey;
+            option.classList.add('is-dragging');
+            option.setAttribute('aria-grabbed', 'true');
+            if (event.dataTransfer) {
+                event.dataTransfer.effectAllowed = 'move';
+                event.dataTransfer.setData('text/plain', draggedColumnKey);
+            }
+        });
+        nodes.columnList.addEventListener('dragover', function (event) {
+            var option = event.target.closest('[data-column-key]');
+            if (!option || !draggedColumnKey || option.dataset.columnKey === draggedColumnKey) return;
+            event.preventDefault();
+            option.classList.add('is-drag-target');
+            if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+        });
+        nodes.columnList.addEventListener('dragleave', function (event) {
+            var option = event.target.closest('[data-column-key]');
+            if (option) option.classList.remove('is-drag-target');
+        });
+        nodes.columnList.addEventListener('drop', function (event) {
+            var option = event.target.closest('[data-column-key]');
+            if (!option || !draggedColumnKey) return;
+            event.preventDefault();
+            var from = columnPreferences.order.indexOf(draggedColumnKey);
+            var to = columnPreferences.order.indexOf(option.dataset.columnKey);
+            if (from >= 0 && to >= 0 && from !== to) {
+                var moved = columnPreferences.order.splice(from, 1)[0];
+                columnPreferences.order.splice(to, 0, moved);
+                saveColumnPreferences();
+            }
+        });
+        nodes.columnList.addEventListener('dragend', function () {
+            draggedColumnKey = null;
+            Array.prototype.forEach.call(
+                nodes.columnList.querySelectorAll('.is-dragging, .is-drag-target'),
+                function (item) {
+                    item.classList.remove('is-dragging', 'is-drag-target');
+                    item.setAttribute('aria-grabbed', 'false');
+                },
+            );
+        });
+        Array.prototype.forEach.call(root.querySelectorAll('[data-state-filter]'), function (button) {
+            button.addEventListener('click', function () {
+                state.status = button.dataset.stateFilter;
+                Array.prototype.forEach.call(root.querySelectorAll('[data-state-filter]'), function (item) {
+                    item.classList.toggle('is-active', item === button);
+                });
+                resetPageAndRender(true);
+            });
+        });
+        if (config.ozonPreview) {
+            setOzonStatus(state.status);
+            nodes.ozonProductFilter.hidden = false;
+            nodes.ozonProductFilter.addEventListener('change', function () {
+                var previousView = ozonStockView(state.status);
+                var next = nodes.ozonProductFilter.value;
+                setOzonStatus(next);
+                if (previousView === ozonStockView(next)) {
+                    resetPageAndRender(true);
+                } else {
+                    closeDetail();
+                    loadProducts({ preserveFilters: true });
+                }
+            });
+        }
+        nodes.pageSize.addEventListener('change', function () {
+            var value = Number(nodes.pageSize.value);
+            state.pageSize = [20, 50, 100].indexOf(value) === -1 ? 20 : value;
+            resetPageAndRender();
+        });
+        function reloadForPeriod() {
+            if (config.yandexMetrics === true) {
+                var url = new URL(window.location.href);
+                ['period_days', 'date_from', 'date_to'].forEach(function (key) { url.searchParams.delete(key); });
+                if (state.periodMode === 'custom') {
+                    url.searchParams.set('date_from', state.periodFrom);
+                    url.searchParams.set('date_to', state.periodTo);
+                } else url.searchParams.set('period_days', String(state.periodDays));
+                window.history.replaceState(null, '', url);
+            }
+            state.page = 1;
+            state.tableFilters = {};
+            if (config.ozonPreview) nodes.table._tfFilters = state.tableFilters;
+            renderTableHeader();
+            if (window.CheckStockTableFilter && typeof window.CheckStockTableFilter.refresh === 'function') {
+                window.CheckStockTableFilter.refresh(nodes.table, { applyFilters: !config.ozonPreview });
+            }
+            loadProducts();
+        }
+        function markCustomPeriod() {
+            editingPeriod = true;
+            nodes.periodDays.value = 'custom';
+        }
+        function applyCustomPeriod() {
+            if (!period.from.reportValidity() || !period.to.reportValidity()) return;
+            var dateFrom = String(nodes.periodFrom.value || '');
+            var dateTo = String(nodes.periodTo.value || '');
+            var days = periodDayCount(dateFrom, dateTo);
+            if (!dateFrom || !dateTo) {
+                showToast('Укажите начало и конец периода', 'error');
+                return;
+            }
+            if (!days || dateFrom > dateTo) {
+                showToast('Дата начала должна быть не позже даты окончания', 'error');
+                return;
+            }
+            if (dateTo > state.lastCompleteDay) {
+                showToast('Можно выбрать только завершённые дни — не позднее вчера', 'error');
+                return;
+            }
+            if (days > maxPeriodDays) {
+                showToast('Период не может превышать ' + maxPeriodDays + ' дней', 'error');
+                return;
+            }
+            state.periodMode = 'custom';
+            state.periodDays = days;
+            state.periodFrom = dateFrom;
+            state.periodTo = dateTo;
+            syncPeriodControls();
+            reloadForPeriod();
+        }
+        nodes.periodDays.addEventListener('change', function () {
+            if (nodes.periodDays.value === 'custom') {
+                markCustomPeriod();
+                return;
+            }
+            var value = Number(nodes.periodDays.value);
+            state.periodMode = 'preset';
+            state.periodDays = [7, 14, 30].indexOf(value) !== -1 ? value : 7;
+            state.periodTo = state.lastCompleteDay;
+            state.periodFrom = shiftIsoDay(state.periodTo, 1 - state.periodDays);
+            syncPeriodControls();
+            reloadForPeriod();
+        });
+        period.from.addEventListener('input', markCustomPeriod);
+        period.to.addEventListener('input', markCustomPeriod);
+        nodes.periodApply.addEventListener('click', applyCustomPeriod);
+        [period.from, period.to].forEach(function (input) {
+            input.addEventListener('keydown', function (event) {
+                if (event.key !== 'Enter') return;
+                event.preventDefault();
+                applyCustomPeriod();
+            });
+        });
+        nodes.pagePrev.addEventListener('click', function () {
+            if (state.page <= 1) return;
+            state.page -= 1;
+            renderPage();
+        });
+        nodes.pageNext.addEventListener('click', function () {
+            state.page += 1;
+            renderPage();
+        });
+        nodes.pageNumbers.addEventListener('click', function (event) {
+            var button = event.target.closest('[data-page]');
+            if (!button) return;
+            state.page = Number(button.dataset.page) || 1;
+            renderPage();
+        });
+        nodes.productsRetry.addEventListener('click', loadProducts);
+        nodes.rows.addEventListener('click', function (event) {
+            var copy = event.target.closest('[data-copy-value]');
+            if (copy) {
+                copyText(copy);
+                return;
+            }
+            var opener = event.target.closest('[data-product-open]');
+            if (opener && productsById[opener.dataset.productOpen]) {
+                openDetail(productsById[opener.dataset.productOpen]);
+                if (config.ozonPreview && narrowOzonLayout.matches) nodes.detail.scrollIntoView({ block: 'nearest' });
+            }
+        });
+        nodes.rows.addEventListener('keydown', function (event) {
+            var field = event.target.closest('[data-comment-id]');
+            if (!field || event.key !== 'Enter' || event.shiftKey) return;
+            event.preventDefault();
+            field.blur();
+        });
+        nodes.rows.addEventListener('input', function (event) {
+            var field = event.target.closest('[data-comment-id]');
+            var product = field && productsById[field.dataset.commentId];
+            if (product) comments.edit(product, field.value);
+        });
+        nodes.rows.addEventListener('focusout', async function (event) {
+            var field = event.target.closest('[data-comment-id]');
+            var product = field && productsById[field.dataset.commentId];
+            if (!product || field.disabled || restoringComment) return;
+            try {
+                var text = await comments.save(product, field.value);
+                var current = nodes.rows.querySelector('[data-comment-id="' + CSS.escape(product.id) + '"]');
+                if (current && document.activeElement !== current) current.value = comments.text(product);
+                if (text === null) return;
+                showToast('Комментарий сохранён');
+                if ((state.query || state.tableFilters[1] || state.sortColumn === 1) &&
+                    !nodes.rows.contains(document.activeElement)) renderPage();
+            } catch {
+                showToast('Не удалось сохранить комментарий. Повторите попытку.', 'error');
             }
         });
     }
-    nodes.pageSize.addEventListener('change', function () {
-        var value = Number(nodes.pageSize.value);
-        state.pageSize = [20, 50, 100].indexOf(value) === -1 ? 20 : value;
-        resetPageAndRender();
-    });
-    function reloadForPeriod() {
-        if (config.yandexMetrics === true) {
-            var url = new URL(window.location.href);
-            ['period_days', 'date_from', 'date_to'].forEach(function (key) { url.searchParams.delete(key); });
-            if (state.periodMode === 'custom') {
-                url.searchParams.set('date_from', state.periodFrom);
-                url.searchParams.set('date_to', state.periodTo);
-            } else url.searchParams.set('period_days', String(state.periodDays));
-            window.history.replaceState(null, '', url);
-        }
-        state.page = 1;
-        state.tableFilters = {};
-        if (config.ozonPreview) nodes.table._tfFilters = state.tableFilters;
-        renderTableHeader();
-        if (window.CheckStockTableFilter && typeof window.CheckStockTableFilter.refresh === 'function') {
-            window.CheckStockTableFilter.refresh(nodes.table, { applyFilters: !config.ozonPreview });
-        }
-        loadProducts();
-    }
-    function markCustomPeriod() {
-        editingPeriod = true;
-        nodes.periodDays.value = 'custom';
-    }
-    function applyCustomPeriod() {
-        if (!period.from.reportValidity() || !period.to.reportValidity()) return;
-        var dateFrom = String(nodes.periodFrom.value || '');
-        var dateTo = String(nodes.periodTo.value || '');
-        var days = periodDayCount(dateFrom, dateTo);
-        if (!dateFrom || !dateTo) {
-            showToast('Укажите начало и конец периода', 'error');
-            return;
-        }
-        if (!days || dateFrom > dateTo) {
-            showToast('Дата начала должна быть не позже даты окончания', 'error');
-            return;
-        }
-        if (dateTo > state.lastCompleteDay) {
-            showToast('Можно выбрать только завершённые дни — не позднее вчера', 'error');
-            return;
-        }
-        if (days > maxPeriodDays) {
-            showToast('Период не может превышать ' + maxPeriodDays + ' дней', 'error');
-            return;
-        }
-        state.periodMode = 'custom';
-        state.periodDays = days;
-        state.periodFrom = dateFrom;
-        state.periodTo = dateTo;
-        syncPeriodControls();
-        reloadForPeriod();
-    }
-    nodes.periodDays.addEventListener('change', function () {
-        if (nodes.periodDays.value === 'custom') {
-            markCustomPeriod();
-            return;
-        }
-        var value = Number(nodes.periodDays.value);
-        state.periodMode = 'preset';
-        state.periodDays = [7, 14, 30].indexOf(value) !== -1 ? value : 7;
-        state.periodTo = state.lastCompleteDay;
-        state.periodFrom = shiftIsoDay(state.periodTo, 1 - state.periodDays);
-        syncPeriodControls();
-        reloadForPeriod();
-    });
-    period.from.addEventListener('input', markCustomPeriod);
-    period.to.addEventListener('input', markCustomPeriod);
-    nodes.periodApply.addEventListener('click', applyCustomPeriod);
-    [period.from, period.to].forEach(function (input) {
-        input.addEventListener('keydown', function (event) {
-            if (event.key !== 'Enter') return;
-            event.preventDefault();
-            applyCustomPeriod();
-        });
-    });
-    nodes.pagePrev.addEventListener('click', function () {
-        if (state.page <= 1) return;
-        state.page -= 1;
-        renderPage();
-    });
-    nodes.pageNext.addEventListener('click', function () {
-        state.page += 1;
-        renderPage();
-    });
-    nodes.pageNumbers.addEventListener('click', function (event) {
-        var button = event.target.closest('[data-page]');
-        if (!button) return;
-        state.page = Number(button.dataset.page) || 1;
-        renderPage();
-    });
-    nodes.productsRetry.addEventListener('click', loadProducts);
-    nodes.rows.addEventListener('click', function (event) {
-        var copy = event.target.closest('[data-copy-value]');
-        if (copy) {
-            copyText(copy);
-            return;
-        }
-        var opener = event.target.closest('[data-product-open]');
-        if (opener && productsById[opener.dataset.productOpen]) {
-            openDetail(productsById[opener.dataset.productOpen]);
-            if (config.ozonPreview && narrowOzonLayout.matches) nodes.detail.scrollIntoView({ block: 'nearest' });
-        }
-    });
+    if (!analyzerCard) bindTableControls();
     nodes.gluedProducts.addEventListener('click', async function (event) {
         var copy = event.target.closest('[data-copy-value]');
         if (copy) {
@@ -3858,6 +4106,10 @@
         var opener = event.target.closest('[data-glued-product-open]');
         if (!opener) return;
         var productId = opener.dataset.gluedProductOpen;
+        if (cardHost) {
+            if (!cardHost.related(productId)) showToast('Связанный товар недоступен', 'error');
+            return;
+        }
         var product = productsById[productId];
         if (config.ozonPreview && state.status !== 'all' && (!product || !matchesStatus(product))) {
             setOzonStatus('all');
@@ -3870,35 +4122,14 @@
         }
         locateProductInTable(product);
     });
-    nodes.rows.addEventListener('keydown', function (event) {
-        var field = event.target.closest('[data-comment-id]');
-        if (!field || event.key !== 'Enter' || event.shiftKey) return;
-        event.preventDefault();
-        field.blur();
-    });
-    nodes.rows.addEventListener('input', function (event) {
-        var field = event.target.closest('[data-comment-id]');
-        var product = field && productsById[field.dataset.commentId];
-        if (product) comments.edit(product, field.value);
-    });
-    nodes.rows.addEventListener('focusout', async function (event) {
-        var field = event.target.closest('[data-comment-id]');
-        var product = field && productsById[field.dataset.commentId];
-        if (!product || field.disabled || restoringComment) return;
-        try {
-            var text = await comments.save(product, field.value);
-            var current = nodes.rows.querySelector('[data-comment-id="' + CSS.escape(product.id) + '"]');
-            if (current && document.activeElement !== current) current.value = comments.text(product);
-            if (text === null) return;
-            showToast('Комментарий сохранён');
-            if ((state.query || state.tableFilters[1] || state.sortColumn === 1) &&
-                !nodes.rows.contains(document.activeElement)) renderPage();
-        } catch {
-            showToast('Не удалось сохранить комментарий. Повторите попытку.', 'error');
-        }
-    });
-    nodes.detailClose.addEventListener('click', closeDetail);
-    nodes.overlay.addEventListener('click', closeDetail);
+    function requestClose() {
+        if (nodes.confirmModal.classList.contains('is-open')) closePriceConfirmation();
+        else if (cardHost) cardHost.close();
+        else closeDetail();
+    }
+    nodes.detailClose.addEventListener('click', requestClose);
+    nodes.overlay.addEventListener('click', requestClose);
+    if (analyzerCard) nodes.detail.querySelector('.ue1c-drawer-tabs').append(id('wb-analyzer-tab').content);
     Array.prototype.forEach.call(root.querySelectorAll('[data-detail-tab]'), function (button) {
         button.addEventListener('click', function () {
             setDetailTab(button.dataset.detailTab);
@@ -3989,6 +4220,10 @@
             showToast('Недостаточно реальных данных для расчёта цены без убытка');
             return;
         }
+        if (cardHost) {
+            cardEdited = true;
+            previewSequence++;
+        }
         nodes.priceInput.value = String(result.retail);
         editedPriceKind = 'retail';
         if (nodes.calculatorMode.checked) syncDetailedCalculatorInputs(product, editedPriceKind);
@@ -4012,6 +4247,10 @@
             return;
         }
         clearTargetCalculator();
+        if (cardHost) {
+            cardEdited = false;
+            previewSequence++;
+        }
         editedPriceKind = 'retail';
         fillCalculator(product);
         rememberCalculatorDraft();
@@ -4047,8 +4286,13 @@
     document.addEventListener('keydown', function (event) {
         if (event.key !== 'Escape') return;
         if (nodes.confirmModal.classList.contains('is-open')) closePriceConfirmation();
-        else if (state.selected && !config.ozonPreview) closeDetail();
+        else if (state.selected && !config.ozonPreview) requestClose();
     });
+    bindChartPreferences();
+    if (analyzerCard) {
+        window.CheckStockAnalyzerCard = attachAnalyzerCard;
+        return;
+    }
     function refreshProductsIfStale(force) {
         if (document.hidden || state.productsRefreshing) return;
         if (config.ozonPreview) return;
@@ -4093,11 +4337,6 @@
     }
     renderStores();
     syncPeriodControls();
-    Array.prototype.forEach.call(root.querySelectorAll('[data-chart-series]'), function (input) {
-        input.checked = chartPreferences.series.indexOf(input.dataset.chartSeries) !== -1;
-    });
-    var compareControl = root.querySelector('[data-chart-compare]');
-    if (compareControl) compareControl.checked = chartPreferences.compare;
     renderTableHeader();
     renderColumnSettings();
     nodes.table._tfAdapter = {

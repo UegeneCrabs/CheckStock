@@ -116,43 +116,7 @@
         </footer>
     </section>
 
-    <div class="ue1c-overlay" id="ue1c-overlay"></div>
-    <!-- include: economics/shared/product-drawer.html -->
-
-    <div class="ue1c-modal-backdrop" id="ue1c-price-confirm-modal" aria-hidden="true">
-        <section
-            class="ue1c-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="ue1c-price-confirm-title"
-        >
-            <header class="ue1c-modal-head">
-                <div
-                    ><h2 id="ue1c-price-confirm-title">Подтвердите изменение цены</h2>
-                    <p id="ue1c-price-confirm-product">Проверьте артикул и рассчитанные параметры WB.</p></div
-                >
-                <button
-                    class="ue1c-close"
-                    id="ue1c-price-confirm-close"
-                    type="button"
-                    aria-label="Закрыть подтверждение"
-                    >×</button
-                >
-            </header>
-            <div class="ue1c-price-confirm-body">
-                <strong class="ue1c-price-confirm-target" id="ue1c-price-confirm-target"></strong>
-                <div class="ue1c-price-confirm-grid" id="ue1c-price-confirm-grid"></div>
-                <p class="ue1c-price-confirm-warning" id="ue1c-price-confirm-warning" hidden></p>
-            </div>
-            <footer class="ue1c-modal-foot">
-                <button class="ue1c-modal-tool" id="ue1c-price-confirm-cancel" type="button">Отмена</button>
-                <button class="ue1c-primary-button" id="ue1c-price-confirm-send" type="button">
-                    Подтвердить и отправить
-                </button>
-            </footer>
-        </section>
-    </div>
-    <div class="ue1c-toast" id="ue1c-toast" role="status" aria-live="polite"></div>
+    <!-- include: economics/shared/product-card.html -->
 </section>
 
 <script type="application/json" id="ue1c-config">
@@ -163,4 +127,4 @@
 <script src="/static/economics/yandex/totals.js?v=20261204-yandex-advertising"></script>
 <script src="/static/economics/shared/product-comments.js?v=20261117"></script>
 <script src="/static/common/report-daily.js?v=20261214-report-date"></script>
-<script src="/static/economics/shared/dashboard.js?v=20261214-report-date"></script>
+<script src="/static/economics/shared/dashboard.js?v=20261214-wb-card"></script>

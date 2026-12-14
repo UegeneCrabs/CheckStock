@@ -1,0 +1,16 @@
+<link rel="stylesheet" href="/static/economics/shared/dashboard.css?v=20261214-report-date">
+<link rel="stylesheet" href="/static/economics/shared/categories.css?v=20261020">
+<section class="ue1c-page wb-analyzer-card" id="unit-economics-1c" aria-label="Карточка товара WB">
+    <!-- include: economics/shared/product-card.html -->
+    <template id="wb-analyzer-tab">
+        <button class="ue1c-drawer-tab" data-detail-tab="analyzer" type="button" role="tab" aria-selected="false">Анализатор</button>
+    </template>
+    <template id="wb-detail-status">
+        <button type="button" id="ue1c-detail-retry" class="ue1c-calculator-reset" hidden>Повторить</button>
+    </template>
+    <p id="wb-card-period" class="wb-card-period" hidden></p>
+</section>
+<script type="application/json" id="ue1c-config">$unit_1c_config</script>
+<script src="/static/economics/shared/wb-calculator.js?v=20260912" defer></script>
+<script src="/static/economics/shared/dashboard.js?v=20261214-wb-card" defer></script>
+<!-- include: analytics/analyzer.html -->

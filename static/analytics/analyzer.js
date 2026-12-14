@@ -28,6 +28,11 @@
     let drawerDay = null, editorDay = null, editingPreviousNote = null;
     let coefficientRetryAfter = 0;
     const noteDrafts = new Map();
+    let focusTarget = null;
+    const card = isWb && window.CheckStockAnalyzerCard?.({
+        notes: $('drawer'), workspace: $('table-workspace'), close: closeDrawer,
+        related: openRelated, refresh: () => !!loadedWeek && requestedWeek === loadedWeek && loadWeek(loadedWeek, true),
+    });
     const state = {query: '', project: '', manager: '', segment: 'all', filters: {}, sort: M.fields.find(column => column.key === 'fact').index, direction: -1, page: 1, pageSize: 20};
     const visibleGroups = new Set(Object.keys(M.groups));
     const hiddenColumns = new Set();
@@ -151,7 +156,7 @@
         if (['difference', 'deviation'].includes(column.type)) return `<span title="${esc(help)}" class="turnover-change ${value < 0 ? 'below' : value > 0 ? 'above' : ''}">${format(value, column)}</span>${marker}`;
         return `<span title="${esc(help)}" class="cell-main ${column.type === 'roi' ? value < 0 ? 'negative' : value > 0 ? 'positive' : '' : ''}">${format(value, column)}</span>${marker}`;
     }
-    function buildColumns() {
+    function buildColumns(keepPage = false) {
         columns = M.displayColumns(visibleGroups, $('sheet-order').checked, 160, hiddenColumns, pinnedColumns, isWb);
         const active = new Set(columns.map(column => column.index));
         Object.keys(state.filters).forEach(index => { if (!active.has(Number(index))) delete state.filters[index]; });
@@ -179,7 +184,8 @@
         root.querySelectorAll('[data-jump]').forEach(button => { button.hidden = jumpColumnIndex(button) < 0; });
         // Stable column IDs keep filters attached to the right fields when groups move.
         $('table')._tfFilters = state.filters;
-        window.CheckStockTableFilter.refresh($('table'));
+        // The filter adapter resets pagination. A background refresh renders the current page below.
+        window.CheckStockTableFilter.refresh($('table'), {applyFilters: !keepPage});
         $('thead').querySelectorAll('[data-filter-column]').forEach(header => {
             header.querySelector('.tf-btn')?.classList.toggle('tf-btn--active', !!state.filters[header.dataset.filterColumn]);
         });
@@ -225,6 +231,8 @@
         sort: (idx, direction) => { state.sort = Number(idx); state.direction = direction === 'desc' ? -1 : 1; state.page = 1; renderPage(); },
     };
     async function loadWeek(week, refresh = false) {
+        const scroll = $('table-scroll');
+        const position = refresh && card ? {left: scroll.scrollLeft, top: scroll.scrollTop} : null;
         pending?.abort();
         const controller = new AbortController();
         pending = controller;
@@ -239,7 +247,7 @@
             const response = await fetch(config.apiBase + '/analyzer?week=' + encodeURIComponent(week), {signal: controller.signal, headers: {'Accept': 'application/json'}});
             const body = await response.json();
             if (!response.ok || !body.ok) throw new Error(body.detail || body.error || 'Не удалось загрузить данные');
-            if (controller !== pending) return;
+            if (controller !== pending) return false;
             const selectedId = refresh && selected ? selected.id : null;
             payload = body;
             config.today = body.today;
@@ -253,35 +261,60 @@
             $('week-caption').textContent = loadedWeek === monday(body.today) ? 'Текущая неделя' : 'Выбранная неделя';
             $('load-status').hidden = true;
             loading = false;
-            buildColumns();
-            if (selectedId) openDrawer(selectedId, drawerDay);
+            buildColumns(refresh && !!card);
+            if (selectedId) {
+                if (card && !rows.some(row => row.id === selectedId)) closeDrawer();
+                else openDrawer(selectedId, drawerDay, true);
+            }
+            return true;
         } catch (error) {
-            if (error.name === 'AbortError') return;
+            if (error.name === 'AbortError') return false;
             $('load-status').textContent = `${error.message}. ${payload ? 'На экране осталась ранее загруженная неделя. ' : ''}`;
             const retry = document.createElement('button');
             retry.className = 'button';
             retry.textContent = 'Повторить';
-            retry.onclick = () => loadWeek(week);
+            retry.onclick = () => loadWeek(week, refresh);
             $('load-status').append(retry);
             requestedWeek = loadedWeek || monday(config.today);
+            return false;
         } finally {
             if (controller === pending) {
                 loading = false;
                 $('table-scroll').setAttribute('aria-busy', 'false');
                 $('next-week').disabled = requestedWeek >= monday(config.today);
                 renderPage();
+                if (position) scroll.scrollTo(position);
             }
         }
     }
+    function openRelated(id) {
+        const row = rows.find(item => item.id === id);
+        if (!row || row.store_slug !== selected?.store_slug || loading) return false;
+        const index = M.tableRows(rows, state).findIndex(item => item.id === id);
+        if (index >= 0) {
+            state.page = Math.floor(index / state.pageSize) + 1;
+            renderPage();
+            $('tbody').querySelector('[data-row="' + CSS.escape(id) + '"]')?.scrollIntoView({block: 'nearest'});
+        }
+        openDrawer(id);
+        return true;
+    }
     function closeDrawer() {
         rememberDraft();
+        if (card) card.close();
         $('drawer').hidden = true;
         selected = null;
+        if (card && focusTarget) {
+            const target = $('tbody').querySelector(focusTarget);
+            (target || $('table-scroll')).focus({preventScroll: true});
+            focusTarget = null;
+        }
         $('tbody').querySelectorAll('.selected').forEach(row => row.classList.remove('selected'));
     }
-    function openDrawer(id, day = null) {
+    function openDrawer(id, day = null, refresh = false) {
         const row = rows.find(item => item.id === id);
         if (!row || loading) return;
+        const editor = refresh && document.activeElement === $('note-input') ? $('note-input') : null;
         rememberDraft();
         selected = row;
         drawerDay = day;
@@ -302,8 +335,13 @@
             <details class="source-details"><summary>Сохранённые данные</summary>${Object.entries({stock: 'Каталог', prices: 'Цена', reference: 'Цели и справочник', orders: 'Заказы', advertising: 'Реклама'}).map(([key, name]) => `<p>${name}: ${dateTime(row.updated[key])}</p>`).join('')}<p>ТО факт за ${shortDate(payload.turnover_day)}: ${money(row.fact)}. Коэф D = ${num(row.coeff, 2)} на ${num(payload.coefficient_hour)}:00 МСК.</p></details>`;
         $('save-note').hidden = !editable;
         $('save-note').disabled = noteSaving;
-        $('drawer').hidden = false;
-        $('drawer-body').scrollTop = 0;
+        if (!card) $('drawer').hidden = false;
+        else if (!refresh) {
+            const key = CSS.escape(row.id);
+            focusTarget = day == null ? '[data-open="' + key + '"]' : '[data-note="' + key + '"][data-day="' + day + '"]';
+            card.open(row, day != null);
+        }
+        if (!refresh) $('drawer-body').scrollTop = 0;
         renderNotes();
         if (editable) {
             const draft = noteDrafts.get(row.id);
@@ -316,7 +354,11 @@
             $('new-note').onclick = () => { setNoteEditor(null, ''); rememberDraft(); $('note-input').focus(); };
         }
         $('tbody').querySelectorAll('[data-row]').forEach(node => node.classList.toggle('selected', node.dataset.row === row.id));
-        if (day != null) $('note-history').querySelector(`[data-date="${payload.week[day]}"]`)?.scrollIntoView({block: 'nearest'});
+        if (editor && $('note-input')) {
+            $('note-input').focus({preventScroll:true});
+            $('note-input').setSelectionRange(editor.selectionStart, editor.selectionEnd);
+        }
+        if (!refresh && day != null) $('note-history').querySelector(`[data-date="${payload.week[day]}"]`)?.scrollIntoView({block: 'nearest'});
     }
     function rememberDraft() {
         if (selected && $('note-input')) {
@@ -344,22 +386,25 @@
         if (noteSaving || !selected || !textArea || !canWriteNotes(editorDay)) return;
         const note = textArea.value.trim();
         if (!note) { toast('Введите текст записи'); return; }
-        const row = selected, noteId = editingNoteId, day = payload.today;
+        const rowId = selected.id, noteId = editingNoteId, day = payload.today;
         noteSaving = true;
         $('save-note').disabled = true;
         textArea.disabled = true;
         $('new-note').disabled = true;
         try {
-            const response = await fetch(config.apiBase + '/analyzer/notes' + (noteId != null ? '/' + noteId : ''), {method: noteId != null ? 'PUT' : 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(noteId != null ? {note, previous_note: editingPreviousNote} : {store: row.store_slug, article: row.article, day, note})});
+            const response = await fetch(config.apiBase + '/analyzer/notes' + (noteId != null ? '/' + noteId : ''), {method: noteId != null ? 'PUT' : 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(noteId != null ? {note, previous_note: editingPreviousNote} : {store: selected.store_slug, article: selected.article, day, note})});
             const body = await response.json();
             if (!response.ok || !body.ok) throw new Error(typeof body.detail === 'string' ? M.reasonMessage(body.detail) : 'Не удалось сохранить запись');
+            // A card refresh can replace the rows while the note request is in flight.
+            const row = rows.find(item => item.id === rowId);
+            noteDrafts.set(rowId, {day, id: body.note.id, text: body.note.note, previousNote: body.note.note});
+            if (!row) return;
             row.noteHistory = [...(row.noteHistory || []).filter(item => item.id !== body.note.id), body.note].sort((a, b) => a.action_date.localeCompare(b.action_date) || a.created_at.localeCompare(b.created_at) || a.id - b.id);
             const dayIndex = payload.week.indexOf(body.note.action_date);
             if (dayIndex >= 0) row.notes[dayIndex] = row.noteHistory.filter(note => note.action_date === body.note.action_date);
-            noteDrafts.set(row.id, {day, id: body.note.id, text: body.note.note, previousNote: body.note.note});
             if (selected === row) {
                 renderNotes();
-                if ($('note-input')) setNoteEditor(body.note.id, body.note.note);
+                if (editorDay === day && $('note-input')) setNoteEditor(body.note.id, body.note.note);
             }
             renderPage();
             toast('Запись сохранена');
@@ -473,7 +518,7 @@
         root.querySelectorAll('[data-jump]').forEach(item => item.classList.toggle('active', item === button));
     });
     document.addEventListener('keydown', event => {
-        if (event.key === 'Escape') { closeDrawer(); toggleColumns(false); }
+        if (event.key === 'Escape') { if (!card) closeDrawer(); toggleColumns(false); }
     });
     $('export').onclick = () => {
         if (!payload || loading) return;
