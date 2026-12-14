@@ -231,8 +231,8 @@ def _stock_table(snapshots: list[ProjectStockSnapshot]) -> StockTable:
         catalog = [item for item in snapshot.catalog if str(item.get("article") or "").strip()]
         stock_rows = legacy._stock_export_rows(catalog, snapshot.values_by_metric, ff_metrics)
         for item, row in zip(catalog, stock_rows, strict=True):
-            barcode = str(item.get("barcode") or "").strip().removeprefix("'").strip()
-            rows.append((f"{project} {barcode}", project, *row))
+            article = str(item["article"]).strip().removeprefix("'").strip()
+            rows.append((f"{project} {article}", project, *row))
     return StockTable(
         headers=headers,
         rows=tuple(rows),
