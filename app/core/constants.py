@@ -549,7 +549,7 @@ class OzonLogisticsConfig:
     pre_handoff_reasons: tuple[str, ...] = ("509",)
     handoff_refusal_reasons: tuple[str, ...] = ("79", "587")
     window_days: int = OZON_FBO_COST_WINDOW_DAYS
-    formula_version: int = 3
+    formula_version: int = 4
     run_hour_msk: int = 5
     accrual_path: str = "/v1/finance/accrual/postings"
     types_path: str = "/v1/finance/accrual/types"
@@ -570,10 +570,9 @@ class OzonLogisticsConfig:
     volume_decimal_places: int = 9
     max_volume_l: int = 1_000_000_000
     cluster_max_length: int = 100
+    return_packaging_services: frozenset[str] = frozenset(("PackageCost", "PackingFee"))
     early_services: frozenset[str] = frozenset(
         (
-            "PackageCost",
-            "PackingFee",
             "ItemPacking",
             "ItemSealing",
             "CourierPickUpByOzon",

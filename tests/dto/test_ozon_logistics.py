@@ -61,7 +61,7 @@ class LogisticsCohortTests(unittest.TestCase):
                 PostingAccruals(posting_number="a", accruals=(charge("Logistic", 62, "-3605.64"),)),
                 PostingAccruals(
                     posting_number="b",
-                    accruals=(charge("ReturnFlowLogistic", 6, "-300"), charge("PackageCost", 6, "-90")),
+                    accruals=(charge("ReturnFlowLogistic", 6, "-300"), charge("ItemPacking", 6, "-90")),
                 ),
                 PostingAccruals(posting_number="c", accruals=(charge("ReturnFlowLogistic", 2, "-100"),)),
             ),
@@ -73,6 +73,9 @@ class LogisticsCohortTests(unittest.TestCase):
         (snapshot,) = normalize("store", evidence, ("article",), now, lambda _: None).products
         calculator = calculate(LogisticsScenario(cohorts=snapshot.cohorts))
         # Then
+        self.assertEqual(snapshot.cohorts.early_expenses, Decimal("90"))
+        self.assertEqual(snapshot.cohorts.early_units, 6)
+        self.assertEqual(snapshot.cohorts.early_cancelled_units, 6)
         self.assertEqual(snapshot.actual_per_unit, Decimal("66.06"))
         self.assertEqual(calculator.total, snapshot.actual_per_unit)
 

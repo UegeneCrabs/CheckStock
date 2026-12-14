@@ -148,6 +148,9 @@ def normalize(
             if service not in parts:
                 continue
             early_service = service in OZON_LOGISTICS.early_services
+            shared_charge = not accrual.sku and (
+                early_service or service in OZON_LOGISTICS.return_packaging_services
+            )
             matched = (
                 [items[(posting_accruals.posting_number, accrual.sku)]]
                 if (posting_accruals.posting_number, accrual.sku) in items
@@ -155,17 +158,13 @@ def normalize(
             )
             if not accrual.sku:
                 matched = posting_items.get(posting_accruals.posting_number, [])
-                if not early_service and len(matched) != 1:
+                if not shared_charge and len(matched) != 1:
                     raise ValueError("Unallocated logistics service shared by multiple SKUs")
             if not matched or accrual.accrued.currency != OZON_LOGISTICS.currency:
                 raise ValueError("Unallocated or incompatible logistics accrual")
             total_quantity = sum(item.quantity for item in matched)
             for item in matched:
-                count = (
-                    accrual.quantity
-                    if accrual.quantity is not None and (accrual.sku or not early_service)
-                    else item.quantity
-                )
+                count = item.quantity if shared_charge or accrual.quantity is None else accrual.quantity
                 if count > item.quantity:
                     raise ValueError("Accrual quantity exceeds posting quantity")
                 amount = accrual.accrued.amount * item.quantity / total_quantity
