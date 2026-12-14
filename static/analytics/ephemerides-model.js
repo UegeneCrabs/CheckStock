@@ -33,7 +33,10 @@
     function summaryDetails(rows, period, key, marketplace) {
         const A = scope.CheckStockAnalyzer;
         const field = period ? period + '.' + key : key;
-        const weights = {ctr:['clicks','impressions'], drr:['spend','boughtAmount'], roi:['profit','purchase']}[key];
+        const weights = {
+            ctr:['clicks','impressions'], drr:['spend','boughtAmount'], roi:['profit','purchase'],
+            cartConversion:['cartAdds','cartOpens'], orderConversion:['orderCount','orderCarts'],
+        }[key];
         if (period && weights) {
             return A.weightedSummary(rows, field, row => row[period]?.weights?.[weights[0]], row => row[period]?.weights?.[weights[1]]);
         }

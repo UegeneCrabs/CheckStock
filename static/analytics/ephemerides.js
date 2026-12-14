@@ -7,6 +7,14 @@
     const market=config.labels.marketplace;
     const isWb=config.marketplace==='WB';
     const stockLabel=isWb?'Сток, доступный к продаже':'Общий сток';
+    const stockFields=isWb?[
+        ['stockStatus','Статус стока',90],
+        ['stockEnds','Неделя окончания стока',92],
+    ]:[];
+    const conversions=isWb?[
+        ['cartConversion','Конверсия в корзину','Добавления в корзину / открытия карточки × 100%'],
+        ['orderConversion','Конверсия в заказ','Заказы до вычета отмен / добавления в корзину × 100%'],
+    ]:[];
     const applyGoalsButton=$('apply-goals');
     applyGoalsButton.hidden=!isWb||config.history||!config.canEdit;
     if(isWb) {
@@ -169,7 +177,8 @@
             add('today-turnover','ТО сегодня, ₽','product',110,'number',{key:'fact',period:'dayTurnover'});
             add('fbs','Сток FBS','stock',65);add('fbo','Сток '+config.labels.fbo,'stock',65);add('fromCustomer','В пути от клиента','stock',75);add('ff','На ФФ','stock',65);
             add('stock',stockLabel,'stock',isWb?126:75);
-            if(config.marketplace==='WB') add('inboundFbo','В пути на склады FBO','stock',92);
+            for(const [key,label,width] of stockFields) add(key,label,'stock',width,'text');
+            if(isWb) add('inboundFbo','В пути на склады FBO','stock',92);
             add('rating','Рейтинг','control',65);add('competitor','Конкуренты','control',180,'comment',{week:data.current.start,kind:'competitor'});
             for(const period of ['previous','current']) {
                 const metrics=[['spp','СПП','percent',55],['impressions','Показы','number',70],['ctr','CTR','percent',55],['roi','ROI','percent',65],['drr','ДРР','percent',55],['wallet',config.labels.wallet+', ₽','number',80],['price',isWb?'Цена поставщика, ₽':'Цена продавца, ₽','number',80],['goal','Цель недели, шт','number',65],['fact','Факт недели, шт','number',65]];
@@ -179,6 +188,11 @@
                         continue;
                     }
                     add(period+'-'+key,label,period,width,type,{key,period});
+                    if(key==='ctr') {
+                        for(const [metric,caption,formula] of conversions) {
+                            add(period+'-'+metric,caption,period,92,'percent',{key:metric,period,formula});
+                        }
+                    }
                     if(isWb&&period==='current'&&key==='goal') add('current-new-goal','Новая цель, шт',period,106,'number',{key:'newGoal',period});
                 }
                 if(period==='current') add('current-turnover','ТО эфемериды по цели, ₽',period,110,'number',{key:'turnover',period});
@@ -210,6 +224,20 @@
         const image=/^https?:\/\//i.test(row.image||'')?`<img src="${escape(row.image)}" alt="" loading="lazy">`:`<span class="e-photo e-muted">${escape(market)}</span>`;
         return `<button class="e-product" data-product="${index}">${separate&&!config.history?'':image}<span><strong>${escape(row.name)}</strong><small data-copy-article="${escape(row.article)}" tabindex="0" title="Навести или нажать, чтобы скопировать артикул">${escape(market)} ${escape(row.article)} ⧉</small><small>${escape(row.barcode)}${config.history?' · '+escape(row.project):''}</small></span></button>`;
     }
+    function stockFieldHtml(row,key) {
+        const source=data.current.start===M.monday(data.today)?'актуальные данные':'последние сохранённые данные за '+weekLabel(data.current);
+        return `<span class="e-text" title="Тег из 1С, ${escape(source)}">${escape(row[key]||'—')}</span>`;
+    }
+    function conversionHtml(value,formula,partial,details) {
+        const coverage=details?`. Учтено ${details.known} из ${details.expected} дней`:'';
+        const marker=partial&&value!=null?'<span aria-label="Неполные данные">*</span>':'';
+        const title=formula+coverage+(partial?'. Неполные данные':'');
+        return `<span title="${escape(title)}" class="${value==null?'e-muted':''}">${number(value,true)}${marker}</span>`;
+    }
+    function conversionCell(period,key,formula) {
+        const details=period.coverage?.[key+'Details'];
+        return conversionHtml(period[key],formula,details?.complete===false,details);
+    }
     function cell(row,c) {
         const val=value(row,c);
         if(c.type==='product') return productHtml(row,data.rows.indexOf(row));
@@ -217,6 +245,8 @@
         if(c.key==='newGoal'&&config.canEdit) return goalHtml(row);
         if(c.type==='trend') return trendHtml(row[c.period]?.[c.key]);
         if(c.type==='photo') return /^https?:\/\//i.test(row.image||'')?`<img class="e-photo" src="${escape(row.image)}" alt="" loading="lazy">`:'—';
+        if(c.formula) return conversionCell(row[c.period],c.key,c.formula);
+        if(c.key==='stockStatus'||c.key==='stockEnds') return stockFieldHtml(row,c.key);
         if(c.type==='text') return `<span class="e-text" ${c.key==='article'?`data-copy-article="${escape(row.article)}" tabindex="0" title="Навести или нажать, чтобы скопировать артикул"`:''}>${escape(val||'—')}</span>`;
         let title='';
         if(c.period==='dayTurnover') title=`Сумма заказов за сегодня (${data.today}, Москва), без вычета отмен. По умолчанию товары ранжируются по этому показателю.`;
@@ -286,6 +316,7 @@
         if(!config.history) $('head').insertAdjacentHTML('beforeend',`<tr class="e-totals">${columns.map(c=>{
             const total=M.summaryDetails(filtered,c.period,c.key,config.marketplace),status=A.qualityLabel(total);
             if(c.type==='trend') return `<td class="tone-${tones[c.group]} e-number">${trendHtml(total.value)}</td>`;
+            if(c.formula) return `<td class="tone-${tones[c.group]} e-number" title="${escape(A.qualityHelp(total))}">${conversionHtml(total.value,c.formula,total.partial)}</td>`;
             const goalTotal=c.key==='newGoal'?' data-weekly-goal-total':'';
             return `<td${goalTotal} title="${escape(A.qualityHelp(total))}" class="tone-${tones[c.group]} ${c.id==='product'?'e-sticky':'e-number'}">${c.id==='product'?'Итого · '+filtered.length:total.value==null&&!status?'':number(total.value,c.type==='percent')+(status?`<small class="e-muted" style="display:block;white-space:normal;line-height:1.2">${escape(status)}</small>`:'')}</td>`;
         }).join('')}</tr>`);
@@ -321,7 +352,11 @@
         $('drawer-title').textContent=row.name;
         let html=`<p>${escape(row.project)} · ${escape(market)} ${escape(row.article)}</p><p class="e-muted">${escape(row.manager)} · ${escape(row.category)}</p>`;
         if(!config.history) {
-            html+=`<table><thead><tr><th>Показатель</th><th>${escape(weekLabel(data.previous))}</th><th>${escape(weekLabel(data.current))}</th></tr></thead><tbody>${[['fact','Заказы, шт'],['turnover','ТО по цели, ₽'],['roi','ROI, %'],['drr','ДРР, %'],['goal','Цель, шт'],['price','Цена, ₽']].map(([key,label])=>`<tr><td>${label}</td><td>${number(row.previous[key])}</td><td>${number(row.current[key])}</td></tr>`).join('')}</tbody></table><p>FBS ${number(row.fbs)} · FBO ${number(row.fbo)} · От клиента ${number(row.fromCustomer)} · На ФФ ${number(row.ff)} · ${escape(stockLabel)} ${number(row.stock)}${isWb?' · В пути на склады FBO '+number(row.inboundFbo):''}</p>`;
+            const conversionRows=conversions.map(([key,label,formula])=>
+                `<tr><td>${label}</td><td>${conversionCell(row.previous,key,formula)}</td><td>${conversionCell(row.current,key,formula)}</td></tr>`
+            ).join('');
+            html+=`<table><thead><tr><th>Показатель</th><th>${escape(weekLabel(data.previous))}</th><th>${escape(weekLabel(data.current))}</th></tr></thead><tbody>${[['fact','Заказы, шт'],['turnover','ТО по цели, ₽'],['roi','ROI, %'],['drr','ДРР, %'],['goal','Цель, шт'],['price','Цена, ₽']].map(([key,label])=>`<tr><td>${label}</td><td>${number(row.previous[key])}</td><td>${number(row.current[key])}</td></tr>`).join('')}${conversionRows}</tbody></table><p>FBS ${number(row.fbs)} · FBO ${number(row.fbo)} · От клиента ${number(row.fromCustomer)} · На ФФ ${number(row.ff)} · ${escape(stockLabel)} ${number(row.stock)}${isWb?' · В пути на склады FBO '+number(row.inboundFbo):''}</p>`;
+            if(isWb) html+='<p>'+stockFields.map(([key,label])=>label+' '+stockFieldHtml(row,key)).join(' · ')+'</p>';
         }
         const start=config.history?data.weeks[0].start:data.current.start;
         Object.entries(kinds).forEach(([kind,label])=>{html+=`<h3>${escape(label)} · ${escape(start)}</h3>${commentHtml(row,{week:start,kind,readOnly:config.history&&kind==='decision'})}`;});

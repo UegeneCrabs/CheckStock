@@ -15,6 +15,24 @@ from app.exports import stock_sheet_inbound
 from app.repositories import ephemerides as repository
 
 
+@dataclass(slots=True, kw_only=True)
+class WeeklyConversion:
+    numerator: int | None = None
+    denominator: int | None = None
+    known_days: int = 0
+
+    def add_day(self, *, numerator: int | None, denominator: int | None) -> None:
+        if numerator is None or denominator is None:
+            return
+        self.numerator = (self.numerator or 0) + numerator
+        self.denominator = (self.denominator or 0) + denominator
+        self.known_days += 1
+
+    @property
+    def percent(self) -> float | None:
+        return analyzer.ratio(self.numerator, self.denominator)
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class WeeklyTurnover:
     fact: float | None
@@ -34,6 +52,12 @@ def _weekly_turnover(
         elif today_forecast is not None:
             forecast = round((sum(known[:-1]) + today_forecast) * WEB.week_days / len(known), 2)
     return WeeklyTurnover(fact=fact, forecast=forecast, known_days=len(known))
+
+
+def _stock_tag_value(value: str | None) -> str | None:
+    if value is None:
+        return None
+    return str(value).strip() or None
 
 
 def monday(day):
@@ -162,6 +186,8 @@ def load(
         stock = (row["fbs"], row["fbo"])
         row["stock"] = analyzer.total(stock)
         row["stockPartial"] = any(value is None for value in stock)
+        order_rows = sources.orders.get(nm_key, {})
+        covered_days = coverage[key[0]]["orders"]
         for idx, name in enumerate(("previous", "current")):
             start = (previous, week)[idx]
             last = min(today, start + timedelta(days=6))
@@ -169,19 +195,30 @@ def load(
             source = source_rows[idx].get(row["id"], {})
             candidates = [price for day, price in prices[key].items() if day in days]
             price = candidates[-1] if candidates else {}
-            goals = [
-                json.loads(record["reference_json"])
-                for day, record in references[key].items()
-                if day in days and record.get("reference_json")
-            ]
-            # Current reference is valid only for the ongoing week.
-            goal = (
-                source.get("goal")
-                if start == monday(today)
-                else goals[-1].get("goal_week")
-                if goals
-                else None
-            )
+            ongoing = start == monday(today)
+            reference = {}
+            if not ongoing:
+                for day in reversed(days):
+                    saved = references[key].get(day, {}).get("reference_json")
+                    if saved:
+                        reference = json.loads(saved)
+                        break
+            goal = source.get("goal") if ongoing else reference.get("goal_week")
+            if name == "current":
+                status = source.get("stockStatus") if ongoing else reference.get("stock_status")
+                ends = source.get("stockEnds") if ongoing else reference.get("stock_end_week")
+                row["stockStatus"] = _stock_tag_value(status)
+                row["stockEnds"] = _stock_tag_value(ends)
+
+            cart_conversion = WeeklyConversion()
+            order_conversion = WeeklyConversion()
+            for day in days:
+                if day not in covered_days or day not in order_rows:
+                    continue
+                daily = order_rows[day]
+                carts = daily.get("cart_count")
+                cart_conversion.add_day(numerator=carts, denominator=daily.get("open_count"))
+                order_conversion.add_day(numerator=daily.get("orders_count"), denominator=carts)
             retail, customer = price.get("retail_price"), price.get("customer_price_with_spp")
             saved_goal = saved_goals.get((*key, start))
             if saved_goal is not None and saved_goal.applied_quantity is not None:
@@ -189,7 +226,7 @@ def load(
             metrics = weekly_metrics[idx].get(nm_key)
             completed = start + timedelta(days=6) < today
             fact_days = {day for day in days if day < today.isoformat()}
-            known_days = fact_days & coverage[key[0]]["orders"]
+            known_days = fact_days & covered_days
             fact = (
                 metrics["net_orders_count" if completed else "orders_count"]
                 if metrics
@@ -221,10 +258,28 @@ def load(
                 "ctr": source.get("totalCtr"),
                 "roi": source.get("roi"),
                 "drr": source.get("drr"),
-                "weights": source.get("weights", {}),
+                "cartConversion": cart_conversion.percent,
+                "orderConversion": order_conversion.percent,
+                "weights": {
+                    **source.get("weights", {}),
+                    "cartOpens": cart_conversion.denominator,
+                    "cartAdds": cart_conversion.numerator,
+                    "orderCarts": order_conversion.denominator,
+                    "orderCount": order_conversion.numerator,
+                },
                 "coverage": {
                     **source.get("coverage", {}),
                     "orders": len(known_days),
+                    "cartConversionDetails": {
+                        "known": cart_conversion.known_days,
+                        "expected": len(days),
+                        "complete": cart_conversion.known_days == len(days),
+                    },
+                    "orderConversionDetails": {
+                        "known": order_conversion.known_days,
+                        "expected": len(days),
+                        "complete": order_conversion.known_days == len(days),
+                    },
                 },
             }
         saved_goal = saved_goals.get((*key, week))
@@ -235,8 +290,6 @@ def load(
         row["dayTurnover"] = {
             key: current.get(key) for key in ("plan", "fact", "forecast", "difference", "deviation")
         }
-        order_rows = sources.orders.get(nm_key, {})
-        covered_days = coverage[key[0]]["orders"]
         row["current"]["salesTrend"] = [
             order_rows[day].get("net_orders_count")
             if day in order_rows

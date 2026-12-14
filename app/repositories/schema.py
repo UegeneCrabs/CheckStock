@@ -652,6 +652,7 @@ def _migrate_wb_funnel_daily_orders(database: Database) -> None:
             ("buyout_amount", "FLOAT"),
             ("buyout_percent", "FLOAT"),
             ("cart_count", "INTEGER"),
+            ("open_count", "INTEGER"),
         ):
             if columns and column not in columns:
                 connection.execute(f"ALTER TABLE {table_name} ADD COLUMN {column} {definition}")

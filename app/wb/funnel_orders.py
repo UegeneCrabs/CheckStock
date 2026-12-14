@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from threading import Lock
+from typing import NamedTuple
 
 from app import db
 from app.core.domain import MOSCOW_TIMEZONE
@@ -86,9 +88,29 @@ def _payload(
     return _period_payload(day, day, cursor, nm_ids)
 
 
-def _product_values(
-    raw: object,
-) -> tuple[str, str, str, int, float, int, float, int, float, float, int | None] | None:
+class _FunnelProduct(NamedTuple):
+    article: str
+    vendor_code: str
+    product_name: str
+    orders_count: int
+    orders_amount: float
+    cancel_count: int
+    cancel_amount: float
+    buyout_count: int
+    buyout_amount: float
+    buyout_percent: float
+    cart_count: int | None
+    open_count: int | None
+
+
+def _open_count(value: object) -> int | None:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    # PostgreSQL INTEGER bounds apply to both storage backends.
+    return int(value) if 0 <= value < 2**31 and int(value) == value else None
+
+
+def _product_values(raw: object) -> _FunnelProduct | None:
     item = _mapping(raw)
     product = _mapping(item.get("product"))
     article = str(product.get("nmId") or product.get("nmID") or "").strip()
@@ -107,7 +129,7 @@ def _product_values(
         min(max(_number(conversions.get("buyoutPercent")), 0.0), 100.0),
         2,
     )
-    return (
+    return _FunnelProduct(
         article,
         str(product.get("vendorCode") or "").strip(),
         str(product.get("title") or "").strip(),
@@ -119,6 +141,7 @@ def _product_values(
         buyout_amount,
         buyout_percent,
         _integer(selected["cartCount"]) if selected.get("cartCount") is not None else None,
+        _open_count(selected.get("openCount")),
     )
 
 
@@ -127,12 +150,12 @@ def _product_metric_values(raw: object) -> tuple[str, int, float, int, float, fl
     if values is None:
         return None
     return (
-        values[0],
-        values[3],
-        values[4],
-        values[5],
-        values[6],
-        values[9],
+        values.article,
+        values.orders_count,
+        values.orders_amount,
+        values.cancel_count,
+        values.cancel_amount,
+        values.buyout_percent,
     )
 
 
@@ -140,7 +163,7 @@ def _daily_products(
     token: str,
     day: date,
     nm_ids: tuple[int, ...] = (),
-) -> list[tuple[str, str, str, int, float, int, float, int, float, float, int | None]]:
+) -> list[_FunnelProduct]:
     """Return daily raw orderCount and orderSum separately for every WB product card.
 
     The v3 endpoint returns an aggregate for the selected period per card. We
@@ -148,7 +171,7 @@ def _daily_products(
     card in the seller account has been collected.
     """
 
-    products: dict[str, tuple[str, str, str, int, float, int, float, int, float, float, int | None]] = {}
+    products: dict[str, _FunnelProduct] = {}
     cursor: str | None = None
     seen_cursors: set[str] = set()
     for _ in range(MAX_PAGES):
@@ -163,7 +186,7 @@ def _daily_products(
         for raw in rows:
             values = _product_values(raw)
             if values is not None:
-                products[values[0]] = values
+                products[values.article] = values
         next_cursor = str(data.get("cursor") or data.get("nextCursor") or "").strip() or None
         if not next_cursor:
             if len(rows) >= PAGE_SIZE:
@@ -213,7 +236,7 @@ def _period_product_metrics(
     raise wb_api.WBApiError(None, detail="Превышен безопасный лимит страниц воронки WB")
 
 
-def _replace_day(store_slug: str, day: date, products: list[tuple]) -> None:
+def _replace_day(store_slug: str, day: date, products: Sequence[tuple]) -> None:
     now = _now_iso()
     normalized = []
     for product in products:
@@ -224,6 +247,7 @@ def _replace_day(store_slug: str, day: date, products: list[tuple]) -> None:
         buyout_amount = metrics[3] if len(metrics) > 3 else None
         buyout_percent = metrics[4] if len(metrics) > 4 else None
         cart_count = metrics[5] if len(metrics) > 5 else None
+        open_count = metrics[6] if len(metrics) > 6 else None
         normalized.append(
             (
                 store_slug,
@@ -243,6 +267,7 @@ def _replace_day(store_slug: str, day: date, products: list[tuple]) -> None:
                     else None
                 ),
                 _integer(cart_count) if cart_count is not None else None,
+                open_count,
                 now,
             )
         )
@@ -258,9 +283,9 @@ def _replace_day(store_slug: str, day: date, products: list[tuple]) -> None:
                 INSERT INTO wb_funnel_daily_orders
                     (store_slug, day, article, vendor_code, product_name,
                      orders_count, orders_amount, cancel_count, cancel_amount,
-                     buyout_count, buyout_amount, buyout_percent, cart_count,
+                     buyout_count, buyout_amount, buyout_percent, cart_count, open_count,
                      source_version, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 4, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 4, ?)
                 ON CONFLICT(store_slug, day, article) DO UPDATE SET
                     vendor_code = excluded.vendor_code,
                     product_name = excluded.product_name,
@@ -272,6 +297,7 @@ def _replace_day(store_slug: str, day: date, products: list[tuple]) -> None:
                     buyout_amount = excluded.buyout_amount,
                     buyout_percent = excluded.buyout_percent,
                     cart_count = excluded.cart_count,
+                    open_count = excluded.open_count,
                     source_version = excluded.source_version,
                     updated_at = excluded.updated_at
                 """,
