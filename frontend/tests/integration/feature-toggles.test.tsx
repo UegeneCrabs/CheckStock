@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
-import { MemoryRouter, useLocation } from 'react-router'
+import { Link, MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../../src/App'
 import { useSession } from '../../src/auth/session'
@@ -107,6 +107,8 @@ function renderApp(path = adminPath, probe?: ReactNode) {
     <MemoryRouter initialEntries={[path]}>
       <App />
       <CurrentPath />
+      <Link to="/supply-schedule">Тестовый переход к расписанию</Link>
+      <Link to="/stock">Тестовый переход к складу</Link>
       {probe}
     </MemoryRouter>,
   )
@@ -452,7 +454,7 @@ describe('Управление фичами в React', () => {
     await user.click(saveButton(alpha))
 
     // When
-    await user.click(screen.getByRole('link', { name: 'Расписание поставок' }))
+    await user.click(screen.getByRole('link', { name: 'Тестовый переход к расписанию' }))
     expect(await screen.findByRole('heading', { name: 'Расписание поставок' })).toBeTruthy()
     expect(screen.queryByText('Сохранено')).toBeNull()
     expect(screen.queryByRole('group', { name: 'Alpha' })).toBeNull()
@@ -483,11 +485,11 @@ describe('Управление фичами в React', () => {
 
     // When
     enabledForA = true
-    await user.click(screen.getByRole('link', { name: 'Расписание поставок' }))
+    await user.click(screen.getByRole('link', { name: 'Тестовый переход к расписанию' }))
     expect(await screen.findByRole('heading', { name: 'Расписание поставок' })).toBeTruthy()
     await waitFor(() => expect(probe.textContent).toBe('включена'))
     enabledForA = false
-    await user.click(screen.getByRole('link', { name: 'РАКЕТА — на главную' }))
+    await user.click(screen.getByRole('link', { name: 'Тестовый переход к складу' }))
     expect(await screen.findByRole('heading', { name: /^Остатки$/ })).toBeTruthy()
     await waitFor(() => expect(probe.textContent).toBe('выключена'))
     await user.click(screen.getByRole('button', { name: 'Выйти' }))

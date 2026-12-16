@@ -15,6 +15,7 @@ from app.access import auth
 from app.config import settings
 from app.core.constants import (
     FEATURE_TOGGLES,
+    OZON_ANALYTICS,
     UI_AUTH,
     UI_ECONOMICS,
     HTTPMethod,
@@ -30,6 +31,20 @@ from app.web.routers.ui_auth import session_token as ui_session_token
 PUBLIC_PATHS = {"/healthz", "/readyz", "/login", "/logout"}
 QUIET_PATH_PREFIXES = ("/static/",)
 logger = tagged_logger(__name__, "web", "middleware")
+
+
+def _is_ui_ozon_analyzer(path: str, method: str) -> bool:
+    if (path, method) in (
+        (OZON_ANALYTICS.analyzer_api, HTTPMethod.GET),
+        (OZON_ANALYTICS.analyzer_notes_api, HTTPMethod.POST),
+    ):
+        return True
+
+    parent, _, resource = path.rpartition("/")
+    return bool(resource) and (
+        (parent == OZON_ANALYTICS.forecast_settings_api and method in (HTTPMethod.GET, HTTPMethod.PUT))
+        or (parent == OZON_ANALYTICS.analyzer_notes_api and method == HTTPMethod.PUT)
+    )
 
 
 class AuthenticationMiddleware:
@@ -61,7 +76,9 @@ class AuthenticationMiddleware:
         is_ui_toggle = path in toggle_roots or (
             path.startswith(admin_prefix) and bool(assignment_key) and "/" not in assignment_key
         )
-        allowed_ui_path = ui_host and (is_ui_economics or is_ui_toggle)
+        allowed_ui_path = ui_host and (
+            is_ui_economics or is_ui_toggle or (via_ui_proxy and _is_ui_ozon_analyzer(path, request.method))
+        )
         if (via_ui_proxy and not allowed_ui_path) or (toggle_path and not (ui_host and is_ui_toggle)):
             await JSONResponse(
                 {"detail": UiAuthError.NOT_FOUND},

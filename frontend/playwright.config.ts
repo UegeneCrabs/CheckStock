@@ -9,29 +9,30 @@ const venv = fileURLToPath(new URL(
   import.meta.url,
 ))
 const python = process.env.CHECKSTOCK_TEST_PYTHON ?? (existsSync(venv) ? venv : 'python')
-const origin = 'http://localhost:5189'
-const backend = 'http://127.0.0.1:18089'
+const uiPort = Number(process.env.CHECKSTOCK_TEST_UI_PORT ?? 5189)
+const backendPort = Number(process.env.CHECKSTOCK_TEST_BACKEND_PORT ?? 18089)
+const origin = 'http://localhost:' + uiPort
+const backend = 'http://127.0.0.1:' + backendPort
 
 export default defineConfig({
   testDir: './tests/e2e',
-  outputDir: './node_modules/.tmp/playwright-results',
+  outputDir: './node_modules/.tmp/playwright-results-' + uiPort,
   workers: 1,
   use: {
     baseURL: origin,
   },
   webServer: [
     {
-      command: `"${python}" -m tests.support.feature_toggle_server --port 18089`,
+      command: `"${python}" -m tests.support.feature_toggle_server --port ${backendPort} --ui-origin ${origin}`,
       cwd: root,
       url: backend + '/healthz',
-      env: { CHECKSTOCK_UI_ORIGIN: origin },
       reuseExistingServer: false,
     },
     {
-      command: 'npm run dev -- --config tests/fixtures/vite.config.ts',
+      command: `npm run dev -- --config tests/fixtures/vite.config.ts --port ${uiPort}`,
       cwd: frontend,
       url: origin,
-      env: { CHECKSTOCK_UI_BACKEND: backend },
+      env: { CHECKSTOCK_UI_BACKEND: backend, VITE_CHECKSTOCK_LEGACY_ORIGIN: backend },
       reuseExistingServer: false,
     },
   ],

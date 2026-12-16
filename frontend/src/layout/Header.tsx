@@ -1,6 +1,7 @@
-import { Link, NavLink, useLocation } from 'react-router'
+import { NavLink, useLocation } from 'react-router'
 import type { SessionProfile } from '../auth/api'
 import { canManageFeatureToggles } from '../feature-toggles/access'
+import { legacyPageUrl } from '../legacy-navigation'
 import { adminPage, featureTogglesPage, integrationsPage, isPageActive, pages, profilePage } from '../pages'
 import type { Marketplace } from '../pages'
 import { Icon } from './Icon'
@@ -24,39 +25,43 @@ export function Header({ profile, onLogout, pending }: HeaderProps) {
   const marketplaceName = marketplace && marketplaceNames[marketplace]
   const initials = profile.full_name.trim().split(/\s+/).slice(0, 2)
     .map((word) => Array.from(word)[0]).join('').toUpperCase() || 'CS'
+  const profileActive = isPageActive(profilePage, pathname)
 
   return (
     <header id="app-header" className={`sidebar app-header${marketplace ? ` marketplace-${marketplace}` : ''}`}>
       <div className="sidebar-brand-row">
-        <Link className="brand" to="/" aria-label="РАКЕТА — на главную">
+        <a className="brand" href={legacyPageUrl('/').href} aria-label="РАКЕТА — на главную">
           <span className="brand-mark">Р</span>
           <span className="brand-label">РАКЕТА</span>
-        </Link>
+        </a>
         {marketplaceName && <span className="marketplace-badge ui-marketplace-badge">{marketplaceName}</span>}
       </div>
       <Navigation key={pathname} pathname={pathname} store={profile.first_store_slug} />
       <div className="sidebar-bottom">
         <div className="nav-utility">
-          <NavLink className="nav-item" to={adminPage.path} title="Админ-панель" aria-label="Админ-панель" end>
+          <a className={`nav-item${isPageActive(adminPage, pathname) ? ' active' : ''}`}
+            href={legacyPageUrl(adminPage.path).href} title="Админ-панель" aria-label="Админ-панель">
             <Icon name="admin" /><span>{adminPage.label}</span>
-          </NavLink>
-          <NavLink className="nav-item" to={integrationsPage.path} title="Интеграции и выгрузки" aria-label="Интеграции и выгрузки" end>
+          </a>
+          <a className={`nav-item${isPageActive(integrationsPage, pathname) ? ' active' : ''}`}
+            href={legacyPageUrl(integrationsPage.path).href} title="Интеграции и выгрузки" aria-label="Интеграции и выгрузки">
             <Icon name="integrations" /><span>{integrationsPage.label}</span>
-          </NavLink>
+          </a>
           {canManageFeatureToggles(profile.id) && (
             <NavLink className="nav-item" to={featureTogglesPage.path} title={featureTogglesPage.label} end>
               <Icon name="admin" /><span>{featureTogglesPage.label}</span>
             </NavLink>
           )}
         </div>
-        <div className={`profile${isPageActive(profilePage, pathname) ? ' profile--active' : ''}`}>
-          <NavLink className="profile-main" to={profilePage.path} aria-label="Открыть профиль пользователя" title={profile.full_name} end>
+        <div className={`profile${profileActive ? ' profile--active' : ''}`}>
+          <a className={`profile-main${profileActive ? ' active' : ''}`} href={legacyPageUrl(profilePage.path).href}
+            aria-label="Открыть профиль пользователя" title={profile.full_name}>
             <span className="avatar" aria-hidden="true">{initials}</span>
             <span className="profile-copy">
               <strong>{profile.full_name}</strong>
               <span className="profile-connection"><span className="live-dot" aria-hidden="true" />Подключено</span>
             </span>
-          </NavLink>
+          </a>
         </div>
         <div className="nav-utility">
           <button className="nav-item" type="button" onClick={onLogout} disabled={pending} aria-label="Выйти" title="Выйти">

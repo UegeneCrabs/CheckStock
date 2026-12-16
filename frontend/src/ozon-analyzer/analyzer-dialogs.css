@@ -1,0 +1,333 @@
+.ozon-analyzer-drawer,
+.ozon-analyzer-forecast {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    border: 1px solid var(--line, #e3e7ed);
+    border-radius: 14px;
+    background: var(--surface, #fff);
+    color: var(--text, #152032);
+    padding: 0;
+    font: inherit;
+}
+
+.ozon-analyzer-drawer {
+    width: min(440px, 100%);
+    max-width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    margin: 0 0 0 auto;
+    overflow: hidden;
+}
+
+.ozon-analyzer-drawer::backdrop,
+.ozon-analyzer-forecast::backdrop {
+    background: rgb(19 32 57 / 21%);
+}
+
+.ozon-analyzer-card {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    max-height: inherit;
+}
+
+.ozon-analyzer-card-head,
+.ozon-analyzer-card-foot {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 15px;
+}
+
+.ozon-analyzer-card-head {
+    border-bottom: 1px solid var(--line, #e3e7ed);
+}
+
+.ozon-analyzer-card-foot {
+    border-top: 1px solid var(--line, #e3e7ed);
+}
+
+.ozon-analyzer-card-head strong {
+    font-size: 14px;
+}
+
+.analyzer .ozon-analyzer-card-close {
+    width: 32px;
+    height: 32px;
+    border: 1px solid var(--line, #e3e7ed);
+    border-radius: 8px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    font-size: 20px;
+    line-height: 1;
+}
+
+.ozon-analyzer-card-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    padding: 15px;
+}
+
+.ozon-analyzer-card-product {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    gap: 10px;
+    margin-bottom: 16px;
+}
+
+.ozon-analyzer-card-photo {
+    display: grid;
+    place-items: center;
+    flex: 0 0 66px;
+    width: 66px;
+    height: 80px;
+    border: 1px solid var(--line, #e3e7ed);
+    border-radius: 9px;
+    object-fit: cover;
+    color: var(--muted, #5c677a);
+}
+
+.ozon-analyzer-card-product h2 {
+    margin: 0 0 4px;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+}
+
+.ozon-analyzer-card-product p,
+.ozon-analyzer-dialog-muted,
+.ozon-analyzer-note-history small,
+.ozon-analyzer-note-head label,
+.ozon-analyzer-card-foot small {
+    color: var(--muted, #5c677a);
+    font-size: 11px;
+    overflow-wrap: anywhere;
+}
+
+.ozon-analyzer-drawer h3 {
+    margin: 12px 0 8px;
+    font-size: 12px;
+}
+
+.ozon-analyzer-card-metrics {
+    margin-bottom: 18px;
+}
+
+.ozon-analyzer-card-metrics summary,
+.ozon-analyzer-dialog-muted summary {
+    color: #6b528b;
+    cursor: pointer;
+}
+
+.ozon-analyzer-card-metric-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin: 8px 0;
+    gap: 1px;
+    border: 1px solid var(--line, #e3e7ed);
+    border-radius: 10px;
+    overflow: hidden;
+    background: var(--line, #e3e7ed);
+}
+
+.ozon-analyzer-card-metric-grid div {
+    padding: 9px;
+    background: var(--surface, #fff);
+}
+
+.ozon-analyzer-card-metric-grid :is(dt, small) {
+    font-size: 10px;
+    color: var(--muted, #5c677a);
+}
+
+.ozon-analyzer-card-metric-grid dd {
+    font-size: 19px;
+    font-weight: 700;
+}
+
+.ozon-analyzer-card-bars {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    align-items: end;
+    gap: 8px;
+    min-height: 118px;
+    margin: 0;
+    border-bottom: 1px solid var(--line, #e3e7ed);
+    list-style: none;
+}
+
+.ozon-analyzer-card-bars li {
+    position: relative;
+    text-align: center;
+}
+
+.ozon-analyzer-card-bars li > div {
+    position: relative;
+    border-radius: 5px 5px 0 0;
+    background: #e0e7fd;
+}
+
+.ozon-analyzer-card-bars li.is-today > div {
+    background: #7192f4;
+}
+
+.ozon-analyzer-card-bars b {
+    position: absolute;
+    inset: auto 0 100%;
+    color: #5674b6;
+}
+
+.ozon-analyzer-card-bars small,
+.ozon-analyzer-card-bars b {
+    font-size: 10px;
+}
+
+.ozon-analyzer-note-history {
+    margin-bottom: 10px;
+}
+
+.ozon-analyzer-note-history article {
+    padding: 8px 0;
+    border-bottom: 1px solid var(--line, #e3e7ed);
+}
+
+.ozon-analyzer-note-history article[aria-current] {
+    padding-inline: 8px;
+    background: #f7f3ff;
+}
+
+.ozon-analyzer-note-history p {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.ozon-analyzer-note-history small {
+    display: block;
+    margin-top: 3px;
+}
+
+.ozon-analyzer-note-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 5px;
+}
+
+.ozon-analyzer-note-head strong {
+    color: #6b528b;
+}
+
+.analyzer .ozon-analyzer-note-action {
+    border: 0;
+    background: transparent;
+    padding: 2px 0;
+    color: var(--accent, #315efb);
+    cursor: pointer;
+    font: inherit;
+    text-align: left;
+}
+
+.ozon-analyzer-card textarea,
+.ozon-analyzer-forecast :is(input, select) {
+    width: 100%;
+    min-width: 0;
+    border: 1px solid var(--line, #e3e7ed);
+    border-radius: 8px;
+    padding: 7px 8px;
+    background: var(--surface, #fff);
+    color: inherit;
+    font: inherit;
+}
+
+.ozon-analyzer-card textarea {
+    min-height: 95px;
+    padding: 10px;
+    resize: vertical;
+}
+
+.ozon-analyzer-drawer [role='alert'],
+.ozon-analyzer-forecast [role='alert'] {
+    color: #a32432;
+}
+
+.ozon-analyzer-forecast {
+    width: min(560px, 94vw);
+    max-width: none;
+    max-height: min(90vh, 90dvh);
+    overflow: auto;
+}
+
+.ozon-analyzer-forecast-form {
+    display: grid;
+    gap: 12px;
+    padding: 20px;
+}
+
+.ozon-analyzer-forecast-form h2 {
+    margin: 0;
+    font-size: 18px;
+}
+
+.ozon-analyzer-forecast-store {
+    display: grid;
+    align-items: center;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px;
+}
+
+.ozon-analyzer-forecast-hours {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.ozon-analyzer-forecast-hours label {
+    display: grid;
+    gap: 4px;
+}
+
+.ozon-analyzer-forecast-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.analyzer .ozon-analyzer-card-foot .button,
+.analyzer .ozon-analyzer-forecast-actions .button {
+    min-width: 0;
+    max-width: 100%;
+    justify-content: center;
+    white-space: normal;
+    text-align: center;
+}
+
+@media (min-width: 1051px) {
+    .ozon-analyzer-drawer {
+        position: relative;
+        inset: auto;
+        flex: 0 0 min(370px, 44%);
+        align-self: stretch;
+        width: min(370px, 44%);
+        height: auto;
+        max-height: calc(100dvh - var(--app-header-height, 64px) - 24px);
+        margin: 0;
+    }
+}
+
+@media (max-width: 560px) {
+    .ozon-analyzer-drawer {
+        border-radius: 0;
+    }
+}
+
+@media (max-width: 360px) {
+    .ozon-analyzer-forecast-hours {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}

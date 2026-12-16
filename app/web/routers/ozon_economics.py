@@ -101,8 +101,8 @@ from app.infrastructure.ozon_promotion_entry_repository import OzonPromotionEntr
 from app.ozon.api import OzonApiError
 from app.ozon.tokens import OzonCredentialsNotFoundError
 from app.web.client_page import client_page
-from app.web.dependencies import AsyncResourcesDependency
-from app.web.json_gzip import EncodingPreferences, require_json_write_response
+from app.web.dependencies import AsyncResourcesDependency, CurrentUserDependency
+from app.web.json_gzip import OZON_PAGE, EncodingPreferences, require_json_write_response
 from app.web.ozon_cached_response import (
     UncompressedReportResponse,
     build_report,
@@ -112,6 +112,7 @@ from app.web.ozon_cached_response import (
     prepared_response,
 )
 from app.web.ozon_product_access import calculator_product, require_working_product
+from app.web.ozon_react_redirect import redirect_ozon_to_react
 from app.web.ozon_tariff_response import commission_tariff_response, logistics_tariff_response
 
 router = APIRouter()
@@ -798,9 +799,9 @@ async def product_detail(resources: AsyncResourcesDependency, result: OzonProduc
     return OzonProductDetail(product=product)
 
 
-@router.get("/sales/unit-economics-1c/ozon", response_model=None)
+@router.get(OZON_PAGE, response_model=None)
 async def page(
-    request: Request, resources: AsyncResourcesDependency
+    request: Request, resources: AsyncResourcesDependency, current_user: CurrentUserDependency
 ) -> Response | OzonProducts | OzonProductDetail:
     if request.query_params.get("data") == "1":
         try:
@@ -810,7 +811,9 @@ async def page(
         except ValidationError as error:
             raise HTTPException(422, WebErrorCode.INVALID_PERIOD) from error
         return await products(request, query, resources)
-    return HTMLResponse(client_page("economics/ozon/dashboard.html"))
+
+    redirect = await redirect_ozon_to_react(request, resources.database, current_user.id, settings.ui_origin)
+    return redirect or HTMLResponse(client_page("economics/ozon/dashboard.html"))
 
 
 @router.post("/api/unit-economics-1c/ozon/prices/calculate", dependencies=[Depends(calculator_product)])
