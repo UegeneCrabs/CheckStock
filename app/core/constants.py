@@ -2560,6 +2560,26 @@ class UiEconomicsConstants:
 UI_ECONOMICS: Final = UiEconomicsConstants()
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class FeatureToggleDefinition:
+    key: str
+    name: str
+    description: str
+    page: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class FeatureToggleConstants:
+    key_pattern: str = r"^[a-z][a-z0-9_]{0,63}$"
+    personal_path: str = "/api/ui/feature-toggles"
+    admin_path: str = "/api/admin/feature-toggles"
+    admin_user_id: int = 1
+    definitions: tuple[FeatureToggleDefinition, ...] = ()
+
+
+FEATURE_TOGGLES: Final = FeatureToggleConstants()
+
+
 class UiAuthError(StrEnum):
     AUTH_REQUIRED = "auth_required"
     INVALID_CREDENTIALS = "invalid_credentials"
@@ -2572,6 +2592,7 @@ class WebErrorCode(StrEnum):
     SETTINGS_CONFLICT = "settings_conflict"
     FORBIDDEN = "forbidden"
     NOT_FOUND = "not_found"
+    FEATURE_TOGGLE_STORAGE_ERROR = "feature_toggle_storage_error"
     INVALID_CREDENTIAL = "invalid_credential"
     CREDENTIAL_STORAGE = "credential_storage"
     CLIENT_ID_REQUIRED = "client_id_required"

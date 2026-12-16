@@ -31,3 +31,11 @@ Zustand хранит в памяти статус сессии и данные �
 
 Таблица Ozon открывается на `/sales/unit-economics-1c/ozon`. Данные и состояния
 запросов этого раздела хранятся в отдельном Zustand store. [Контракт Ozon](../docs/ozon-web-contracts.md#страница-react).
+
+Активный пользователь с ID 1 открывает «Фичи» по адресу
+`/admin/feature-toggles`. Для использования персональных флагов на страницах
+предусмотрен `useFeatureToggle`. [Регистрация, API и проверка](../docs/feature-toggles.md).
+
+Команда `npm test` выполняет unit- и DOM-интеграционные тесты. Для сквозного
+запуска установите Chromium через `npx playwright install chromium` и выполните
+`npm run test:e2e`.

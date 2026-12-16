@@ -8,6 +8,7 @@
 - [Инструкции backend](../app/AGENT.md) и [инструкции frontend](../frontend/AGENT.md)
 - [Backend-кейсы](test-cases/backend/) и [правила их оформления](test-cases/backend/AGENT.md); [frontend-кейсы](test-cases/frontend/) и [правила их оформления](test-cases/frontend/AGENT.md)
 - [React-оболочка: локальный запуск и проверка](../frontend/README.md)
+- [Персональные фичи React: регистрация, назначения, API и проверки](feature-toggles.md)
 - [Скилл переноса интерфейса на React и разработки REST API](../.agents/skills/checkstock-react-migration/SKILL.md)
 
 - [Обязательные правила нового и изменяемого кода Ozon и затронутой общей инфраструктуры](../.agents/skills/checkstock-backend/SKILL.md#обязательные-правила-разработки-ozon)

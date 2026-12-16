@@ -78,6 +78,7 @@ from app.dto.yandex_analytics import (
 
 if TYPE_CHECKING:
     from app.analytics.yandex_sources import Sources
+    from app.dto.feature_toggles import FeatureToggleAdminSnapshot
     from app.infrastructure.database import DatabaseConnection
 
 
@@ -301,6 +302,14 @@ class HourlyPriceWriter(Protocol):
     def upsert(self, rows: list[WbHourlyPriceObservation]) -> int: ...
 
     def daily_turnover(self, store_slug: str, day: date) -> tuple[WbHourlyTurnover, ...]: ...
+
+
+class FeatureToggleRepository(Protocol):
+    async def enabled_keys(self, user_id: int) -> frozenset[str]: ...
+
+    async def admin_snapshot(self) -> FeatureToggleAdminSnapshot: ...
+
+    async def replace_enabled_users(self, key: str, user_ids: tuple[int, ...]) -> tuple[int, ...]: ...
 
 
 class IdentityRepository(Protocol):

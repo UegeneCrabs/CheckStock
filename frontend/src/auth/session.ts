@@ -15,11 +15,11 @@ interface SessionStore {
 }
 
 export const useSession = create<SessionStore>()((set, get) => {
-  let check: AbortController | undefined
+  let check: { controller: AbortController; result: Promise<void> } | undefined
 
   async function changeSession(change: () => Promise<Session>) {
     if (get().pending) return
-    check?.abort()
+    check?.controller.abort()
     check = undefined
     set({ pending: true })
     try {
@@ -29,27 +29,33 @@ export const useSession = create<SessionStore>()((set, get) => {
     }
   }
 
+  async function readSession(current: AbortController) {
+    if (get().session.status === 'unavailable') {
+      set({ session: { status: 'checking' } })
+    }
+    try {
+      const profile = await fetchSession(current.signal)
+      if (!current.signal.aborted) set({ session: { status: 'authenticated', profile } })
+    } catch (error) {
+      if (!current.signal.aborted) {
+        const status = error instanceof AuthHttpError && error.status === 401 ? 'anonymous' : 'unavailable'
+        set({ session: { status } })
+      }
+    } finally {
+      if (check?.controller === current) check = undefined
+    }
+  }
+
   return {
     session: { status: 'checking' },
     pending: false,
     async checkSession() {
-      if (check || get().pending) return
+      if (check) return check.result
+      if (get().pending) return
       const current = new AbortController()
-      check = current
-      if (get().session.status === 'unavailable') {
-        set({ session: { status: 'checking' } })
-      }
-      try {
-        const profile = await fetchSession(current.signal)
-        if (!current.signal.aborted) set({ session: { status: 'authenticated', profile } })
-      } catch (error) {
-        if (!current.signal.aborted) {
-          const status = error instanceof AuthHttpError && error.status === 401 ? 'anonymous' : 'unavailable'
-          set({ session: { status } })
-        }
-      } finally {
-        if (check === current) check = undefined
-      }
+      const result = readSession(current)
+      check = { controller: current, result }
+      return result
     },
     login: (login, password) =>
       changeSession(async () => ({ status: 'authenticated', profile: await createSession(login, password) })),
