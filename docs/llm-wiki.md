@@ -12,7 +12,7 @@ React-оболочка на TypeScript и Vite находится в `frontend/`
 
 | Задача | Сначала открыть |
 |---|---|
-| Совместное планирование и утверждение plan.md и test-cases.md, SDD/TDD | [Корневые инструкции](../AGENTS.md), [правила планирования](../.agents/skills/checkstock-task-guide/SKILL.md), [документы по именам веток](tasks/) |
+| Спецификация, проектирование кейсов и реализация в отдельных чатах, маршрут правок документации | [Корневые инструкции](../AGENTS.md), [этапы и передача задачи](../.agents/skills/checkstock-task-guide/SKILL.md#спланировать-новую-задачу), [документы по именам веток](tasks/) |
 | Разработка backend | [Инструкции backend](../app/AGENT.md) |
 | Разработка frontend | [Инструкции frontend](../frontend/AGENT.md) |
 | Краткие сценарии контрактов: условия и вход → ожидаемый выход; подробные тест-кейсы | [Единые правила тестирования](../.agents/skills/checkstock-testing/SKILL.md), [backend-кейсы и правила](test-cases/backend/AGENT.md), [frontend-кейсы и правила](test-cases/frontend/AGENT.md) |
