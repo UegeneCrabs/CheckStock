@@ -1,0 +1,38 @@
+#!/bin/sh
+set -eu
+
+# Skip deletion-only and up-to-date pushes before looking for dependencies.
+input_separators=$(printf ' \t\r')
+while IFS="$input_separators" read -r local_ref local_sha remote_ref remote_sha; do
+    case "$local_sha" in
+        *[!0]*) ;;
+        *) continue ;;
+    esac
+    if [ "$local_sha" = "$remote_sha" ]; then
+        continue
+    fi
+
+    if [ -x .venv/Scripts/python.exe ]; then
+        python=.venv/Scripts/python.exe
+    elif [ -x .venv/bin/python ]; then
+        python=.venv/bin/python
+    else
+        printf '%s\n' 'pre-push: Python environment .venv is missing. Create it and install requirements-dev.txt.' >&2
+        exit 1
+    fi
+
+    if ! command -v node >/dev/null 2>&1; then
+        printf '%s\n' 'pre-push: Node.js is required for frontend lint and client tests.' >&2
+        exit 1
+    fi
+    if ! command -v npm >/dev/null 2>&1; then
+        printf '%s\n' 'pre-push: npm is required for frontend lint.' >&2
+        exit 1
+    fi
+
+    "$python" .githooks/pre_push.py "$2" "$local_sha" "$remote_ref" "$remote_sha"
+    printf '%s\n' 'pre-push: running npm run lint in frontend.'
+    (cd frontend && npm run lint)
+    printf '%s\n' 'pre-push: running the full unittest suite, including client checks.'
+    exec "$python" -m unittest discover -s tests -v
+done
