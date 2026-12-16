@@ -3,8 +3,11 @@ import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router'
 import type { SessionProfile } from './auth/api'
 import { Login } from './auth/Login'
 import { useSession } from './auth/session'
+import { FeatureTogglesPage } from './feature-toggles/FeatureTogglesPage'
+import { useFeatureToggleRefresh } from './feature-toggles/useFeatureToggle'
 import { Header } from './layout/Header'
-import { homePath, loginPath, ozonEconomicsPath, pages, returnPath } from './pages'
+import { featureTogglesPage, homePath, loginPath, ozonEconomicsPath, pages, returnPath } from './pages'
+import type { Page } from './pages'
 
 const OzonEconomics = lazy(() => import('./ozon/OzonEconomics'))
 
@@ -48,22 +51,28 @@ function Layout({ profile }: { profile: SessionProfile }) {
   )
 }
 
+function PageContent({ page, profile }: { page: Page; profile: SessionProfile | null }) {
+  if (page.path === featureTogglesPage.path && profile) {
+    return <FeatureTogglesPage userId={profile.id} />
+  }
+  if (page.path === ozonEconomicsPath && profile) {
+    return (
+      <Suspense fallback={<span className="ui-route-skeleton" role="status" aria-label="Загружаем юнит-экономику Ozon" />}>
+        <OzonEconomics key={profile.id} userId={profile.id} />
+      </Suspense>
+    )
+  }
+  return <SectionPage title={page.label} />
+}
+
 export default function App() {
   const session = useSession((state) => state.session)
   const checkSession = useSession((state) => state.checkSession)
   const location = useLocation()
+  useFeatureToggleRefresh()
 
   useEffect(() => {
-    function checkWhenVisible() {
-      if (document.visibilityState === 'visible') void checkSession()
-    }
     void checkSession()
-    window.addEventListener('focus', checkWhenVisible)
-    document.addEventListener('visibilitychange', checkWhenVisible)
-    return () => {
-      window.removeEventListener('focus', checkWhenVisible)
-      document.removeEventListener('visibilitychange', checkWhenVisible)
-    }
   }, [checkSession])
 
   if (session.status === 'checking' || session.status === 'unavailable') {
@@ -95,11 +104,7 @@ export default function App() {
       }>
         <Route index element={<Navigate to={homePath} replace />} />
         {pages.map((page) => <Route key={page.path} path={page.path} element={
-          page.path === ozonEconomicsPath && session.status === 'authenticated'
-            ? <Suspense fallback={<span className="ui-route-skeleton" role="status" aria-label="Загружаем юнит-экономику Ozon" />}>
-              <OzonEconomics key={session.profile.id} userId={session.profile.id} />
-            </Suspense>
-            : <SectionPage title={page.label} />
+          <PageContent page={page} profile={session.status === 'authenticated' ? session.profile : null} />
         } />)}
         <Route path="*" element={<SectionPage title="Страница не найдена" description="Выберите раздел в меню." />} />
       </Route>

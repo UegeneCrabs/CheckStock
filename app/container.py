@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from app.access.security import Pbkdf2PasswordService
 from app.application.database_backup import DatabaseBackupService
 from app.application.fbo_stock import FboStockService
+from app.application.feature_toggles import FeatureToggleService
 from app.application.google_stock_test import GoogleStockTestExport
 from app.application.google_test_order_report import GoogleTestOrderReport
 from app.application.identity import IdentityService
@@ -37,10 +38,12 @@ from app.application.yandex_analytics import YandexAnalyticsService
 from app.application.yandex_price_history import YandexPriceHistoryService
 from app.config import settings
 from app.core.constants import (
+    FEATURE_TOGGLES,
     OZON_PRICE_CHANGES,
     OZON_PRICES,
     OZON_PROMOTIONS,
     TIME,
+    FeatureToggleDefinition,
     Marketplace,
     OzonPriceSource,
     OzonPromotionStatus,
@@ -72,6 +75,7 @@ from app.infrastructure.async_turnover_repository import AsyncTurnoverRepository
 from app.infrastructure.database import database_for_path
 from app.infrastructure.ephemerides_goal_repository import WeeklyGoalRepository
 from app.infrastructure.fbo_stock_repository import FboStockRepository
+from app.infrastructure.feature_toggles_repository import SqlAlchemyFeatureToggleRepository
 from app.infrastructure.google_stock_test_repository import GoogleStockTestRepository
 from app.infrastructure.google_test_order_catalog import order_catalog
 from app.infrastructure.health import DatabaseHealthService
@@ -157,6 +161,15 @@ def ozon_margin_service(resources: "AsyncResources") -> OzonMarginService:
 
 def fbo_stock_service(resources: "AsyncResources") -> FboStockService:
     return FboStockService(FboStockRepository(resources.database))
+
+
+def feature_toggle_service(
+    database: "AsyncDatabase", definitions: tuple[FeatureToggleDefinition, ...] | None = None
+) -> FeatureToggleService:
+    return FeatureToggleService(
+        SqlAlchemyFeatureToggleRepository(database),
+        FEATURE_TOGGLES.definitions if definitions is None else definitions,
+    )
 
 
 def _wb_storefront_products(nm_ids: tuple[str, ...]) -> WbStorefrontResult:

@@ -1,6 +1,7 @@
 import { Link, NavLink, useLocation } from 'react-router'
 import type { SessionProfile } from '../auth/api'
-import { adminPage, integrationsPage, isPageActive, pages, profilePage } from '../pages'
+import { canManageFeatureToggles } from '../feature-toggles/access'
+import { adminPage, featureTogglesPage, integrationsPage, isPageActive, pages, profilePage } from '../pages'
 import type { Marketplace } from '../pages'
 import { Icon } from './Icon'
 import { Navigation } from './Navigation'
@@ -42,6 +43,11 @@ export function Header({ profile, onLogout, pending }: HeaderProps) {
           <NavLink className="nav-item" to={integrationsPage.path} title="Интеграции и выгрузки" aria-label="Интеграции и выгрузки" end>
             <Icon name="integrations" /><span>{integrationsPage.label}</span>
           </NavLink>
+          {canManageFeatureToggles(profile.id) && (
+            <NavLink className="nav-item" to={featureTogglesPage.path} title={featureTogglesPage.label} end>
+              <Icon name="admin" /><span>{featureTogglesPage.label}</span>
+            </NavLink>
+          )}
         </div>
         <div className={`profile${isPageActive(profilePage, pathname) ? ' profile--active' : ''}`}>
           <NavLink className="profile-main" to={profilePage.path} aria-label="Открыть профиль пользователя" title={profile.full_name} end>

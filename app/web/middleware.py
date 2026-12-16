@@ -5,6 +5,7 @@ from fastapi import Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import ValidationError
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.datastructures import MutableHeaders
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.responses import Response
@@ -12,7 +13,15 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.access import auth
 from app.config import settings
-from app.core.constants import UI_AUTH, UI_ECONOMICS, HTTPMethod, HTTPStatus, UiAuthError
+from app.core.constants import (
+    FEATURE_TOGGLES,
+    UI_AUTH,
+    UI_ECONOMICS,
+    HTTPMethod,
+    HTTPStatus,
+    UiAuthError,
+    WebErrorCode,
+)
 from app.core.logging_config import new_request_id, request_id_context, tagged_logger
 from app.dto.identity import SessionToken
 from app.dto.ui import UiSessionError
@@ -43,7 +52,17 @@ class AuthenticationMiddleware:
             UI_ECONOMICS.comments_path,
             UI_ECONOMICS.ozon_path,
         ) or path.startswith(f"{UI_ECONOMICS.ozon_path}/")
-        if via_ui_proxy and not (ui_host and is_ui_economics):
+        toggle_roots = (FEATURE_TOGGLES.personal_path, FEATURE_TOGGLES.admin_path)
+        toggle_path = path in toggle_roots or path.startswith(
+            (f"{FEATURE_TOGGLES.personal_path}/", f"{FEATURE_TOGGLES.admin_path}/")
+        )
+        admin_prefix = f"{FEATURE_TOGGLES.admin_path}/"
+        assignment_key = path.removeprefix(admin_prefix)
+        is_ui_toggle = path in toggle_roots or (
+            path.startswith(admin_prefix) and bool(assignment_key) and "/" not in assignment_key
+        )
+        allowed_ui_path = ui_host and (is_ui_economics or is_ui_toggle)
+        if (via_ui_proxy and not allowed_ui_path) or (toggle_path and not (ui_host and is_ui_toggle)):
             await JSONResponse(
                 {"detail": UiAuthError.NOT_FOUND},
                 status_code=HTTPStatus.NOT_FOUND,
@@ -93,7 +112,7 @@ class AuthenticationMiddleware:
             request.state.user = None
             await forward()
             return
-        use_ui_session = ui_host and is_ui_economics
+        use_ui_session = allowed_ui_path
         if use_ui_session:
             if request.method not in (HTTPMethod.GET, HTTPMethod.HEAD, HTTPMethod.OPTIONS) and (
                 request.headers.getlist("origin") != [origin]
@@ -110,11 +129,21 @@ class AuthenticationMiddleware:
                 token = SessionToken(value=request.cookies.get(auth.SESSION_COOKIE, ""))
             except ValidationError:
                 token = None
-        user = (
-            await run_in_threadpool(request.app.state.container.identity.user_for_token, token)
-            if token
-            else None
-        )
+        try:
+            user = (
+                await run_in_threadpool(request.app.state.container.identity.user_for_token, token)
+                if token
+                else None
+            )
+        except (SQLAlchemyError, OSError):
+            if not is_ui_toggle:
+                raise
+            await JSONResponse(
+                {"detail": WebErrorCode.FEATURE_TOGGLE_STORAGE_ERROR},
+                status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+                headers={"Cache-Control": "no-store"},
+            )(scope, receive, send)
+            return
         request.state.user = user
         if user is None or not user.is_active:
             wants_json = (

@@ -57,6 +57,7 @@ export const agentPages: readonly Page[] = [
 
 export const adminPage = { path: '/admin', label: 'Админ' }
 export const integrationsPage = { path: '/admin/integrations', label: 'Интеграции' }
+export const featureTogglesPage = { path: '/admin/feature-toggles', label: 'Фичи' }
 export const yandexFinanceUrl = 'https://153.76.164.196'
 
 const analyticsMarketplaces = [
@@ -84,6 +85,7 @@ export const pages: readonly Page[] = [
   ...agentPages,
   adminPage,
   integrationsPage,
+  featureTogglesPage,
   profilePage,
   accessDeniedPage,
 ]
