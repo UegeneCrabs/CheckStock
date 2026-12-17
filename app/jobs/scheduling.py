@@ -51,6 +51,7 @@ class AsyncBackgroundJob(JobTiming):
     callback: Callable[[AsyncResources], Awaitable[AsyncJobResult]]
     next_delay: Callable[[], float]
     is_enabled: Callable[[AsyncResources], Awaitable[bool]] | None = None
+    startup_at: datetime | None = None
 
 
 ScheduledJob = BackgroundJob | AsyncBackgroundJob

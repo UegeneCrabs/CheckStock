@@ -151,6 +151,7 @@ def job_definitions() -> tuple[SyncJobDefinition, ...]:
         ),
         from_metadata(JOBS.ozon_orders, base),
         from_metadata(JOBS.ozon_prices, base),
+        from_metadata(JOBS.ozon_price_recovery, settings.ozon_price_recovery_enabled),
         from_metadata(JOBS.ozon_logistics, base),
         from_metadata(JOBS.ozon_storage, base),
         from_metadata(JOBS.ozon_buyout, base),

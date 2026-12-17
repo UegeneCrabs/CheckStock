@@ -1,9 +1,12 @@
 import ast
 from datetime import UTC, datetime
 
-from sqlalchemy import inspect, select
+from sqlalchemy import and_, inspect, or_, select
+from sqlalchemy.dialects.postgresql import insert as postgres_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.schema import CreateIndex
 
-from app.core.constants import OZON_PRICE_CHANGE_PENDING, DatabaseDialect
+from app.core.constants import OZON_PRICE_CHANGE_PENDING, DatabaseDialect, OzonPriceChangeState
 from app.infrastructure import daily_economics_orm as daily_economics_orm
 from app.infrastructure import economics_coverage_orm as economics_coverage_orm
 from app.infrastructure import ephemerides_orm as ephemerides_orm
@@ -171,25 +174,61 @@ def _migrate_inbound_version(database: Database) -> None:
 
 
 def _migrate_ozon_price_change_reservations(database: Database) -> None:
-    if not inspect(database.engine).has_table("ozon_promotion_entry_reservations"):
-        return
-    states = tuple(state.value for state in OZON_PRICE_CHANGE_PENDING)
-    placeholders = ", ".join("?" for _ in states)
-    lock = "FOR UPDATE OF price_change" if database.dialect_name == DatabaseDialect.POSTGRESQL else ""
-    with core.WRITE_LOCK, database.connect() as connection:
-        connection.execute(
-            f"""
-            INSERT INTO ozon_price_change_reservations (store_slug, article, operation_id)
-            SELECT price_change.store_slug, price_change.article, price_change.id
-            FROM ozon_promotion_entry_reservations AS reservation
-            JOIN ozon_price_change_operations AS price_change ON price_change.id = reservation.operation_id
-            WHERE price_change.state IN ({placeholders})
-            {lock}
-            ON CONFLICT DO NOTHING
-            """,
-            states,
+    from app.application.ozon_price_recovery import verification_deadline
+    from app.infrastructure.ozon_price_changes_repository import (
+        CURRENT,
+        JOURNAL,
+        LEGACY,
+        PROMOTIONS,
+        price_operation,
+    )
+
+    postgres = database.dialect_name == DatabaseDialect.POSTGRESQL
+    reservations = (
+        select(JOURNAL)
+        .join(LEGACY, LEGACY.c.operation_id == JOURNAL.c.id)
+        .where(
+            JOURNAL.c.state.in_(OZON_PRICE_CHANGE_PENDING),
+            LEGACY.c.store_slug == JOURNAL.c.store_slug,
+            LEGACY.c.article == JOURNAL.c.article,
+            ~select(PROMOTIONS.c.id).where(PROMOTIONS.c.id == JOURNAL.c.id).exists(),
+            ~select(CURRENT.c.operation_id)
+            .where(
+                or_(
+                    CURRENT.c.operation_id == JOURNAL.c.id,
+                    and_(
+                        CURRENT.c.store_slug == JOURNAL.c.store_slug, CURRENT.c.article == JOURNAL.c.article
+                    ),
+                )
+            )
+            .exists(),
         )
-        connection.commit()
+        .with_for_update(of=(LEGACY, JOURNAL))
+    )
+    with core.WRITE_LOCK, database.engine.begin() as connection:
+        if not postgres:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        connection.execute(CreateIndex(ozon_price_changes_orm.RECOVERY_INDEX, if_not_exists=True))
+        for row in connection.execute(reservations).mappings():
+            try:
+                operation = price_operation(row)
+                deadline = verification_deadline(operation)
+            except (ValueError, OverflowError):
+                continue
+            if deadline is None:
+                if operation.state != OzonPriceChangeState.CHECKING:
+                    continue
+                deadline = operation.expires_at
+            if deadline <= datetime.now(UTC):
+                continue
+            statement = postgres_insert(CURRENT) if postgres else sqlite_insert(CURRENT)
+            connection.execute(
+                statement.values(
+                    store_slug=operation.request.store,
+                    article=operation.request.article,
+                    operation_id=str(operation.id),
+                ).on_conflict_do_nothing()
+            )
 
 
 def _migrate_ozon_funnel_metrics(database: Database) -> None:

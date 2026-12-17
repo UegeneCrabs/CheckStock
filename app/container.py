@@ -375,15 +375,15 @@ def ozon_price_change_service(resources: "AsyncResources", store: str) -> OzonPr
     from app.economics.ozon_price_changes import observations, price_values
 
     @asynccontextmanager
-    async def lock(article: str) -> AsyncIterator[None]:
+    async def lock(article: str, *, prefix: str = OZON_PRICE_CHANGES.lock_prefix) -> AsyncIterator[None]:
         try:
-            async with hold(OZON_PRICE_CHANGES.lock_prefix + store + ":" + article, resources.database):
+            async with hold(prefix + store + ":" + article, resources.database):
                 yield
         except SyncJobBusyError:
             raise OzonPriceChangeBusyError() from None
 
     async def refresh(evidence: OzonPriceChangeEvidence) -> PriceValues:
-        async with hold(OZON_PRICES.lock_prefix + store, resources.database, wait=True):
+        async with hold(OZON_PRICES.lock_prefix + store, resources.database):
             await resources.prices.close_days(store, evidence.received_at)
             await resources.prices.save(store, observations(evidence))
             await resources.commissions.save(
@@ -393,11 +393,12 @@ def ozon_price_change_service(resources: "AsyncResources", store: str) -> OzonPr
 
     return OzonPriceChangeService(
         OzonPriceChangeRepository(resources.database),
-        AsyncPriceChangeClient(resources.http, get_order_credentials(store)),
-        ozon_promotions_service(resources, store),
+        lambda: AsyncPriceChangeClient(resources.http, get_order_credentials(store)),
+        lambda: ozon_promotions_service(resources, store),
         lock,
         refresh,
         lambda: datetime.now(UTC),
+        promotion_lock=partial(lock, prefix=OZON_PROMOTIONS.entry_lock_prefix),
     )
 
 

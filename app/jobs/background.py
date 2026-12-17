@@ -34,6 +34,7 @@ from app.jobs import (
     google_weeks,
     inbound_schedule,
     ozon,
+    ozon_price_recovery,
     wb_ephemerides,
     wb_transit,
     yandex_analytics,
@@ -671,7 +672,7 @@ def _yandex_price_jobs() -> tuple[BackgroundJob, ...]:
 def scheduled_jobs(catalog_ready: asyncio.Event) -> tuple[ScheduledJob, ...]:
     jobs = _jobs(catalog_ready) if settings.background_sync_enabled else ()
     jobs += _yandex_price_jobs()
-    jobs += (database_backup.job(), _session_cleanup_job())
+    jobs += (database_backup.job(), _session_cleanup_job(), ozon_price_recovery.job())
     if settings.google_stock_test_enabled:
         jobs += (google_stock_test.job(),)
     if not settings.background_sync_enabled and settings.funnel_orders_sync_enabled:

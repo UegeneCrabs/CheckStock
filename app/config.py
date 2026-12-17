@@ -405,6 +405,28 @@ class Settings(BaseModel):
     ozon_promotions_cache_seconds: int = Field(default=300, ge=0)
     ozon_promotions_timeout_seconds: int = Field(default=60, ge=1)
     ozon_promotion_entry_preview_seconds: int = Field(default=180, ge=10)
+    ozon_price_change_deadline_seconds: int = Field(default=900, ge=1)
+    ozon_price_recovery_enabled: bool = Field(
+        default_factory=lambda: _env_bool("CHECKSTOCK_OZON_PRICE_RECOVERY_ENABLED", True)
+    )
+    ozon_price_recovery_interval_seconds: int = Field(default=30, ge=1, le=30)
+    ozon_price_recovery_read_seconds: int = Field(default=60, ge=60)
+    ozon_price_recovery_batch_size: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_PRICE_RECOVERY_BATCH_SIZE", 100, minimum=1), ge=1
+    )
+    ozon_price_recovery_concurrency: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_PRICE_RECOVERY_CONCURRENCY", 4, minimum=1), ge=1
+    )
+    ozon_price_recovery_budget_seconds: int = Field(
+        default_factory=lambda: _env_int(
+            "CHECKSTOCK_OZON_PRICE_RECOVERY_BUDGET_SECONDS", 15, minimum=1, maximum=25
+        ),
+        ge=1,
+        le=25,
+    )
+    ozon_price_recovery_timeout_seconds: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_PRICE_RECOVERY_TIMEOUT_SECONDS", 5, minimum=1), ge=1
+    )
     ozon_price_change_preview_seconds: int = Field(default=180, ge=10)
     ozon_price_change_verify_attempts: int = Field(default=3, ge=1, le=10)
     ozon_minimum_verify_attempts: int = Field(

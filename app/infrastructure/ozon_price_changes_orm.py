@@ -3,10 +3,13 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.orm import OrmBase
 
+RECOVERY_INDEX = Index("idx_ozon_price_change_recovery", "state", "id")
+
 
 class OzonPriceChangeRecord(OrmBase):
     __tablename__ = "ozon_price_change_operations"
     __table_args__ = (
+        RECOVERY_INDEX,
         Index("idx_ozon_price_change_history", "store_slug", "article", "user_id", "created_at"),
         Index("idx_ozon_price_change_rate", "store_slug", "article", "sent_at"),
     )

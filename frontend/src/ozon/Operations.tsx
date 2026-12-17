@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Amount, Identity, Operation } from './api'
-import { productUrl, url, write } from './api'
+import type { Amount, Identity, Operation, OperationHistory, PriceField } from './api'
+import { ApiError, productKey, productUrl, url, write } from './api'
 import { priceLabels } from './calculation'
-import type { PriceField } from './api'
 import { invalidateMetrics, useResource } from './store'
 import { Failure, Shimmer } from './ui'
 import { format, formatTime } from './format'
 
 const pendingStates = ['checking', 'sending', 'verifying']
 const stateLabels: Record<string, string> = {
+  closed_unconfirmed: 'Результат не подтверждён. Блокировка снята. Сверьте цену в Ozon перед новой отправкой.',
   partial: 'Минимум изменён. Проверьте цену и подтвердите отдельную отправку.',
   prepared: 'Готово к подтверждению', blocked: 'Операция недоступна', checking: 'Проверяем', sending: 'Отправляем',
   verifying: 'Проверяем результат в Ozon', uncertain: 'Результат требует проверки', succeeded: 'Выполнено',
@@ -24,11 +24,37 @@ const issueLabels: Record<string, string> = {
   write_uncertain: 'Проверьте фактический результат в Ozon.', verify_failed: 'Фактический результат пока не подтверждён.',
 }
 
-export function Operations({endpoint, product, draft, label, enabled, onApplied}: {
+const busyMessage = 'Для товара уже выполняется изменение цены. Проверьте журнал изменений.'
+const checkableStates = [...pendingStates, 'uncertain']
+const pollMs = 2500
+const maxPricePolls = 12
+const legacyDeadlineMs = 15 * 60 * 1000
+
+function priceDeadline(item: Operation) {
+  if (item.verification_deadline_at) return Date.parse(item.verification_deadline_at)
+  if (item.state === 'checking') return Date.parse(item.expires_at ?? '')
+  const sent = [item.sent_at, item.price_sent_at].map((at) => Date.parse(at ?? '')).filter(Number.isFinite)
+  return sent.length ? Math.min(...sent) + legacyDeadlineMs : NaN
+}
+
+function priceDelay(remaining: number, attempts: number, failed: boolean) {
+  if (failed || attempts >= maxPricePolls) return remaining
+  return Number.isFinite(remaining) ? Math.min(pollMs, remaining) : pollMs
+}
+
+interface OperationsProps {
   endpoint: string; product: Identity; draft: object | null; label: string; enabled: boolean; onApplied: () => void
-}) {
-  const slot = endpoint.endsWith('/entry') ? 'entry-operations' : 'price-operations'
-  const history = useResource<{items: Operation[]}>(slot, enabled ? productUrl(endpoint, product) : null)
+}
+
+export function Operations(props: OperationsProps) {
+  return <OperationPanel key={props.endpoint.endsWith('/prices') ? productKey(props.product) : 'entry'} {...props} />
+}
+
+function OperationPanel({endpoint, product, draft, label, enabled, onApplied}: OperationsProps) {
+  const price = endpoint.endsWith('/prices')
+  const slot = price ? 'price-operations' : 'entry-operations'
+  const history = useResource<OperationHistory>(slot, enabled ? productUrl(endpoint, product) : null, 0, price)
+  const inProgress = price ? history.data?.price_change_in_progress : undefined
   const [selection, setSelection] = useState<Operation | null>(null)
   const [preparedDraft, setPreparedDraft] = useState('')
   const [error, setError] = useState<Error | null>(null)
@@ -36,7 +62,8 @@ export function Operations({endpoint, product, draft, label, enabled, onApplied}
   const lock = useRef(false)
   const draftKey = draft ? JSON.stringify(draft) : ''
   const historyItems = history.data?.items ?? []
-  const operation = selection ?? historyItems.find((item) => [...pendingStates, 'uncertain'].includes(item.state)) ?? historyItems[0]
+  const active = inProgress === false ? undefined : historyItems.find((item) => checkableStates.includes(item.state))
+  const operation = selection ?? active ?? historyItems[0]
   const operationId = operation?.id
   const observed = operationId ? history.data?.items.find((item) => item.id === operationId) : undefined
   const current = selection && observed && observed.updated_at > selection.updated_at ? observed : operation
@@ -45,11 +72,25 @@ export function Operations({endpoint, product, draft, label, enabled, onApplied}
   const resultCallback = useRef(onApplied)
   useEffect(() => {resultCallback.current = onApplied}, [onApplied])
 
+  const monitored = price && active && active.id !== current?.id ? active : current
+  const monitorId = monitored?.id
+  const monitorState = monitored?.state
+  const deadline = price && monitored ? priceDeadline(monitored) : NaN
+  const polling = useRef({id: '', attempts: 0})
   useEffect(() => {
-    if (!operationId || !currentState || !pendingStates.includes(currentState) || history.error) return
-    const timer = window.setTimeout(() => void retry(), 2500)
+    if (!monitorId || !monitorState) return
+    if (price) {
+      if (history.loading || inProgress === false || !checkableStates.includes(monitorState)) return
+    } else if (history.error || !pendingStates.includes(monitorState)) return
+    if (polling.current.id !== monitorId) polling.current = {id: monitorId, attempts: 0}
+    const delay = price ? priceDelay(deadline - Date.now(), polling.current.attempts, !!history.error) : pollMs
+    if (!(delay > 0)) return
+    const timer = window.setTimeout(() => {
+      polling.current.attempts++
+      void retry()
+    }, delay)
     return () => window.clearTimeout(timer)
-  }, [operationId, currentState, history.data, history.error, retry])
+  }, [monitorId, monitorState, price, deadline, inProgress, history.data, history.error, history.loading, retry])
 
   const transition = useRef<{id: string | undefined; state: string | undefined} | null>(null)
   useEffect(() => {
@@ -64,7 +105,8 @@ export function Operations({endpoint, product, draft, label, enabled, onApplied}
   async function run(action: 'preview' | 'confirm' | 'check') {
     if (lock.current) return
     if (action === 'preview' ? !draft : !current) return
-    if (action === 'confirm' && preparedDraft !== draftKey) return
+    if (action === 'confirm' && (preparedDraft !== draftKey || (price && inProgress))) return
+    if (price && action !== 'check') setPreparedDraft('')
     lock.current = true
     setBusy(true)
     setError(null)
@@ -77,8 +119,10 @@ export function Operations({endpoint, product, draft, label, enabled, onApplied}
       if (action === 'preview') setPreparedDraft(draftKey)
       void history.retry()
     } catch (error) {
-      setError(error as Error)
-      if (action !== 'preview') void history.retry()
+      const conflict = price && error instanceof ApiError && error.status === 409
+      const occupied = conflict && ['settings_conflict', 'ozon_price_change_in_progress'].includes(error.code)
+      setError(occupied ? new Error(busyMessage) : error as Error)
+      if (conflict || action !== 'preview') void history.retry()
     } finally {
       lock.current = false
       setBusy(false)
@@ -86,15 +130,19 @@ export function Operations({endpoint, product, draft, label, enabled, onApplied}
   }
 
   return <div className="ozon-operation">
-    {draft && <button type="button" className="ue1c-primary-button" disabled={busy || pendingStates.includes(currentState ?? '') || currentState === 'uncertain'}
+    {draft && <button type="button" className="ue1c-primary-button" disabled={busy || (!price && checkableStates.includes(currentState ?? ''))}
       onClick={() => void run('preview')}>{label}</button>}
     {(busy || (history.loading && !history.data)) && <Shimmer label="Получаем состояние операции" />}
+    {inProgress && error?.message !== busyMessage && <p role="status">{busyMessage}</p>}
     {error && <Failure error={error} />}
     {history.error && <Failure error={history.error} retry={history.retry} />}
     {current && <div className="ozon-preview">
       <strong>{stateLabels[current.state] ?? current.state}</strong>
       {current.reason && <p>{current.reason}</p>}
-      {current.issue && <p>{issueLabels[current.issue] ?? current.issue}</p>}
+      {price && current.minimum_verified_at && <p>Минимум подтверждён · {format(current.plan?.min_price, ' ₽')}</p>}
+      {current.issue && (!price || current.state !== 'closed_unconfirmed') && <p>
+        {price && current.issue === 'interrupted' ? 'Проверка прервана. Получите новый предпросмотр.' : issueLabels[current.issue] ?? current.issue}
+      </p>}
       {current.price && <p>Цена акции · {format(current.price.amount)} {current.price.currency}</p>}
       {current.current_price && <p>Текущая цена · {format(current.current_price.amount, ' ₽')}</p>}
       {current.calculation && <OperationResult result={current.calculation.result} />}
@@ -112,10 +160,10 @@ export function Operations({endpoint, product, draft, label, enabled, onApplied}
           </tr>)}</tbody></table>}
         {current.plan.impacts.length > 0 && <ul>{current.plan.impacts.map((impact) => <li key={impact.action_id}>
           {impact.title} · {impact.expected_participation === null ? 'Участие не определено' : impact.expected_participation ? 'Участие ожидается' : 'Участие не ожидается'}</li>)}</ul>}</>}
-      {current.state === 'prepared' && draft && preparedDraft === draftKey && <button type="button" className="ue1c-primary-button"
+      {current.state === 'prepared' && !inProgress && draft && preparedDraft === draftKey && <button type="button" className="ue1c-primary-button"
         disabled={busy} onClick={() => void run('confirm')}>Подтвердить отправку в Ozon</button>}
       {current.state === 'prepared' && preparedDraft !== draftKey && <p>Параметры изменились. Получите новый предпросмотр.</p>}
-      {[...pendingStates, 'uncertain'].includes(current.state) && <button type="button" className="ue1c-ghost-button"
+      {checkableStates.includes(current.state) && <button type="button" className="ue1c-ghost-button"
         disabled={busy} onClick={() => void run('check')}>Проверить состояние</button>}
     </div>}
     {!!history.data?.items.length && <details><summary>История операций</summary>

@@ -6,8 +6,16 @@ from fastapi import APIRouter, HTTPException, Query, Request
 
 from app.access.economics_preview import require_preview
 from app.access.resources import accessible_stores
+from app.application.ozon_price_changes import OzonPriceChangeService
 from app.container import ozon_price_change_service
-from app.core.constants import OZON_PRICE_CHANGES, HTTPStatus, Marketplace, OzonPriceChangeIssue, WebErrorCode
+from app.core.constants import (
+    OZON_PRICE_CHANGES,
+    HTTPStatus,
+    Marketplace,
+    OzonPriceChangeIssue,
+    OzonPriceChangeState,
+    WebErrorCode,
+)
 from app.dto.ozon_price_changes import (
     OzonPriceChangeBusyError,
     OzonPriceChangeConfirm,
@@ -48,6 +56,8 @@ async def preview(
             request.state.user.id,
             request.state.user.full_name,
         )
+    except OzonPriceChangeBusyError:
+        raise HTTPException(HTTPStatus.CONFLICT, WebErrorCode.OZON_PRICE_CHANGE_IN_PROGRESS) from None
     except OzonCredentialsNotFoundError:
         raise HTTPException(HTTPStatus.BAD_GATEWAY, OzonPriceChangeIssue.ACCESS_DENIED) from None
 
@@ -75,14 +85,13 @@ async def history(
     resources: AsyncResourcesDependency,
 ) -> OzonPriceChangeHistory:
     authorize(request, query.store)
-    operations = await OzonPriceChangeRepository(resources.database).history(
-        query.store,
-        query.article,
-        request.state.user.id,
+    repository = OzonPriceChangeRepository(resources.database)
+    operations = await repository.history(query.store, query.article, request.state.user.id)
+    reservation = await repository.reservation(query.store, query.article)
+    return OzonPriceChangeHistory(
+        items=tuple(OzonPriceChangeService.view(item) for item in operations),
+        price_change_in_progress=bool(reservation.owner or reservation.conflict),
     )
-    from app.application.ozon_price_changes import OzonPriceChangeService
-
-    return OzonPriceChangeHistory(items=tuple(OzonPriceChangeService.view(item) for item in operations))
 
 
 @router.post("/{operation_id}/confirm")
@@ -98,17 +107,21 @@ async def confirm(
         service = ozon_price_change_service(resources, store)
         operation = await service.owned(operation_id, request.state.user.id, store)
         require_json_write_response(request)
-        await require_working_product(resources, store, operation.request.article)
+        if operation.state == OzonPriceChangeState.PREPARED:
+            await require_working_product(resources, store, operation.request.article)
         result = await service.begin(operation)
         if result.start:
-            resources.spawn(
-                service.execute(operation_id), name=OZON_PRICE_CHANGES.api + "/" + str(operation_id)
-            )
+            execution = service.execute(operation_id)
+            try:
+                resources.spawn(execution, name=OZON_PRICE_CHANGES.api + "/" + str(operation_id))
+            except RuntimeError:
+                execution.close()
+                return await service.launch_failed(operation_id)
         return result.view
     except LookupError:
         raise HTTPException(HTTPStatus.NOT_FOUND, WebErrorCode.NOT_FOUND) from None
     except OzonPriceChangeBusyError:
-        raise HTTPException(HTTPStatus.CONFLICT, WebErrorCode.SETTINGS_CONFLICT) from None
+        raise HTTPException(HTTPStatus.CONFLICT, WebErrorCode.OZON_PRICE_CHANGE_IN_PROGRESS) from None
     except OzonCredentialsNotFoundError:
         raise HTTPException(HTTPStatus.BAD_GATEWAY, OzonPriceChangeIssue.ACCESS_DENIED) from None
 

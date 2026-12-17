@@ -99,11 +99,29 @@ WB и Яндекс сохраняют существующие загрузчи�
 | `POST /api/unit-economics-1c/ozon/promotions/table` | `store`, `article` и пакет сценариев акций. Ответ содержит лимит, допустимость, бустинг и финансовый результат. При переданном `items[].price` строка рассчитывается по введённой цене. По умолчанию финансовый результат рассчитывается при лимите. |
 | `POST /api/unit-economics-1c/ozon/prices/calculate` | `OzonPriceCalculationRequest` → `OzonPriceCalculation`: связанные цены, проценты СПП/кошелька и комиссия без сохранения |
 | `GET /api/unit-economics-1c/ozon/prices/limits` | Актуальные цена без акций, минимум и валюта по `store` и `article`. [Подготовка, подтверждение и проверка двух шагов](ozon-prices.md#компактное-подтверждение-цены) |
+| `GET /api/unit-economics-1c/ozon/prices` | По `store` и `article` возвращает до десяти собственных операций в `items` и общий флаг `price_change_in_progress`. Автор, UUID, цена и сроки чужих операций скрыты. |
+| `POST /api/unit-economics-1c/ozon/prices/preview` | Свежие цены, ограничения и акции для нового плана. При занятости 409 с `detail=ozon_price_change_in_progress`. |
+| `POST /api/unit-economics-1c/ozon/prices/{id}/confirm?store=...` | Только явное `{"confirmed":true}` для своей операции. Повтор принятого UUID не запускает ещё одну отправку. |
+| `POST /api/unit-economics-1c/ozon/prices/{id}/check?store=...` | Сверка своей операции без импорта. [Срок и закрытие](ozon-prices.md#восстановление-изменений-цен) определяет сервер. |
 | `POST /api/unit-economics-1c/ozon/commission/calculate` | `OzonCommissionRequest` → `OzonCommissionCalculation`: пересчёт комиссии расширенного калькулятора без сохранения |
 | `POST /api/unit-economics-1c/ozon/logistics/calculate` | `LogisticsScenario` → `LogisticsCalculation`: локальный сценарий логистики FBO без сохранения |
 | `GET /api/unit-economics-1c/ozon/logistics/tariffs` | `LogisticsTariffOptions`: кластеры, источник, срок и доступность тарифов для сценария объёма |
 
-DTO находятся в `app/dto/{integrations,ui,ozon_economics}.py`. В общем ответе
+Оба интерфейса обновляют личную историю при открытии и после 409. Для цен
+распознаётся и прежний код занятости `settings_conflict`. Ответ о нулевом
+остатке показывается отдельно. Старый `uncertain` без резерва не запрещает
+новый предпросмотр. Состояние `closed_unconfirmed` означает «Результат не подтверждён.
+Блокировка снята. Сверьте цену в Ozon перед новой отправкой». Подтверждённый
+минимум показывается отдельно от результата второго шага.
+
+Опрос ограничен 12 обычными попытками и завершающим запросом к сроку
+`verification_deadline_at` либо `expires_at` для `checking`. Основной JS использует
+`/check` с паузой 3–10 секунд и прекращает регулярные проверки после трёх ошибок
+подряд. React обновляет историю GET каждые 2,5 секунды до первой ошибки или
+лимита. Ручная проверка и свежий предпросмотр доступны при остановленном worker.
+Ни таймер, ни смена карточки не подтверждают план.
+
+DTO находятся в `app/dto/{integrations,ui,ozon_economics,ozon_price_changes}.py`. В общем ответе
 состояний новые DTO Ozon соседствуют с прежними состояниями остальных задач;
 контракты истории, запуска и настроек в таблице относятся к задачам из `app/jobs/ozon.py`.
 `ozon_reputation_sync` временно удалена из каталога и расписания. Общие API

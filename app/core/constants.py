@@ -1167,7 +1167,16 @@ class OzonPriceChangesConfig:
 OZON_PRICE_CHANGES: Final = OzonPriceChangesConfig()
 
 
+class PriceConflict(StrEnum):
+    PAIR = "pair_mismatch"
+    OWNERS = "owner_conflict"
+    JOURNALS = "journal_conflict"
+    MISSING = "missing_operation"
+    PAYLOAD = "invalid_payload"
+
+
 class OzonPriceChangeState(StrEnum):
+    CLOSED_UNCONFIRMED = "closed_unconfirmed"
     PARTIAL = "partial"
     PREPARED = "prepared"
     BLOCKED = "blocked"
@@ -1184,6 +1193,7 @@ class OzonPriceChangeState(StrEnum):
 
 
 class OzonPriceChangeIssue(StrEnum):
+    VERIFICATION_TIMEOUT = "verification_timeout"
     MINIMUM_FIRST = "minimum_first"
     INCOMPLETE = "incomplete"
     PRICE_UNAVAILABLE = "price_unavailable"
@@ -2098,6 +2108,15 @@ class JobCatalog:
         marketplaces=(Marketplace.OZON,),
         manual_run=True,
     )
+    ozon_price_recovery: SyncJobMetadata = SyncJobMetadata(
+        name="ozon_price_recovery",
+        title="Проверка изменений цен Ozon",
+        description="Сверяет незавершённые отправки и освобождает товары после истечения срока проверки.",
+        schedule="При запуске и каждые 30 сек.",
+        scope=JobScope.GLOBAL,
+        marketplaces=(Marketplace.OZON,),
+        manual_run=False,
+    )
     ozon_prices: SyncJobMetadata = SyncJobMetadata(
         name="ozon_prices_sync",
         title="Цены Ozon",
@@ -2604,6 +2623,7 @@ class UiAuthError(StrEnum):
 
 
 class WebErrorCode(StrEnum):
+    OZON_PRICE_CHANGE_IN_PROGRESS = "ozon_price_change_in_progress"
     SETTINGS_CONFLICT = "settings_conflict"
     FORBIDDEN = "forbidden"
     NOT_FOUND = "not_found"
@@ -2970,6 +2990,9 @@ JOB_SCHEDULE_RULES: Final = (
     JobScheduleRule(name=JOBS.yandex_economics.name, seconds=3_600),
     JobScheduleRule(name=JOBS.yandex_reputation.name, yandex_source=YandexSyncSource.REPUTATION),
     JobScheduleRule(name=JOBS.ozon_orders.name, seconds=OZON_ORDERS.interval_seconds),
+    JobScheduleRule(
+        name=JOBS.ozon_price_recovery.name, interval_setting="ozon_price_recovery_interval_seconds"
+    ),
     JobScheduleRule(name=JOBS.ozon_prices.name, seconds=OZON_PRICES.interval_seconds),
     JobScheduleRule(name=JOBS.ozon_buyout.name, seconds=OZON_CABINET.interval_seconds),
     JobScheduleRule(name=JOBS.ozon_margin.name, seconds=OZON_MARGIN.interval_seconds),

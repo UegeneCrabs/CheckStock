@@ -64,14 +64,18 @@ export async function refreshAttachedResource(slot: string, reportVersion: strin
   }
 }
 
-export function useResource<T>(slot: string, path: string | null, revision = 0) {
+export function useResource<T>(slot: string, path: string | null, revision = 0, fresh = false) {
   const resource = useOzon((state) => state.resources[slot]) as Resource<T> | undefined
-  const retry = useCallback(() => path && attached.get(slot)?.path === path ? load(slot, path, true) : undefined, [slot, path])
+  const retry = useCallback(() => {
+    if (!path || attached.get(slot)?.path !== path) return
+    if (fresh) cancelResource(slot)
+    return load(slot, path, true)
+  }, [slot, path, fresh])
   useEffect(() => {
     if (!path) return
     const owner = Symbol(slot)
     attached.set(slot, {owner, path})
-    void load(slot, path)
+    void load(slot, path, fresh)
     return () => {
       queueMicrotask(() => {
         if (attached.get(slot)?.owner !== owner) return
@@ -79,7 +83,7 @@ export function useResource<T>(slot: string, path: string | null, revision = 0) 
         cancelResource(slot)
       })
     }
-  }, [slot, path, revision])
+  }, [slot, path, revision, fresh])
   const current = resource?.path === path ? resource : undefined
   return {
     data: current?.data,

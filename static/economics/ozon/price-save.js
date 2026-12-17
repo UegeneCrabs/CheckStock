@@ -1,8 +1,10 @@
 window.OzonPriceSaveUI = (() => {
     'use strict';
     const sessions = new WeakMap();
-    const running = new Set();
+    const busyMessage = 'Для товара уже выполняется изменение цены. Проверьте журнал изменений.';
     const base = '/api/unit-economics-1c/ozon/prices';
+    const maxChecks = 12, maxFailures = 3, maxCheckWait = 10000;
+    const legacyDeadlineMs = 15 * 60 * 1000;
     const pending = new Set(['checking', 'sending', 'verifying', 'uncertain']);
     const states = {
         prepared: 'Цена готова к отправке.', blocked: 'Отправка недоступна.',
@@ -11,9 +13,11 @@ window.OzonPriceSaveUI = (() => {
         succeeded: 'Цена подтверждена Ozon.', rejected: 'Ozon отклонил изменение.',
         changed: 'Условия изменились. Рассчитайте цену заново.', expired: 'Срок подтверждения истёк.',
         unchanged: 'Такая предельная цена уже установлена.', failed: 'Цена не отправлена.',
+        closed_unconfirmed: 'Результат не подтверждён. Блокировка снята. Сверьте цену в Ozon перед новой отправкой.',
         partial: 'Минимум изменён. Изменение цены с акцией не завершено.',
     };
     const issues = {
+        ozon_price_change_in_progress: busyMessage, settings_conflict: busyMessage,
         incomplete: 'Не удалось полностью проверить акции товара.',
         price_unavailable: 'Недостаточно данных для расчёта предельной цены. Попробуйте ввести её напрямую.',
         currency: 'Сохранение доступно для цен в рублях.',
@@ -53,6 +57,7 @@ window.OzonPriceSaveUI = (() => {
     function clear(root) {
         const session = sessions.get(root);
         if (!session) return;
+        stopWatching(session);
         session.controller.abort();
         session.limitsRequest?.abort();
         root.removeEventListener('ozon-prices-pending', session.changed);
@@ -67,10 +72,11 @@ window.OzonPriceSaveUI = (() => {
         if (!save) return;
         const snapshot = window.OzonPricesUI.snapshot(root);
         const amount = Number(snapshot?.values.base_price ?? (session.minimumEdited ? session.limits?.price : null));
-        save.disabled = !session.canEdit || running.has(session.product.id) ||
+        const busy = Boolean(session.confirming || session.sending);
+        save.disabled = !session.canEdit || busy ||
             snapshot?.productId !== session.product.id || !Number.isFinite(amount) || Math.round(amount) <= 0 ||
             (session.minimumEdited && !validMinimum(session));
-        save.setAttribute('aria-busy', String(running.has(session.product.id)));
+        save.setAttribute('aria-busy', String(busy));
         const command = root.querySelector('.ozon-action-menu button');
         if (command) command.disabled = save.disabled;
     }
@@ -146,9 +152,10 @@ window.OzonPriceSaveUI = (() => {
     }
     function render(root, product, options) {
         let session = sessions.get(root);
-        if (session?.product.id !== product.id) {
+        if (session?.product.id !== product.id || session.product.store_slug !== product.store_slug ||
+            session.product.article !== product.article) {
             clear(root);
-            session = { product, ...options, controller: new AbortController(), operations: new Map() };
+            session = { product, ...options, controller: new AbortController(), operations: new Map(), revision: 0 };
             sessions.set(root, session);
             bindLimits(root, session);
             session.changed = () => updateButton(root, session);
@@ -162,6 +169,7 @@ window.OzonPriceSaveUI = (() => {
             session.historyContent = history.querySelector('.ozon-price-save-history-content');
             toggle.onclick = () => {
                 history.hidden = !history.hidden;
+                if (!history.hidden) loadHistory(root, session);
                 toggle.setAttribute('aria-expanded', String(!history.hidden));
             };
             history.onkeydown = event => {
@@ -189,10 +197,12 @@ window.OzonPriceSaveUI = (() => {
             if (error.name === 'AbortError') throw error;
             throw new Error('Ответ сервера не получен. Обновите журнал и проверьте результат операции.');
         }
-        if (!response.ok || response.redirected) throw new Error(
-            issues[result?.detail] || (response.status === 409 ? 'Для товара уже выполняется изменение цены. Проверьте журнал изменений.' :
-            response.status === 403 ? 'Нет доступа к кабинету.' : response.status === 422 ? 'Проверьте положительную цену с точностью до копейки.' :
-            'Не удалось выполнить запрос. Обновите журнал операции.'));
+        if (!response.ok || response.redirected) {
+            const message = issues[result?.detail] || (response.status === 403 ? 'Нет доступа к кабинету.' :
+                response.status === 422 ? 'Проверьте положительную цену с точностью до копейки.' :
+                'Не удалось выполнить запрос. Обновите журнал операции.');
+            throw Object.assign(new Error(message), { status: response.status });
+        }
         return result;
     }
     function path(operation, suffix) {
@@ -202,6 +212,7 @@ window.OzonPriceSaveUI = (() => {
         if (!active(root, session)) return;
         const previous = session.operations.get(operation.id);
         if (previous && Date.parse(previous.updated_at) > Date.parse(operation.updated_at)) return;
+        session.revision++;
         session.operations.set(operation.id, operation);
         historyRows(root, session);
         const box = session.dialog;
@@ -209,17 +220,20 @@ window.OzonPriceSaveUI = (() => {
     }
     function historyRows(root, session) {
         session.historyContent.replaceChildren(button('Обновить журнал', () => loadHistory(root, session)));
+        if (session.inProgress) session.historyContent.append(node('p', busyMessage, 'ozon-promotions-note'));
+        const priority = item => Number(session.inProgress !== false && pending.has(item.state));
         const operations = [...session.operations.values()].sort((a, b) =>
-            Number(pending.has(b.state)) - Number(pending.has(a.state)) || b.created_at.localeCompare(a.created_at)).slice(0, 10);
+            priority(b) - priority(a) || b.created_at.localeCompare(a.created_at)).slice(0, 10);
         if (!operations.length) session.historyContent.append(node('p', 'Операций пока нет.', 'ozon-promotions-note'));
         operations.forEach(operation => {
             const row = node('div', undefined, 'ozon-price-save-history-row');
             const information = node('div', undefined, 'ozon-price-save-history-info');
-            information.append(node('span', dates.format(new Date(operation.sent_at || operation.created_at)) + ' · ' +
+            information.append(node('span', dates.format(new Date(operation.sent_at || operation.price_sent_at || operation.created_at)) + ' · ' +
                 (operation.user_name || 'Автор не указан'), 'ozon-price-save-history-meta'),
-                node('strong', submission(operation), operation.sent_at ? '' : 'ozon-price-save-history-unsent'));
+                node('strong', submission(operation), operation.sent_at || operation.price_sent_at ? '' : 'ozon-price-save-history-unsent'));
             row.append(information,
-                button(states[operation.state] || operation.state, () => show(root, session, operation)));
+                button(operation.minimum_verified_at && operation.state === 'succeeded' && !operation.price_sent_at ?
+                    outcome(operation) : states[operation.state] || operation.state, () => show(root, session, operation)));
             session.historyContent.append(row);
         });
     }
@@ -229,20 +243,30 @@ window.OzonPriceSaveUI = (() => {
         if (operation.plan?.previous_min_price != null && Number(operation.plan.min_price) !== Number(operation.plan.previous_min_price) && operation.sent_at && !operation.price_sent_at) {
             return (operation.minimum_verified_at ? 'Минимум подтверждён: ' : 'Отправлен минимум: ') + money(operation.plan.min_price, currency);
         }
-        if (!operation.sent_at) return amount == null ? 'Не отправлено' : 'Не отправлено · Цена к отправке: ' + money(amount, currency);
+        if (operation.minimum_verified_at && operation.price_sent_at) {
+            return 'Минимум подтверждён: ' + money(operation.plan?.min_price, currency) +
+                ' · ' + (operation.state === 'succeeded' ? 'Цена подтверждена: ' : 'Попытка отправки цены: ') + money(amount, currency);
+        }
+        if (!operation.sent_at && !operation.price_sent_at) return amount == null ? 'Не отправлено' : 'Не отправлено · Цена к отправке: ' + money(amount, currency);
         return (operation.state === 'succeeded' ? 'Отправлено в Ozon: ' : 'Попытка отправки в Ozon: ') + money(amount, currency);
     }
     async function loadHistory(root, session) {
+        const revision = ++session.revision;
         try {
             const query = new URLSearchParams({ store: session.product.store_slug, article: session.product.article });
             const result = await request(base + '?' + query, undefined, session.controller.signal);
-            if (!active(root, session)) return;
-            result.items.forEach(item => remember(root, session, item));
+            if (!active(root, session) || revision !== session.revision) return;
+            session.inProgress = result.price_change_in_progress;
+            session.operations = new Map(result.items.map(item => [item.id, item]));
             historyRows(root, session);
-            const current = [...session.operations.values()].find(item => pending.has(item.state));
-            if (current) submit(root, session, current.plan?.price, () => current, false);
+            const open = session.operations.get(session.dialog?.dataset.historyId);
+            if (open && session.dialog.open) historyDetails(session.dialog, open);
+            const current = result.items.find(item => pending.has(item.state));
+            if (current && session.inProgress !== false) watch(root, session, current);
+            else stopWatching(session);
+            updateButton(root, session);
         } catch (error) {
-            if (!active(root, session) || error.name === 'AbortError') return;
+            if (!active(root, session) || revision !== session.revision || error.name === 'AbortError') return;
             session.historyContent.replaceChildren(node('p', error.message), button('Обновить журнал', () => loadHistory(root, session)));
         }
     }
@@ -305,6 +329,7 @@ window.OzonPriceSaveUI = (() => {
     }
 
     function outcome(operation) {
+        if (operation.state === 'closed_unconfirmed') return states.closed_unconfirmed;
         if (operation.state === 'partial') return states.partial + ' ' +
             (operation.errors?.[0]?.message || (operation.issue === 'interrupted' ? 'Проверьте цену в журнале.' : issues[operation.issue]) || '');
         if (operation.minimum_verified_at && operation.state === 'uncertain') return 'Минимум подтверждён. Ozon пока не подтвердил цену.';
@@ -339,63 +364,141 @@ window.OzonPriceSaveUI = (() => {
         const timer = window.setTimeout(dismiss, 10000);
     }
 
-    async function watch(operation, saveHistory) {
-        let uncertainChecks = 0, failures = 0, delay = 3000;
-        while (pending.has(operation.state) && uncertainChecks < 12) {
-            await new Promise(resolve => window.setTimeout(resolve, delay));
-            try {
-                operation = await request(path(operation, 'check'), {});
-                saveHistory(operation);
-                failures = 0;
-                uncertainChecks = operation.state === 'uncertain' ? uncertainChecks + 1 : 0;
-            } catch (error) {
-                if (++failures >= 3) throw error;
-            }
-            delay = Math.min(delay + 1000, 10000);
-        }
-        return operation;
+    function stopWatching(session) {
+        window.clearTimeout(session.timer);
+        session.timer = null;
+        session.check?.abort();
+        session.check = null;
+        session.watched = null;
+        session.retryCheck = null;
+        session.sending = false;
     }
 
-    async function submit(root, session, amount, prepare, confirm, previousPrice) {
-        const product = session.product;
-        if (running.has(product.id)) return;
-        running.add(product.id);
-        const saveHistory = operation => {
-            const visible = sessions.get(root);
-            if (visible?.product.id === product.id) remember(root, visible, operation);
+    function deadline(operation) {
+        const limit = Date.parse(operation.verification_deadline_at);
+        if (Number.isFinite(limit)) return limit;
+        if (operation.state === 'checking') return Date.parse(operation.expires_at);
+        const sent = [operation.sent_at, operation.price_sent_at].map(Date.parse).filter(Number.isFinite);
+        return sent.length ? Math.min(...sent) + legacyDeadlineMs : NaN;
+    }
+
+    function watch(root, session, operation, manual = false) {
+        if (session.watched === operation.id) {
+            if (manual && !session.check) session.retryCheck?.();
+            return;
+        }
+        if (manual && session.watched && (session.timer || session.check)) return;
+        stopWatching(session);
+        session.watched = operation.id;
+        let attempts = 0, failures = 0;
+        session.retryCheck = () => {
+            if (session.timer && attempts < maxChecks && failures < maxFailures) return;
+            window.clearTimeout(session.timer);
+            const current = session.operations.get(operation.id);
+            if (current && pending.has(current.state)) check(current, deadline(current) <= Date.now());
         };
-        if (active(root, session)) updateButton(root, session);
+
+        function schedule(current) {
+            const remaining = deadline(current) - Date.now();
+            const paused = attempts >= maxChecks || failures >= maxFailures;
+            if (remaining <= 0 || (paused && !Number.isFinite(remaining))) return;
+            const delay = Math.min(3000 + attempts * 1000, maxCheckWait);
+            const final = Number.isFinite(remaining) && (paused || remaining <= delay);
+            session.timer = window.setTimeout(() => check(current, final), final ? remaining : delay);
+        }
+
+        async function check(current, final) {
+            session.timer = null;
+            const controller = new AbortController();
+            session.check = controller;
+            const remaining = deadline(current) - Date.now();
+            const wait = final || !Number.isFinite(remaining) ? maxCheckWait : Math.max(0, Math.min(remaining, maxCheckWait));
+            const timeout = window.setTimeout(() => controller.abort(), wait);
+            if (final) {
+                session.sending = false;
+                updateButton(root, session);
+            }
+            attempts++;
+            let next = current;
+            try {
+                next = await request(path(current, 'check'), {}, controller.signal);
+                failures = 0;
+            } catch (error) {
+                if (session.check !== controller || !active(root, session)) return;
+                if (++failures >= maxFailures || final) {
+                    const message = controller.signal.aborted ? 'Проверка заняла слишком много времени. Обновите журнал.' : error.message;
+                    notify(root, session.product, current.plan?.price, message, 'uncertain');
+                }
+            } finally {
+                window.clearTimeout(timeout);
+            }
+            if (session.check !== controller || !active(root, session)) return;
+            session.check = null;
+            if (next !== current) {
+                if (!pending.has(next.state)) {
+                    completed(root, session, next);
+                    return;
+                }
+                remember(root, session, next);
+            }
+            if (next.state === 'uncertain' || attempts >= maxChecks || failures >= maxFailures) session.sending = false;
+            updateButton(root, session);
+            if (current.state === 'checking' && next.state !== 'checking' && session.inProgress !== false) {
+                attempts = 0;
+                schedule(next);
+            } else if (!final) {
+                if (deadline(next) <= Date.now()) check(next, true);
+                else schedule(next);
+            }
+        }
+        if (manual) check(operation, session.inProgress === false || deadline(operation) <= Date.now());
+        else schedule(operation);
+    }
+
+    function completed(root, session, operation) {
+        stopWatching(session);
+        const refresh = session.inProgress;
+        session.inProgress = false;
+        remember(root, session, operation);
+        if (refresh) loadHistory(root, session);
+        updateButton(root, session);
+        notify(root, session.product, operation.plan?.price, outcome(operation), operation.state);
+        if (operation.state === 'partial') session.reset();
+        if (operation.state === 'succeeded') session.completed(operation);
+    }
+
+    async function submit(root, session, prepared) {
+        const product = session.product;
+        if (!active(root, session) || session.confirming || session.sending || !session.canEdit) return;
+        if (prepared.store !== product.store_slug || prepared.article !== product.article ||
+            prepared.plan?.currency !== 'RUB' || prepared.state !== 'prepared') return;
+        session.confirming = true;
+        updateButton(root, session);
         try {
-            let operation = await prepare();
-            saveHistory(operation);
-            if (confirm && operation.state === 'prepared') {
-                if (operation.store !== product.store_slug || operation.article !== product.article ||
-                    operation.plan?.currency !== 'RUB' || Number(operation.plan.price) !== Number(amount) ||
-                    (previousPrice != null && Number(operation.plan.previous_price) !== Number(previousPrice))) {
-                    throw new Error('Данные о цене изменились. Откройте подтверждение заново.');
+            let operation;
+            try {
+                operation = await request(path(prepared, 'confirm'), { confirmed: true });
+            } catch (error) {
+                if (!active(root, session)) return;
+                if (error.status === 409) {
+                    loadHistory(root, session);
+                    throw error;
                 }
-                try {
-                    operation = await request(path(operation, 'confirm'), { confirmed: true });
-                } catch (error) {
-                    const observed = await request(path(operation, 'check'), {});
-                    if (observed.state === 'prepared') throw error;
-                    operation = observed;
-                }
-                saveHistory(operation);
+                operation = await request(path(prepared, 'check'), {}, session.controller.signal);
+                if (operation.state === 'prepared') throw error;
             }
-            operation = await watch(operation, saveHistory);
-            notify(root, product, operation.plan?.price ?? amount, outcome(operation), operation.state);
-            if (operation.state === 'partial' && active(root, session)) session.reset();
-            if (operation.state === 'succeeded') {
-                const visible = sessions.get(root);
-                (visible?.product.id === product.id ? visible : session).completed(operation);
-            }
+            if (!active(root, session)) return;
+            if (pending.has(operation.state)) {
+                session.inProgress = true;
+                remember(root, session, operation);
+                watch(root, session, operation);
+                session.sending = operation.state !== 'uncertain' && !(deadline(operation) <= Date.now());
+            } else completed(root, session, operation);
         } catch (error) {
-            notify(root, product, amount, error.message, 'failed');
+            if (active(root, session)) notify(root, product, prepared.plan.price, error.message, 'failed');
         } finally {
-            running.delete(product.id);
-            const visible = sessions.get(root);
-            if (visible?.product.id === product.id) updateButton(root, visible);
+            session.confirming = false;
+            if (active(root, session)) updateButton(root, session);
         }
     }
 
@@ -411,7 +514,7 @@ window.OzonPriceSaveUI = (() => {
     async function preview(root, retryPlan) {
         const session = sessions.get(root);
         const snapshot = window.OzonPricesUI.snapshot(root);
-        if (!session?.canEdit || running.has(session.product.id) || !snapshot || snapshot.productId !== session.product.id) return;
+        if (!session?.canEdit || session.sending || session.confirming || !snapshot || snapshot.productId !== session.product.id) return;
         const product = session.product;
         const minimumEdited = !retryPlan && session.minimumEdited;
         if (minimumEdited && !validMinimum(session)) return;
@@ -437,12 +540,16 @@ window.OzonPriceSaveUI = (() => {
                 new_min_price: minimumEdited ? session.panel.querySelector('[data-minimum-input]').value : null,
             }, controller.signal);
             if (!active(root, session) || !box.open || session.dialog !== box) return;
+            if (operation.state === 'prepared') {
+                stopWatching(session);
+                session.inProgress = false;
+            }
             remember(root, session, operation);
             if (operation.plan) comparePlan(body, operation.plan);
             else body.replaceChildren();
             if (operation.state === 'prepared') {
                 actions.replaceChildren();
-                confirmButtons(actions, box, () => submit(root, session, operation.plan.price, () => operation, true, operation.plan.previous_price));
+                confirmButtons(actions, box, () => submit(root, session, operation));
             } else {
                 body.append(node('p', outcome(operation), 'ozon-price-save-status'));
                 if (operation.issue === 'min_price') actions.append(button('Изменить минимум', () => {
@@ -452,18 +559,21 @@ window.OzonPriceSaveUI = (() => {
                 }));
             }
         } catch (error) {
-            if (box.open && active(root, session)) body.replaceChildren(node('p', error.message));
+            if (box.open && active(root, session)) {
+                body.replaceChildren(node('p', error.message));
+                if (error.status === 409) loadHistory(root, session);
+            }
         }
     }
 
     function show(root, session, operation) {
         const box = dialog(root, session);
         const ready = operation.state === 'prepared' && Date.parse(operation.expires_at) > Date.now() &&
-            session.canEdit && !running.has(session.product.id);
+            session.canEdit && !session.sending && !session.confirming && !session.inProgress;
         const { body, actions } = shell(session, box, ready ? 'Подтвердите изменение цены' : 'Журнал изменения цен');
         if (ready && operation.plan) {
             comparePlan(body, operation.plan);
-            confirmButtons(actions, box, () => submit(root, session, operation.plan.price, () => operation, true, operation.plan.previous_price));
+            confirmButtons(actions, box, () => submit(root, session, operation));
         } else {
             box.dataset.historyId = operation.id;
             historyDetails(box, operation);
@@ -471,7 +581,7 @@ window.OzonPriceSaveUI = (() => {
             if (operation.state === 'partial' && session.canEdit && operation.plan && Number(operation.plan.price) !== Number(operation.plan.previous_price)) {
                 actions.append(button('Проверить и отправить только цену', () => preview(root, operation.plan)));
             }
-            if (pending.has(operation.state)) submit(root, session, operation.plan?.price, () => operation, false);
+            if (pending.has(operation.state)) watch(root, session, operation, true);
         }
         box.showModal();
     }
@@ -484,7 +594,7 @@ window.OzonPriceSaveUI = (() => {
         const expired = operation.state === 'prepared' && Date.parse(operation.expires_at) <= Date.now();
         body.append(node('p', expired ? states.expired : outcome(operation), 'ozon-price-save-status'),
             node('p', (operation.user_name || 'Автор не указан') + ' · ' +
-                dates.format(new Date(operation.sent_at || operation.created_at)) + ' МСК · ' + submission(operation)));
+                dates.format(new Date(operation.sent_at || operation.price_sent_at || operation.created_at)) + ' МСК · ' + submission(operation)));
         if (plan) {
             const details = node('details');
             details.append(node('summary', 'Ограничения и акции'),

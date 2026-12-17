@@ -153,8 +153,17 @@ export interface Detail extends Omit<Metrics, 'period_issues'> {
   storage: {snapshot: FboCostSnapshot & {expenses: Amount; per_unit: Amount | null} | null; stale: boolean}
   new_product_costs: {logistics: {volume_l: Amount | null} | null} | null
 }
+export interface OperationHistory {
+  items: Operation[]
+  price_change_in_progress?: boolean
+}
 export interface Operation {
   id: string
+  verification_deadline_at?: string | null
+  expires_at?: string
+  sent_at?: string | null
+  price_sent_at?: string | null
+  minimum_verified_at?: string | null
   state: string
   issue?: string | null
   price?: {amount: Amount; currency: string}

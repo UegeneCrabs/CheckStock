@@ -16,6 +16,15 @@ from app.jobs.tracking import exception_error
 logger = tagged_logger(__name__, "jobs", "async_scheduling")
 
 
+def _advance(job: AsyncBackgroundJob, planned: datetime, now: datetime, updated_at: str) -> bool:
+    if planned <= now:
+        return False
+    if job.startup_at is not None and datetime.fromisoformat(updated_at) < job.startup_at:
+        return True
+    capped = (JOBS.ozon_orders.name, JOBS.ozon_advertising_breakdown.name, JOBS.ozon_price_recovery.name)
+    return job.name in capped and planned > now + timedelta(seconds=job.next_delay())
+
+
 async def run_scheduled_step(job: AsyncBackgroundJob, resources: AsyncResources) -> datetime:
     async with async_locks.hold(job.name, resources.database):
         now = scheduling._now()
@@ -28,12 +37,7 @@ async def run_scheduled_step(job: AsyncBackgroundJob, resources: AsyncResources)
             if aligned != planned:
                 await repository.defer(job.name, aligned, now)
                 return aligned
-        if (
-            job.name in (JOBS.ozon_orders.name, JOBS.ozon_advertising_breakdown.name)
-            and not schedule.active_run_id
-            and not attempt
-            and planned > now + timedelta(seconds=job.next_delay())
-        ):
+        if not schedule.active_run_id and not attempt and _advance(job, planned, now, schedule.updated_at):
             await repository.defer(job.name, now, now)
             schedule = await repository.ensure(job.name, now, now)
             planned = now

@@ -115,6 +115,8 @@ from app.dto.ozon_price_changes import (
     OzonPriceChangeOperation,
     OzonPriceChangePayload,
     OzonPriceChangeReceipt,
+    PriceCandidate,
+    PriceReservation,
 )
 from app.dto.ozon_prices import SellerPriceItem
 from app.dto.ozon_promotion_entry import OzonEntryOperation
@@ -241,9 +243,24 @@ class OzonPriceChangeStore(Protocol):
         self, store: str, article: str, user_id: int
     ) -> tuple[OzonPriceChangeOperation, ...]: ...
 
-    async def save(self, operation: OzonPriceChangeOperation, *, release: bool = False) -> None: ...
+    async def save(
+        self,
+        operation: OzonPriceChangeOperation,
+        *,
+        expected: OzonPriceChangeOperation,
+        release: bool = False,
+        unreserved: bool = False,
+    ) -> bool: ...
 
-    async def claim(self, operation: OzonPriceChangeOperation) -> bool: ...
+    async def claim(
+        self, operation: OzonPriceChangeOperation, *, expected: OzonPriceChangeOperation
+    ) -> bool: ...
+
+    async def reservation(self, store: str, article: str) -> PriceReservation: ...
+
+    async def candidates(self, after: PriceCandidate | None, limit: int) -> tuple[PriceCandidate, ...]: ...
+
+    async def superseded(self, operation: OzonPriceChangeOperation) -> bool: ...
 
     async def attempts(self, store: str, article: str, since: datetime) -> int: ...
 

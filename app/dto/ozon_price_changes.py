@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Literal, Self
@@ -13,6 +14,7 @@ from app.core.constants import (
     OzonPriceChangeState,
     OzonPriceField,
     OzonPromotionStatus,
+    PriceConflict,
 )
 from app.dto.common import DtoModel
 from app.dto.ozon_orders import OzonPayload
@@ -23,6 +25,30 @@ from app.dto.ozon_promotions import OzonPromotions
 PriceChangeAmount = Annotated[
     Decimal, Field(gt=0, le=OZON_SCENARIO.max_money, decimal_places=2, allow_inf_nan=False)
 ]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class PriceCandidate:
+    store: str
+    article: str
+    operation_id: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class PriceReservation:
+    owner: UUID | None = None
+    legacy: bool = False
+    conflict: PriceConflict | None = None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class PriceRecoveryResult:
+    state: OzonPriceChangeState | None = None
+    busy: bool = False
+    conflict: PriceConflict | None = None
+    overdue_seconds: float | None = None
+    needs_read: bool = False
+    failed: bool = False
 
 
 class OzonPriceChangeBusyError(Exception):
@@ -174,6 +200,7 @@ class OzonPriceChangeView(DtoModel):
     issue: OzonPriceChangeIssue | None = None
     errors: tuple[OzonPriceChangeError, ...] = ()
     refreshed: PriceValues | None = None
+    verification_deadline_at: AwareDatetime | None = None
     sent_at: datetime | None = None
     minimum_verified_at: datetime | None = None
     price_sent_at: datetime | None = None
@@ -183,6 +210,7 @@ class OzonPriceChangeView(DtoModel):
 
 
 class OzonPriceChangeHistory(DtoModel):
+    price_change_in_progress: bool
     items: tuple[OzonPriceChangeView, ...]
 
 
