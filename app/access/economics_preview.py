@@ -7,6 +7,7 @@ from app.dto.identity import User, coerce_user
 PRIVATE_JOB_NAMES = frozenset(
     {
         "ozon_reputation_sync",
+        JOBS.ozon_procurement.name,
         JOBS.ozon_orders.name,
         JOBS.ozon_prices.name,
         JOBS.ozon_prices_close.name,

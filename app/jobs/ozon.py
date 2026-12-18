@@ -23,6 +23,7 @@ from app.jobs import (
     ozon_buyout,
     ozon_logistics,
     ozon_margin,
+    ozon_procurement,
     ozon_storage,
     ozon_storage_schedule,
 )
@@ -96,7 +97,7 @@ def weekly_stock_delay(*, startup: bool = False, now: datetime | None = None) ->
 
 
 def jobs(ready: asyncio.Event | None = None) -> tuple[AsyncBackgroundJob, ...]:
-    return tuple(
+    return (ozon_procurement.job(ready),) + tuple(
         AsyncBackgroundJob(
             metadata.name,
             partial(run, metadata.name),

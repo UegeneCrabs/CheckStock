@@ -431,6 +431,9 @@ async def sync_store(
                 if not optional_missing:
                     success = False
                 code = safe_error(error)
+                historical_absence = (
+                    optional_missing and item.period.end < today.start and previous_slot is None
+                )
                 if item not in extra:
                     await resources.advertising.fail(
                         AdvertisingSourceStatus(
@@ -441,6 +444,7 @@ async def sync_store(
                             refresh_slot=previous_slot,
                             attempted_at=datetime.now(UTC),
                             error=None if optional_missing else code,
+                            historical_campaign_absent=historical_absence,
                         )
                     )
                 if batch is not None:
@@ -452,7 +456,7 @@ async def sync_store(
                             datetime.now(UTC),
                             error=(
                                 AdvertisingError.HISTORICAL_CAMPAIGN_ABSENT
-                                if day < today.start
+                                if historical_absence
                                 else AdvertisingError.CAMPAIGN_NOT_FOUND
                             )
                             if optional_missing

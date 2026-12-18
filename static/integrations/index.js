@@ -328,21 +328,124 @@
             message.classList.toggle('is-error', Boolean(isError));
         }
     }
+
+    var statusLabels = {
+        running: ['Выполняется', 'is-running'],
+        success: ['Успешно', 'is-success'],
+    };
+    var procurementJob = 'ozon_procurement_export';
+    var procurementLabels = {
+        partial: ['Частично', 'is-partial is-interrupted'],
+        error: ['Ошибка', 'is-error'],
+        interrupted: ['Прервано', 'is-interrupted'],
+    };
+    var procurementStores = {
+        trusthome: 'ByTrustHome', rockkiddo: 'Роккидо', rimili: 'ХочуШар', tris: 'ТРИС',
+        gogol: 'Гоголь', sokoloff: 'Соколофф', toyka: 'TOYKA',
+    };
+    var procurementReasons = {
+        missing_prices: 'Нет цены', missing_economics: 'Нет дневного снимка', missing_buyout: 'Нет выкупа',
+        orders_incomplete: 'Заказы загружены не полностью', advertising_pending: 'Ожидается реклама',
+        missing_inputs: 'Не хватает данных для расчёта', unknown: 'Причина пропуска неизвестна',
+        price_conflict: 'СПП не согласован с ценами', economics_conflict: 'Расчёт расходится с выданными данными',
+        identity_conflict: 'Идентификаторы не совпадают', product_missing: 'Товар временно отсутствует',
+        recovered_partial: 'Восстановлен частичный выпуск', empty_store: 'В выборке нет товаров',
+        campaign_absent: 'Кампания не найдена', advertising_not_required: 'При нулевых выкупах не требуется',
+    };
+    var procurementDetails = {
+        not_attempted: 'ещё не запрашивали', unconfirmed: 'нет подтверждения', error: 'ошибка загрузки',
+        preliminary: 'предварительные данные', stale: 'устаревшие данные', unallocated: 'расходы не распределены',
+        no_credentials: 'нет доступа', historical_campaign_absent: 'отсутствие подтверждено',
+        conflict: 'противоречивые данные', missing_amount: 'нет суммы', missing_time: 'нет времени наблюдения',
+        wrong_day: 'другая дата',
+    };
+    var procurementErrors = {
+        invalid_destination: 'Проверьте доступ и структуру листа', source_unavailable: 'Источник недоступен',
+        source_revision_changed: 'Данные изменились во время чтения', empty_catalog: 'В каталоге нет товаров',
+        duplicate_product: 'Повтор товара в каталоге', invalid_identity: 'Недопустимый идентификатор',
+        staging_failed: 'Не удалось подготовить лист', row_count_mismatch: 'Число строк не совпало',
+        content_mismatch: 'Данные листа не прошли проверку', newer_version_exists: 'Уже есть более свежий выпуск',
+        publication_failed: 'Не удалось записать данные в Google Таблицы',
+        publication_unconfirmed: 'Запись в Google Таблицы не подтверждена',
+    };
+    var productForms = new Intl.PluralRules('ru');
+    function products(count) {
+        var form = productForms.select(Number(count));
+        return count + (form === 'one' ? ' товар' : form === 'few' ? ' товара' : ' товаров');
+    }
+
+    function runLabel(procurement, status) {
+        return (procurement && procurementLabels[status]) || statusLabels[status];
+    }
+
+    function procurementReason(line, day, total) {
+        var [code, date, store, fields, quantity, ...detail] = line.split(' ');
+        if (
+            date !== day || !Object.hasOwn(procurementStores, store) || !Object.hasOwn(procurementReasons, code) ||
+            !/^count=\d+$/.test(quantity) || (fields && !/^[BCE-L](?:,[BCE-L])*$/.test(fields))
+        ) return '';
+        var count = quantity.slice('count='.length);
+        var reason = procurementReasons[code];
+        if (code === 'missing_prices' && fields) reason += ' ' + fields[0];
+        if (['CPC', 'SELECTED', 'ALL_PRODUCTS'].includes(detail[0])) reason += ' ' + detail.shift();
+        if (Object.hasOwn(procurementDetails, detail[0])) reason += ' (' + procurementDetails[detail[0]] + ')';
+        var parts = [procurementStores[store], reason];
+        if (fields && (code !== 'missing_prices' || fields.length > 1)) {
+            parts.push('поля ' + fields.split(',').join(', '));
+        }
+        if (count !== '0' && count !== total) parts.push(products(count));
+        return parts.join(' · ');
+    }
+
+    function procurementSummary(run) {
+        if (run.status === 'running') return run.last_started_at ? 'Начало ' + runDate(run.last_started_at) : '';
+        var [header, ...lines] = (run.error || '').split('; ');
+        if (run.status === 'error') {
+            var code = header.split(' ')[0];
+            return Object.hasOwn(procurementErrors, code) ? procurementErrors[code] : 'Не удалось завершить выгрузку';
+        }
+        var match = header.match(/^(\d{4}-\d\d-\d\d) (products|gaps)=(\d+)$/);
+        if (!match) return '';
+        var [, day, group, count] = match;
+        var title = 'За ' + day.split('-').reverse().join('.');
+        if (group === 'gaps') title += ' · Строк с прочерками ' + count + '. Причины до сбоя неизвестны';
+        else if (count !== '0') title += ' · ' + products(count);
+        var reasons = lines.map(line => procurementReason(line, day, count)).filter(Boolean);
+        return [title, ...reasons].join('. ');
+    }
+
+    function showProcurementSummary(host, run) {
+        var text = procurementSummary(run);
+        var summary = host.querySelector('[data-procurement-summary]');
+        if (!summary && !text) return;
+        if (!summary) {
+            summary = document.createElement('small');
+            summary.dataset.procurementSummary = '';
+            summary.setAttribute('aria-live', 'polite');
+            host.appendChild(summary);
+        }
+        if (summary.textContent !== text) summary.textContent = text;
+        summary.hidden = !text;
+    }
+
     function applyRunState(state) {
         var row = document.querySelector('[data-sync-job="' + state.name + '"]');
         if (!row || pendingSubmissions[state.name]) return;
-        var labels = {
-            running: ['Выполняется', 'is-running'],
-            success: ['Успешно', 'is-success'],
-        };
-        var label = labels[state.status] || (state.last_success_at
+        var procurement = state.name === procurementJob;
+        var label = runLabel(procurement, state.status) || (state.last_success_at
             ? ['Последняя успешная', 'is-success'] : ['Нет результата', 'is-empty']);
         var badge = row.querySelector('.sync-status');
         badge.textContent = label[0];
         badge.className = 'sync-status ' + label[1];
-        row.querySelector('[data-sync-last-run]').textContent = runDate(
-            state.running ? state.last_started_at : state.last_success_at,
-        );
+        var lastRun = row.querySelector('[data-sync-last-run]');
+        if (procurement) {
+            lastRun.textContent = state.last_success_at
+                ? 'Последний полный успех ' + runDate(state.last_success_at)
+                : 'Полного успеха пока нет';
+            showProcurementSummary(row.querySelector('.integration-last-run'), state);
+        } else {
+            lastRun.textContent = runDate(state.running ? state.last_started_at : state.last_success_at);
+        }
         row.querySelector('[data-sync-trigger]').textContent =
             state.last_trigger === 'manual'
                 ? 'Вручную'
@@ -435,10 +538,6 @@
     var historyRows = historyDialog.querySelector('[data-history-rows]');
     var historySummary = historyDialog.querySelector('[data-history-summary]');
     var historyGeneration = 0;
-    var statusLabels = {
-        running: ['Выполняется', 'is-running'],
-        success: ['Успешно', 'is-success'],
-    };
 
     function runDate(value) {
         if (!value) return '—';
@@ -475,8 +574,9 @@
         return node;
     }
 
-    function renderHistory(runs) {
-        runs = runs.filter(run => run.status === 'success' || run.status === 'running');
+    function renderHistory(job, runs) {
+        var procurement = job === procurementJob;
+        if (!procurement) runs = runs.filter(run => run.status === 'success' || run.status === 'running');
         historyRows.replaceChildren();
         historySummary.hidden = !runs.length;
         if (!runs.length) {
@@ -504,11 +604,12 @@
 
             var statusCell = document.createElement('td');
             statusCell.dataset.label = 'Результат';
-            var status = statusLabels[run.status] || ['Неизвестно', 'is-empty'];
+            var status = runLabel(procurement, run.status) || ['Неизвестно', 'is-empty'];
             var badge = document.createElement('span');
             badge.className = 'sync-status ' + status[1];
             badge.textContent = status[0];
             statusCell.appendChild(badge);
+            if (procurement) showProcurementSummary(statusCell, run);
             row.appendChild(statusCell);
             row.appendChild(
                 cell(
@@ -547,7 +648,7 @@
             })
                 .then(function (data) {
                     if (generation === historyGeneration && historyDialog.open)
-                        renderHistory(data.runs || []);
+                        renderHistory(job, data.runs || []);
                 })
                 .catch(function () {
                     if (generation === historyGeneration && historyDialog.open) {

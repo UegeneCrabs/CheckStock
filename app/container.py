@@ -22,6 +22,7 @@ from app.application.ozon_limits import OzonLimitsService
 from app.application.ozon_logistics import OzonLogisticsService
 from app.application.ozon_margin_service import OzonMarginService
 from app.application.ozon_price_changes import OzonPriceChangeService
+from app.application.ozon_procurement import ProcurementService
 from app.application.ozon_promotion_entry import OzonPromotionEntryService
 from app.application.ozon_promotions import OzonPromotionsService
 from app.application.ozon_related import OzonRelatedService
@@ -49,6 +50,7 @@ from app.core.constants import (
     OzonPromotionStatus,
 )
 from app.core.domain import MOSCOW_TIMEZONE
+from app.core.stores import STORES
 from app.dto.google_stock_report import (
     StockTable,
     StockTestAccountOrders,
@@ -61,6 +63,7 @@ from app.dto.ozon_economics import OzonProductsQuery
 from app.dto.ozon_logistics import LogisticsEvidence, LogisticsPeriod, ReturnsFilter
 from app.dto.ozon_price_changes import OzonPriceChangeBusyError, OzonPriceChangeEvidence
 from app.dto.ozon_prices import PriceIdentity, PriceValues, WebsiteEvidence
+from app.dto.ozon_procurement import ProcurementDestination
 from app.dto.ozon_promotion_entry import OzonEntryBusyError, OzonEntryEvidence, OzonEntryRefreshedPrices
 from app.dto.ozon_related import OzonModelProducts
 from app.dto.ozon_tariffs import OzonCategorySelection, OzonProductCategorySelection
@@ -87,6 +90,7 @@ from app.infrastructure.ozon_history_repository import OzonHistoryRepository
 from app.infrastructure.ozon_limits_repository import OzonLimitsRepository
 from app.infrastructure.ozon_margin_repository import OzonMarginRepository
 from app.infrastructure.ozon_price_changes_repository import OzonPriceChangeRepository
+from app.infrastructure.ozon_procurement_repository import OzonProcurementRepository
 from app.infrastructure.ozon_promotion_entry_repository import OzonPromotionEntryRepository
 from app.infrastructure.ozon_reports_repository import OzonReportsRepository
 from app.infrastructure.ozon_stock_repository import OzonStockRepository
@@ -105,6 +109,7 @@ from app.infrastructure.yandex_analytics_repository import YandexAnalyticsReposi
 from app.infrastructure.yandex_price_history_repository import YandexDailyPriceRepository
 from app.integrations.google_test_orders import LEGACY_ORDER_SOURCES, ozon_account
 from app.integrations.google_week_client import GoogleWeekClient
+from app.integrations.ozon_procurement_sheet import OzonProcurementSheet
 from app.jobs.async_locks import hold
 from app.jobs.locks import SyncJobBusyError
 from app.orders.ozon_async import sync_configured_store
@@ -140,6 +145,19 @@ def ozon_analytics_service(
     database: "AsyncDatabase", inbound: InboundReadRepository | None = None
 ) -> OzonAnalyticsService:
     return OzonAnalyticsService(OzonAnalyticsRepository(database, inbound=inbound))
+
+
+def ozon_procurement_service(resources: "AsyncResources") -> ProcurementService:
+    source = OzonProcurementRepository(
+        resources.database,
+        settings.ozon_advertising_daily_path,
+        partial(resources.ozon_list_cache.revision, tuple(STORES)),
+    )
+    destination = ProcurementDestination(
+        document_id=settings.ozon_procurement_document_id,
+        sheet_id=settings.ozon_procurement_sheet_id,
+    )
+    return ProcurementService(source, OzonProcurementSheet(GoogleWeekClient(resources.http), destination))
 
 
 def ozon_reports_service(resources: "AsyncResources") -> OzonReportsService:

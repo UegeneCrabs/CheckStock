@@ -209,6 +209,7 @@ async def read_article_reports(
                     else AdvertisingState.ERROR,
                     attempted_at=utc_stamp(attempt),
                     error=error,
+                    historical_campaign_absent=error == AdvertisingError.HISTORICAL_CAMPAIGN_ABSENT,
                 )
             )
             continue

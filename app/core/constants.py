@@ -276,6 +276,7 @@ class OrderSyncStage(StrEnum):
 
 
 class JobStatus(StrEnum):
+    PARTIAL = "partial"
     RUNNING = "running"
     SUCCESS = "success"
     ERROR = "error"
@@ -1892,6 +1893,120 @@ class OzonAnalyticsConfig:
 OZON_ANALYTICS: Final = OzonAnalyticsConfig()
 
 
+class ProcurementAdReason(StrEnum):
+    NOT_ATTEMPTED = "not_attempted"
+    MISSING = "unconfirmed"
+    ERROR = "error"
+    PRELIMINARY = "preliminary"
+    STALE = "stale"
+    UNALLOCATED = "unallocated"
+    ABSENT = "historical_campaign_absent"
+    CREDENTIALS = "no_credentials"
+
+
+class ProcurementPriceIssue(StrEnum):
+    CONFLICT = "conflict"
+    AMOUNT = "missing_amount"
+    TIME = "missing_time"
+    DATE = "wrong_day"
+
+
+class ProcurementColumn(StrEnum):
+    SKU = "B"
+    PRODUCT = "C"
+    SELLER = "E"
+    STOREFRONT = "F"
+    CARD = "G"
+    BUYOUT = "H"
+    MARGIN = "I"
+    ROI = "J"
+    PERCENT = "K"
+    DISCOUNT = "L"
+
+
+class ProcurementIssue(StrEnum):
+    IDENTITY_CONFLICT = "identity_conflict"
+    PRICE_CONFLICT = "price_conflict"
+    ECONOMICS_CONFLICT = "economics_conflict"
+    PRODUCT_MISSING = "product_missing"
+    ORDERS = "orders_incomplete"
+    BUYOUT = "missing_buyout"
+    CALCULATION = "missing_inputs"
+    UNEXPLAINED = "unknown"
+    AD_NOT_REQUIRED = "advertising_not_required"
+    EMPTY_STORE = "empty_store"
+    CAMPAIGN_ABSENT = "campaign_absent"
+    RECOVERED = "recovered_partial"
+    DESTINATION = "invalid_destination"
+    SOURCE = "source_unavailable"
+    REVISION = "source_revision_changed"
+    PENDING = "advertising_pending"
+    EMPTY = "empty_catalog"
+    MISSING_PRICES = "missing_prices"
+    MISSING_ECONOMICS = "missing_economics"
+    DUPLICATE = "duplicate_product"
+    IDENTITY = "invalid_identity"
+    STAGING = "staging_failed"
+    ROW_COUNT = "row_count_mismatch"
+    CONTENT = "content_mismatch"
+    PUBLISH = "publication_failed"
+    UNKNOWN = "publication_unconfirmed"
+    NEWER = "newer_version_exists"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OzonProcurementConfig:
+    dash: str = "—"
+    advertising_input: str = "advertising_amount"
+    hour_msk: int = 5
+    retry_delays: tuple[int, ...] = (60, 300, 900)
+    pending_retry_seconds: int = 1800
+    sheet_title: str = "ОзонRBM"
+    stage_title: str = "_checkstock_ozon_procurement"
+    marker_key: str = "checkstock_ozon_procurement"
+    metadata_fields: str = (
+        "spreadsheetId,properties(locale),sheets(properties(sheetId,title,sheetType,hidden,"
+        "gridProperties(rowCount,columnCount)),merges,developerMetadata(metadataId,metadataKey,metadataValue))"
+    )
+    max_sheet_id: int = 2_147_483_647
+    document_id: str = "1bbYq1_LywTzXUdkNefInpzWGoBLNMh38M6qf3o0Zz3s"
+    sheet_id: int = 456853784
+    locale: str = "ru_RU"
+    header: tuple[str, ...] = (
+        "УчетнаяЗапись",
+        "SKU",
+        "product_id",
+        "offer_id",
+        "ЦенаСУчетомАкций",
+        "ЦенаВитрины",
+        "ЦенаСКартой",
+        "ПроцентВыкупа",
+        "Маржа",
+        "ROI",
+        "Маржинальность",
+        "ПроцентСоинвеста",
+    )
+    accounts: tuple[tuple[str, str], ...] = (
+        ("trusthome", "ByTrustHome"),
+        ("rockkiddo", "Роккидо"),
+        ("rimili", "ХочуШар"),
+        ("tris", "ТРИС"),
+        ("gogol", "Гоголь"),
+        ("sokoloff", "Соколофф"),
+        ("toyka", "TOYKA"),
+    )
+    buyout_quantum: Decimal = Decimal("0.01")
+    spp_quantum: Decimal = Decimal("0.0001")
+    max_id_digits: int = 15
+
+    @property
+    def width(self) -> int:
+        return len(self.header)
+
+
+OZON_PROCUREMENT: Final = OzonProcurementConfig()
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class JobCatalog:
     yandex_analytics_funnel: SyncJobMetadata = SyncJobMetadata(
@@ -2098,6 +2213,15 @@ class JobCatalog:
         scope=JobScope.STORE_MARKETPLACES,
         marketplaces=(Marketplace.OZON,),
         manual_run=True,
+    )
+    ozon_procurement: SyncJobMetadata = SyncJobMetadata(
+        name="ozon_procurement_export",
+        title="Ozon для снабжения",
+        description="Публикует в Google Таблицах цены и юнит-экономику Ozon за предыдущий московский день.",
+        schedule=SCHEDULE_TEXTS.daily_msk_template.format(hour=OZON_PROCUREMENT.hour_msk),
+        scope=JobScope.GLOBAL,
+        marketplaces=(),
+        manual_run=False,
     )
     ozon_orders: SyncJobMetadata = SyncJobMetadata(
         name="ozon_unit_economics_turnover_sync",
@@ -2989,6 +3113,9 @@ JOB_SCHEDULE_RULES: Final = (
     JobScheduleRule(name=JOBS.yandex_orders.name, yandex_source=YandexSyncSource.ORDERS),
     JobScheduleRule(name=JOBS.yandex_economics.name, seconds=3_600),
     JobScheduleRule(name=JOBS.yandex_reputation.name, yandex_source=YandexSyncSource.REPUTATION),
+    JobScheduleRule(
+        name=JOBS.ozon_procurement.name, kind=ScheduleKind.DAILY, hours=(OZON_PROCUREMENT.hour_msk,)
+    ),
     JobScheduleRule(name=JOBS.ozon_orders.name, seconds=OZON_ORDERS.interval_seconds),
     JobScheduleRule(
         name=JOBS.ozon_price_recovery.name, interval_setting="ozon_price_recovery_interval_seconds"

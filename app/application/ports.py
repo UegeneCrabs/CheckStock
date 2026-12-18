@@ -55,6 +55,7 @@ from app.dto.ozon_limits import (
     PerformanceLease,
     PerformanceQuotaRequest,
 )
+from app.dto.ozon_procurement import ProcurementItem, ProcurementTable, ProcurementVersion
 from app.dto.ozon_reports import (
     OzonProfitQuery,
     OzonReportCatalogItem,
@@ -627,6 +628,16 @@ class AgentOzonProductsReader(Protocol):
 
 class AgentRatingReader(Protocol):
     async def read(self, query: RatingRequest) -> RatingSources: ...
+
+
+class ProcurementSource(Protocol):
+    async def load(self, stores: tuple[str, ...], day: date) -> tuple[ProcurementItem, ...]: ...
+
+
+class ProcurementPublisher(Protocol):
+    async def read(self, day: date) -> ProcurementVersion | None: ...
+
+    async def publish(self, table: ProcurementTable) -> ProcurementVersion: ...
 
 
 class YandexDailyPriceCloser(Protocol):

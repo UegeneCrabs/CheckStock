@@ -28,6 +28,7 @@ from app.dto.integrations import (
     SyncSettingUpdate,
 )
 from app.dto.jobs import SyncJobSetting
+from app.dto.ozon_procurement import ProcurementFailure
 from app.jobs.catalog import SyncJobDefinition
 from app.jobs.settings import configuration_from_rows
 from app.yandex.product_novelty import SYNC_INTERVAL_SECONDS as NOVELTY_INTERVAL
@@ -72,6 +73,14 @@ def schedule_for(name: str) -> JobScheduleView:
         weekdays=rule.weekdays,
         weekly_hours=rule.weekly_hours,
     )
+
+
+def _display_error(record: JobState | JobRun) -> str | None:
+    if record.name == JOBS.ozon_procurement.name and record.status == JobStatus.ERROR:
+        failure = ProcurementFailure.from_history(record.error)
+        if failure is not None:
+            return failure.reason
+    return record.error
 
 
 def history_errors(run: JobRun) -> tuple[JobRunError, ...]:
@@ -131,6 +140,7 @@ class IntegrationViews:
         return state.model_copy(
             update={
                 "running": active,
+                "error": _display_error(state),
                 "status": JobStatus.RUNNING
                 if active
                 else WEB.interrupted_status
@@ -167,7 +177,10 @@ class IntegrationViews:
         for run in runs[:limit]:
             if run.status == JobStatus.RUNNING:
                 latest = run.started_at == state.last_started_at
-                if latest and state.status in (JobStatus.SUCCESS, JobStatus.ERROR):
+                if latest and (
+                    state.status in (JobStatus.SUCCESS, JobStatus.ERROR)
+                    or (definition.name == JOBS.ozon_procurement.name and state.status == JobStatus.PARTIAL)
+                ):
                     run = run.model_copy(
                         update={
                             "status": state.status,
@@ -180,7 +193,9 @@ class IntegrationViews:
                     run = run.model_copy(
                         update={"status": WEB.interrupted_status, "error_code": WebErrorCode.INTERRUPTED}
                     )
-            result.append(run.model_copy(update={"error_details": history_errors(run)}))
+            result.append(
+                run.model_copy(update={"error": _display_error(run), "error_details": history_errors(run)})
+            )
         return JobHistory(job=JobIdentity(name=definition.name, title=definition.title), runs=tuple(result))
 
     async def save_setting(self, definition: SyncJobDefinition, value: SyncSettingUpdate) -> JobConfiguration:

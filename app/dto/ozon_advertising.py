@@ -290,6 +290,7 @@ class AdvertisingSnapshot(DtoModel):
 
 
 class AdvertisingSourceStatus(DtoModel):
+    historical_campaign_absent: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     store_slug: str
     source: AdvertisingSource
     period: AdvertisingPeriod
@@ -301,6 +302,7 @@ class AdvertisingSourceStatus(DtoModel):
 
 
 class AdvertisingSourceDay(DtoModel):
+    historical_campaign_absent: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     day: date
     source: AdvertisingSource
     state: AdvertisingState

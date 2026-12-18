@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 from dotenv import dotenv_values
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.core.constants import OZON_REPORTS
+from app.core.constants import OZON_PROCUREMENT, OZON_REPORTS
 
 MIN_PBKDF2_ITERATIONS = 100_000
 MAX_PBKDF2_ITERATIONS = 5_000_000
@@ -191,6 +191,17 @@ class Settings(BaseModel):
     wb_standard_costs: WbStandardCostsSettings = Field(default_factory=WbStandardCostsSettings)
     ozon_api_limits: OzonApiLimitsSettings = Field(default_factory=OzonApiLimitsSettings)
     database_backup: DatabaseBackupSettings = Field(default_factory=DatabaseBackupSettings)
+    ozon_procurement_enabled: bool = Field(
+        default_factory=lambda: _env_bool("CHECKSTOCK_OZON_PROCUREMENT_ENABLED", False)
+    )
+    ozon_procurement_document_id: str = Field(
+        default_factory=lambda: os.getenv(
+            "CHECKSTOCK_OZON_PROCUREMENT_DOCUMENT_ID", OZON_PROCUREMENT.document_id
+        ).strip()
+    )
+    ozon_procurement_sheet_id: int = Field(
+        default_factory=lambda: _env_int("CHECKSTOCK_OZON_PROCUREMENT_SHEET_ID", OZON_PROCUREMENT.sheet_id)
+    )
     google_stock_test_enabled: bool = Field(
         default_factory=lambda: _env_bool("CHECKSTOCK_GOOGLE_STOCK_TEST_ENABLED", False)
     )

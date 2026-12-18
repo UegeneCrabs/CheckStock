@@ -167,6 +167,22 @@ def source_days(
     return source_days_for_dates(period_days(period), statuses)
 
 
+def _confirmed_absence(
+    latest: AdvertisingSourceStatus | None, windows: tuple[AdvertisingSourceStatus, ...]
+) -> bool:
+    if latest is None or not latest.historical_campaign_absent:
+        return False
+    return all(
+        status.historical_campaign_absent
+        and status.state == AdvertisingState.MISSING
+        and status.error in (None, AdvertisingError.HISTORICAL_CAMPAIGN_ABSENT)
+        and status.refresh_slot is None
+        and status.period.end < status.attempted_at.astimezone(TIME.moscow_timezone).date()
+        for status in windows
+        if status.attempted_at == latest.attempted_at
+    )
+
+
 def source_days_for_dates(
     days: tuple[date, ...], statuses: tuple[AdvertisingSourceStatus, ...]
 ) -> tuple[AdvertisingSourceDay, ...]:
@@ -236,6 +252,7 @@ def source_days_for_dates(
                 AdvertisingSourceDay(
                     day=day,
                     source=source,
+                    historical_campaign_absent=snapshot is None and _confirmed_absence(latest, windows),
                     error=latest.error
                     if latest is not None
                     and latest.state == AdvertisingState.ERROR

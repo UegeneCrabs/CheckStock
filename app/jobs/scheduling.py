@@ -32,6 +32,7 @@ class JobTiming:
     on_attempt: Callable[[], None] | None = None
     interval_from_start: bool = False
     retry_delays: tuple[float, ...] = ()
+    retry_delays_for_error: Callable[[str], tuple[float, ...]] | None = None
     next_delay_after_success: Callable[[], float] | None = None
     align_scheduled_run: Callable[[datetime, datetime], datetime] | None = None
 
@@ -52,6 +53,9 @@ class AsyncBackgroundJob(JobTiming):
     next_delay: Callable[[], float]
     is_enabled: Callable[[AsyncResources], Awaitable[bool]] | None = None
     startup_at: datetime | None = None
+    retry_window_start: Callable[[datetime], datetime] | None = None
+    run_in_window: Callable[[AsyncResources, datetime], Awaitable[AsyncJobResult]] | None = None
+    next_scheduled_run: Callable[[datetime], datetime] | None = None
 
 
 ScheduledJob = BackgroundJob | AsyncBackgroundJob
@@ -62,6 +66,8 @@ def _now() -> datetime:
 
 
 def _regular_next(job: ScheduledJob, now: datetime, elapsed: float = 0, *, success: bool = False) -> datetime:
+    if isinstance(job, AsyncBackgroundJob) and job.next_scheduled_run is not None:
+        return job.next_scheduled_run(now)
     callback = job.next_delay_after_success if success and job.next_delay_after_success else job.next_delay
     delay = callback()
     if job.interval_from_start:
@@ -72,8 +78,10 @@ def _regular_next(job: ScheduledJob, now: datetime, elapsed: float = 0, *, succe
 def _next_attempt(
     job: ScheduledJob, now: datetime, attempt: int, error: str | None, elapsed: float
 ) -> tuple[datetime, int]:
-    if error and attempt <= len(job.retry_delays):
-        return now + timedelta(seconds=job.retry_delays[attempt - 1]), attempt
+    if error:
+        delays = job.retry_delays_for_error(error) if job.retry_delays_for_error else job.retry_delays
+        if attempt <= len(delays):
+            return now + timedelta(seconds=delays[attempt - 1]), attempt
     return _regular_next(job, now, elapsed, success=not error), 0
 
 

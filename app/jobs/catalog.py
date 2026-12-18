@@ -149,6 +149,10 @@ def job_definitions() -> tuple[SyncJobDefinition, ...]:
             "store_marketplaces",
             ("YANDEX MARKET",),
         ),
+        from_metadata(
+            JOBS.ozon_procurement,
+            base and settings.ozon_procurement_enabled and bool(settings.ozon_procurement_document_id),
+        ),
         from_metadata(JOBS.ozon_orders, base),
         from_metadata(JOBS.ozon_prices, base),
         from_metadata(JOBS.ozon_price_recovery, settings.ozon_price_recovery_enabled),

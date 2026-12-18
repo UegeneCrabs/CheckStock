@@ -13,6 +13,7 @@ from app.core.constants import (
 )
 from app.core.export_journal import diagnostic
 from app.dto.jobs import JobSchedule, SyncJobSetting
+from app.dto.ozon_procurement import ProcurementFailure, ProcurementResult
 from app.infrastructure.async_database import AsyncDatabase, table_for, upsert
 from app.infrastructure.orm import (
     ActivityLogRecord,
@@ -175,6 +176,23 @@ class AsyncJobRepository:
             await self._started(connection, name, JobTrigger.MANUAL, now, run_id)
         return run_id
 
+    async def had_partial_procurement(
+        self, since: datetime, *, completed_since: datetime | None = None
+    ) -> bool:
+        query = select(RUNS.c.status, RUNS.c.error).where(
+            RUNS.c.name == JOBS.ozon_procurement.name,
+            RUNS.c.status.in_((JobStatus.PARTIAL.value, JobStatus.ERROR.value)),
+            RUNS.c.started_at >= since.astimezone(UTC).isoformat(),
+        )
+        if completed_since is not None:
+            query = query.where(RUNS.c.finished_at >= completed_since.astimezone(UTC).isoformat())
+        async with self.database.transaction() as connection:
+            rows = await connection.execute(query)
+            return any(
+                row.status == JobStatus.PARTIAL or ProcurementFailure.from_history(row.error) is not None
+                for row in rows
+            )
+
     async def _finished(
         self,
         connection: AsyncConnection,
@@ -183,9 +201,18 @@ class AsyncJobRepository:
         now: datetime,
         duration_ms: int,
         error: str | None,
+        procurement: ProcurementResult | None = None,
     ) -> None:
         stamp = now.isoformat()
         status = (JobStatus.SUCCESS if error is None else JobStatus.ERROR).value
+        success_time = stamp
+        if name == JOBS.ozon_procurement.name and procurement is not None:
+            status = procurement.status.value
+            error = procurement.error or procurement.diagnostic
+            if procurement.status == JobStatus.ERROR and procurement.has_partial and error:
+                error = ProcurementFailure(published=JobStatus.PARTIAL, reason=error).model_dump_json()
+            if procurement.published_at:
+                success_time = procurement.published_at.astimezone(UTC).isoformat()
         await connection.execute(
             update(STATES)
             .where(
@@ -199,7 +226,7 @@ class AsyncJobRepository:
                 duration_ms=duration_ms,
                 error=error,
                 updated_at=stamp,
-                last_success_at=stamp if error is None else STATES.c.last_success_at,
+                last_success_at=success_time if status == JobStatus.SUCCESS else STATES.c.last_success_at,
             )
         )
         await connection.execute(
@@ -223,6 +250,7 @@ class AsyncJobRepository:
         error: str | None,
         next_run_at: datetime | None = None,
         attempt_number: int = 0,
+        procurement: ProcurementResult | None = None,
     ) -> None:
         async with self.database.transaction(write=True) as connection:
             if next_run_at is not None:
@@ -242,7 +270,7 @@ class AsyncJobRepository:
                 if updated.rowcount != 1:
                     raise RuntimeError(f"Scheduled run ownership changed: {name}/{run_id}")
                 await self._next_run(connection, name, next_run_at.isoformat(), finished_at.isoformat())
-            await self._finished(connection, name, run_id, finished_at, duration_ms, error)
+            await self._finished(connection, name, run_id, finished_at, duration_ms, error, procurement)
         if error is not None:
             diagnostic(
                 "sync_job_failed",
