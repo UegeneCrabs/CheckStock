@@ -67,7 +67,7 @@ class ProcurementTests(IsolatedAsyncioTestCase):
         destination = sheet_tests.ProcurementDestination(
             document_id=sheet_tests.DOC, sheet_id=sheet_tests.TARGET
         )
-        self.sheet = sheet_tests.OzonProcurementSheet(self.google, destination)
+        self.sheet = sheet_tests.OzonProcurementSheet(self.google, destination, self.google.publications)
         self.service = ProcurementService(self.source, self.sheet)
 
     async def export(self, *items, status="success"):
@@ -581,12 +581,14 @@ class ProcurementTests(IsolatedAsyncioTestCase):
 
         await self.publish("partial", self.complete(storefront=None, card=None))
         saved = self.google.snapshot()
+        self.source.load.reset_mock()
         self.source.load.side_effect = ProcurementError(ProcurementIssue.REVISION)
         # When
         result = await self.service.run(DAY)
         # Then
         self.assertEqual(result.status, "error")
         self.assertTrue(result.has_partial)
+        self.assertEqual(self.source.load.await_count, 2)
         self.assertEqual(self.google.snapshot(), saved)
         rows = await self.publish("partial", self.complete(storefront=None))
         self.assertEqual(rows[0][4:7], [60, "—", 36])

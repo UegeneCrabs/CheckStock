@@ -1,7 +1,9 @@
 import asyncio
+from collections import Counter
 from datetime import UTC, datetime
 
-from app.core.constants import OZON_PRICES, OzonPriceSource, OzonPriceState
+from app.config import settings
+from app.core.constants import OZON_PRICES, TIME, OzonPriceSource, OzonPriceState, OzonStockView
 from app.core.logging_config import tagged_logger
 from app.dto.ozon_commissions import FboCommissionObservation, FboCommissionValue
 from app.dto.ozon_prices import (
@@ -13,7 +15,7 @@ from app.dto.ozon_prices import (
     WebsiteEvidence,
 )
 from app.infrastructure.async_resources import AsyncResources
-from app.infrastructure.ozon_stock_repository import OzonStockRepository
+from app.infrastructure.ozon_economics_repository import OzonEconomicsRepository
 from app.jobs import async_locks
 from app.ozon import tokens
 from app.ozon.async_prices import AsyncPricesClient
@@ -84,33 +86,48 @@ async def sync_store(store: str, resources: AsyncResources) -> PriceSyncResult:
         closed = await repository.close_days(store, datetime.now(UTC))
         closed_commissions = await resources.commissions.close_days(store, datetime.now(UTC))
         commission_count = 0
-        paused = {
-            item.article for item in await OzonStockRepository(resources.database).paused_products((store,))
-        }
+        catalog = await OzonEconomicsRepository(
+            resources.database, article_daily_path=settings.ozon_advertising_daily_path
+        ).catalog((store,), stock_view=OzonStockView.ALL, today=datetime.now(TIME.moscow_timezone).date())
         identities = {
-            item.product_id: item for item in await repository.catalog(store) if item.offer_id not in paused
+            product.article: PriceIdentity(product_id=int(product.mp_product_id), offer_id=product.article)
+            for product in catalog.products
+            if product.mp_product_id and product.mp_product_id.isdecimal() and int(product.mp_product_id) > 0
         }
         if not identities:
             return PriceSyncResult(stores=1, closed_days=closed, closed_commission_days=closed_commissions)
+        counts = Counter(item.product_id for item in await repository.catalog(store))
+        ambiguous = frozenset(pid for pid, n in counts.items() if n > 1)
+        working = frozenset(product.article for product in catalog.products if not product.stock_paused)
+        site = tuple(
+            item
+            for offer, item in identities.items()
+            if offer in working and item.product_id not in ambiguous
+        )
+        site_offers = frozenset(item.offer_id for item in site)
         client = AsyncPricesClient(resources.http, tokens.get_order_credentials(store))
         errors: list[str] = []
-        seen: set[int] = set()
+        seen: set[str] = set()
         try:
-            async for page in client.seller_pages(tuple(item.offer_id for item in identities.values())):
+            async for page in client.seller_pages(tuple(identities)):
                 observations: list[PriceObservation] = []
                 for item in page.items:
-                    if item.product_id in seen:
-                        raise ValueError("Ozon seller prices repeated product_id")
-                    seen.add(item.product_id)
-                    identity = identities.get(item.product_id)
-                    if identity is None or identity.offer_id != item.offer_id:
+                    if item.offer_id in seen:
+                        raise ValueError("Ozon seller prices repeated offer_id")
+                    seen.add(item.offer_id)
+                    identity = identities.get(item.offer_id)
+                    if identity is None or identity.product_id != item.product_id:
                         raise ValueError("Ozon returned seller prices outside the requested catalog")
                     observations.append(seller_observation(item, page.received_at))
-                await repository.save(store, tuple(observations))
+                commissions = tuple(fbo_commission_observation(item, page.received_at) for item in page.items)
+                await repository.save(
+                    store, tuple(observations), site_offers=site_offers, commissions=commissions
+                )
                 commission_count += await resources.commissions.save(
-                    store, tuple(fbo_commission_observation(item, page.received_at) for item in page.items)
+                    store, tuple(item for item in commissions if item.offer_id in site_offers)
                 )
             checked = datetime.now(UTC)
+            absent = tuple(identity for identity in site if identity.offer_id not in seen)
             await repository.save(
                 store,
                 tuple(
@@ -128,8 +145,7 @@ async def sync_store(store: str, resources: AsyncResources) -> PriceSyncResult:
                             for field in OZON_PRICES.seller_fields
                         ),
                     )
-                    for product_id, identity in identities.items()
-                    if product_id not in seen
+                    for identity in absent
                 ),
             )
             await resources.commissions.save(
@@ -139,20 +155,17 @@ async def sync_store(store: str, resources: AsyncResources) -> PriceSyncResult:
                         **identity.model_dump(),
                         value=FboCommissionValue(received_at=checked, attempted_at=checked),
                     )
-                    for product_id, identity in identities.items()
-                    if product_id not in seen
+                    for identity in absent
                 ),
             )
         except Exception as error:
             logger.warning("ozon_prices_seller_failed store=%s error=%s", store, type(error).__name__)
-            await repository.fail(
-                store, tuple(identities.values()), OZON_PRICES.seller_fields, datetime.now(UTC)
-            )
-            await resources.commissions.fail(store, tuple(identities.values()), datetime.now(UTC))
+            await repository.fail(store, site, OZON_PRICES.seller_fields, datetime.now(UTC))
+            await resources.commissions.fail(store, site, datetime.now(UTC))
             errors.append("seller_prices_failed")
         try:
             website = await website_observations(client, tuple(identities.values()))
-            await repository.save(store, website)
+            await repository.save(store, website, site_offers=site_offers, ambiguous=ambiguous)
             for observation in website:
                 for change in observation.changes:
                     if change.value.state == OzonPriceState.CONFLICT:
@@ -171,9 +184,7 @@ async def sync_store(store: str, resources: AsyncResources) -> PriceSyncResult:
                 errors.append("website_prices_conflict")
         except Exception as error:
             logger.warning("ozon_prices_website_failed store=%s error=%s", store, type(error).__name__)
-            await repository.fail(
-                store, tuple(identities.values()), OZON_PRICES.website_fields, datetime.now(UTC)
-            )
+            await repository.fail(store, site, OZON_PRICES.website_fields, datetime.now(UTC))
             errors.append("website_prices_failed")
         closed += await repository.close_days(store, datetime.now(UTC))
         closed_commissions += await resources.commissions.close_days(store, datetime.now(UTC))

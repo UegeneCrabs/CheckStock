@@ -1,6 +1,7 @@
 import re
 from collections import Counter, defaultdict
 from collections.abc import Sequence
+from math import isfinite
 
 from app import db
 from app.core.constants import OZON_SOURCE, Marketplace
@@ -10,7 +11,6 @@ from app.dto.ozon_source import (
     OzonSourceCatalogIndex,
     OzonSourceCatalogItem,
     OzonSourceCell,
-    OzonSourceHeader,
     OzonSourceMatch,
     OzonSourceReport,
     OzonSourceSelection,
@@ -19,21 +19,12 @@ from app.dto.ozon_source import (
     OzonSourceValues,
 )
 from app.economics.sources import purchase_prices as source
+from app.economics.sources.ozon_1c_sheet import find_header, read_sheets
+from app.economics.sources.ozon_1c_sheet import identifier as _identifier
 from app.repositories import unit_economics_1c as repository
 
 logger = tagged_logger(__name__, "economics", "sources", "ozon")
 MARKETPLACE = Marketplace.OZON.value
-
-
-def _find_header(rows: tuple[tuple[OzonSourceCell, ...], ...]) -> OzonSourceHeader:
-    required = {column for _, column in OZON_SOURCE.columns}
-    for index, row in enumerate(rows[: OZON_SOURCE.header_search_rows]):
-        columns = {source._header_key(value): offset for offset, value in enumerate(row)}
-        if required.issubset(columns):
-            return OzonSourceHeader(index=index, columns=columns)
-    raise source.SourceDataError(
-        "В листе OZON не найдены колонки: Артикул ОЗОН, Тег, Себес, руб, Проч.затр, руб, ДРР %"
-    )
 
 
 def _parse_tag(value: OzonSourceCell) -> OzonSourceTag:
@@ -54,8 +45,8 @@ def _catalog_index(catalog: Sequence[OzonSourceCatalogItem]) -> OzonSourceCatalo
     by_product_id: dict[str, list[OzonSourceCatalogItem]] = defaultdict(list)
     by_sku: dict[str, list[OzonSourceCatalogItem]] = defaultdict(list)
     for item in catalog:
-        product_id = source._identifier(item.mp_product_id)
-        sku = source._identifier(item.mp_sku)
+        product_id = _identifier(item.mp_product_id)
+        sku = _identifier(item.mp_sku)
         if product_id:
             by_product_id[product_id].append(item)
         if sku:
@@ -94,7 +85,8 @@ def _select_source(candidates: Sequence[OzonSourceSelection]) -> OzonSourceSelec
 
 
 def _number(value: OzonSourceCell) -> float | None:
-    return source._number(str(value))
+    number = source._number(str(value))
+    return number if number is not None and isfinite(number) else None
 
 
 def parse_source_values(
@@ -110,7 +102,7 @@ def parse_source_values(
     for sheet in sheets:
         title = source._text(sheet.title)
         sheet_stores = source._sheet_store_slugs(title)
-        header = _find_header(sheet.rows)
+        header = find_header(sheet.rows)
         for source_row, row in enumerate(sheet.rows[header.index + 1 :], start=header.index + 2):
 
             def cell(
@@ -121,13 +113,17 @@ def parse_source_values(
                 column = current_columns[source_columns[name]]
                 return current_row[column] if column < len(current_row) else None
 
-            identifier = source._identifier(cell("product_id"))
-            if not identifier:
-                continue
-            if source._header_key(identifier) == OZON_SOURCE.not_ozon_key:
+            raw = cell("product_id")
+            if source._header_key(raw) == OZON_SOURCE.not_ozon_key:
                 skipped_not_ozon += 1
                 continue
+            if raw is None or not str(raw).strip():
+                continue
             source_rows += 1
+            identifier = _identifier(raw)
+            if not identifier:
+                unmatched += 1
+                continue
             match = _match_item(identifier, index, sheet_stores)
             if not match.candidates:
                 unmatched += 1
@@ -193,14 +189,10 @@ def parse_source_values(
     )
 
 
-def sync_all(sheets: list[dict[str, object]] | None = None) -> dict[str, object]:
+def sync_all() -> dict[str, object]:
     now = source._now()
     try:
-        loaded_sheets = sheets if sheets is not None else source.fetch_sheet_rows(sheet_suffix=MARKETPLACE)
-        report = parse_source_values(
-            tuple(OzonSourceSheet.model_validate(sheet) for sheet in loaded_sheets),
-            repository.list_ozon_source_items(),
-        )
+        report = parse_source_values(read_sheets(), repository.list_ozon_source_items())
         saved = repository.replace_source_values(
             report.rows, report.team_commissions, now, marketplace=MARKETPLACE
         )

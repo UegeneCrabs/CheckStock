@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -9,6 +10,8 @@ from app.core.constants import (
     OZON_PROCUREMENT,
     JobStatus,
     ProcurementAdReason,
+    ProcurementColumn,
+    ProcurementEconomicsReason,
     ProcurementIssue,
     ProcurementPriceIssue,
 )
@@ -32,7 +35,8 @@ class ProcurementFailure(DtoModel):
 
 
 class ProcurementError(Exception):
-    def __init__(self, code: ProcurementIssue):
+    def __init__(self, code: ProcurementIssue, field: ProcurementColumn | None = None):
+        self.field = field
         self.code = code
         super().__init__(code.value)
 
@@ -46,8 +50,38 @@ class ProcurementAd:
     empty_store: bool = False
 
 
+class ProcurementDates(NamedTuple):
+    seller: date | None = None
+    storefront: date | None = None
+    card: date | None = None
+
+
+class Restoration(NamedTuple):
+    operation: str
+    field: str
+
+
+class ProcurementEvidence(DtoModel):
+    model_config = {"str_strip_whitespace": False}
+    store_slug: str
+    article: str
+    product_id: str
+    day: date
+    field: str
+    amount: Decimal
+    received_at: datetime
+    source: str
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ProcurementItem:
+    restorations: tuple[Restoration, ...] = ()
+    origins: tuple[str, ...] = ()
+    operations: tuple[str, ...] = ()
+    dates: ProcurementDates | None = None
+    buyout: Decimal | None = None
+    economics_reason: ProcurementEconomicsReason | None = None
+    recovered: int = 0
     advertising: tuple[ProcurementAd, ...] = ()
     seller_issue: ProcurementPriceIssue | None = None
     storefront_issue: ProcurementPriceIssue | None = None
@@ -77,6 +111,8 @@ class ProcurementRow(NamedTuple):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ProcurementVersion:
+    checksum: str = ""
+    dates: tuple[ProcurementDates, ...] = ()
     day: date
     status: JobStatus
     token: str
@@ -86,6 +122,9 @@ class ProcurementVersion:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ProcurementTable:
+    operations: tuple[str, ...] = ()
+    guard: Callable[[], Awaitable[None]] | None = None
+    dates: tuple[ProcurementDates, ...] = ()
     summary: str | None = None
     status: JobStatus = JobStatus.SUCCESS
     expected: ProcurementVersion | None = None
@@ -110,3 +149,24 @@ class ProcurementResult:
     has_partial: bool = False
     diagnostic: str | None = None
     error: str | None = None
+
+
+class RecoveryRow(DtoModel):
+    store_slug: str
+    article: str
+    product_id: str | None
+    available: tuple[str, ...]
+    missing: tuple[str, ...]
+    dates: ProcurementDates
+    sources: tuple[str, ...]
+
+
+class RecoveryReport(DtoModel):
+    day: date
+    stores: tuple[str, ...]
+    version: str
+    request_hash: str
+    calculation_version: int = OZON_PROCUREMENT.recovery_version
+    additions: tuple[ProcurementEvidence, ...]
+    rejected: tuple[str, ...]
+    rows: tuple[RecoveryRow, ...]

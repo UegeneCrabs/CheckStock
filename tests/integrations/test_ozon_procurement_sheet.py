@@ -48,10 +48,36 @@ class Snapshot(NamedTuple):
     markers: list[GoogleObject]
 
 
+class MapEmulator:
+    def __init__(self):
+        self.versions = {}
+
+    async def reserve(self, token, table):
+        assert self.versions[token][2] == table
+
+    async def discard(self, token):
+        self.versions.pop(token, None)
+
+    async def prepare(self, destination, token, checksum, table):
+        self.versions[token] = (destination, checksum, table)
+
+    async def confirm(self, destination, token, checksum, day, rows, status):
+        expected, signature, table = self.versions[token]
+        assert (expected, signature, table.day, table.rows, table.status) == (
+            destination,
+            checksum,
+            day,
+            rows,
+            status,
+        )
+        return table.dates
+
+
 class SheetsEmulator(GoogleWeekClient):
     """Минимальная модель таблицы с применением каждого HTTP-пакета как единого изменения."""
 
     def __init__(self) -> None:
+        self.publications = MapEmulator()
         self.tabs: dict[int, GoogleObject] = {
             0: {"sheetId": 0, "title": "Ракета"},
             982581636: {"sheetId": 982581636, "title": "Озон"},
@@ -262,7 +288,7 @@ class ProcurementSheetTests(unittest.IsolatedAsyncioTestCase):
         self.issue = ProcurementIssue
         self.error = ProcurementError
         self.google = SheetsEmulator()
-        self.sheet = self.sheet_type(self.google, self.destination)
+        self.sheet = self.sheet_type(self.google, self.destination, self.google.publications)
 
     @staticmethod
     def table(size: int = 6, *, day: date = YESTERDAY, padding: int = 0) -> "ProcurementTable":
@@ -428,7 +454,9 @@ class ProcurementSheetTests(unittest.IsolatedAsyncioTestCase):
         # When
         for destination in blocked:
             with self.assertRaises(self.error) as error:
-                await self.sheet_type(self.google, destination).publish(self.next_table())
+                await self.sheet_type(self.google, destination, self.google.publications).publish(
+                    self.next_table()
+                )
             self.assertEqual(error.exception.code, self.issue.DESTINATION)
         # Then
         self.assertEqual(self.google.writes, 0)
@@ -524,8 +552,19 @@ class ProcurementSheetTests(unittest.IsolatedAsyncioTestCase):
         # Then
         for marker, expected in ((before, "partial"), (after, "success")):
             self.assertEqual(
-                set(marker), {"day", "version", "published_at", "stage_id", "status", "row_count", "checksum"}
+                set(marker),
+                {
+                    "day",
+                    "version",
+                    "published_at",
+                    "stage_id",
+                    "status",
+                    "row_count",
+                    "checksum",
+                    "provenance",
+                },
             )
+            self.assertIs(marker["provenance"], True)
             self.assertEqual(marker["day"], YESTERDAY.isoformat())
             self.assertEqual((marker["row_count"], marker["status"]), (2, expected))
             self.assertEqual(UUID(marker["version"]).version, 4)
@@ -829,7 +868,7 @@ class ScheduledSheet:
         self.now = datetime(2026, 12, 15, 5, tzinfo=TIME.moscow_timezone)
         self.google = SheetsEmulator()
         self.sheet = OzonProcurementSheet(
-            self.google, ProcurementDestination(document_id=DOC, sheet_id=TARGET)
+            self.google, ProcurementDestination(document_id=DOC, sheet_id=TARGET), self.google.publications
         )
         self.service = ProcurementService(source, self.sheet)
         self.job = ozon_procurement.job()

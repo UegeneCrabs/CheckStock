@@ -88,11 +88,14 @@ from app.infrastructure.ozon_analytics_repository import OzonAnalyticsRepository
 from app.infrastructure.ozon_cabinet_repository import OzonCabinetRepository
 from app.infrastructure.ozon_history_repository import OzonHistoryRepository
 from app.infrastructure.ozon_limits_repository import OzonLimitsRepository
+from app.infrastructure.ozon_list_revision import OzonListRevisionReader
 from app.infrastructure.ozon_margin_repository import OzonMarginRepository
 from app.infrastructure.ozon_price_changes_repository import OzonPriceChangeRepository
+from app.infrastructure.ozon_procurement_publications import OzonProcurementPublications
 from app.infrastructure.ozon_procurement_repository import OzonProcurementRepository
 from app.infrastructure.ozon_promotion_entry_repository import OzonPromotionEntryRepository
 from app.infrastructure.ozon_reports_repository import OzonReportsRepository
+from app.infrastructure.ozon_source_revisions import RevisionReport
 from app.infrastructure.ozon_stock_repository import OzonStockRepository
 from app.infrastructure.ozon_tariff_catalog import INDEX as OZON_TARIFF_INDEX
 from app.infrastructure.spp_history_repository import SqlAlchemySppHistoryRepository
@@ -151,13 +154,27 @@ def ozon_procurement_service(resources: "AsyncResources") -> ProcurementService:
     source = OzonProcurementRepository(
         resources.database,
         settings.ozon_advertising_daily_path,
-        partial(resources.ozon_list_cache.revision, tuple(STORES)),
+        partial(
+            OzonListRevisionReader(
+                resources.database,
+                settings.ozon_products_cache_import_marker,
+                advertising_daily=settings.ozon_advertising_daily_path,
+                advertising_credentials=settings.ozon_tokens_path,
+            ).report_revision,
+            RevisionReport.PROCUREMENT,
+            tuple(STORES),
+        ),
     )
     destination = ProcurementDestination(
         document_id=settings.ozon_procurement_document_id,
         sheet_id=settings.ozon_procurement_sheet_id,
     )
-    return ProcurementService(source, OzonProcurementSheet(GoogleWeekClient(resources.http), destination))
+    return ProcurementService(
+        source,
+        OzonProcurementSheet(
+            GoogleWeekClient(resources.http), destination, OzonProcurementPublications(resources.database)
+        ),
+    )
 
 
 def ozon_reports_service(resources: "AsyncResources") -> OzonReportsService:
@@ -174,7 +191,10 @@ def ozon_reports_service(resources: "AsyncResources") -> OzonReportsService:
 
 
 def ozon_margin_service(resources: "AsyncResources") -> OzonMarginService:
-    return OzonMarginService(OzonMarginRepository(resources.database, settings.ozon_advertising_daily_path))
+    return OzonMarginService(
+        OzonMarginRepository(resources.database, settings.ozon_advertising_daily_path),
+        dimensions=lambda store, articles: ozon_logistics_client(resources, store).dimensions(articles),
+    )
 
 
 def fbo_stock_service(resources: "AsyncResources") -> FboStockService:
@@ -490,7 +510,7 @@ def ozon_cabinet_service(resources: "AsyncResources") -> OzonCabinetService:
         )
 
     return OzonCabinetService(
-        OzonCabinetRepository(resources.database),
+        OzonCabinetRepository(resources.database, article_daily_path=settings.ozon_advertising_daily_path),
         load_orders,
         AsyncLogisticsRepository(resources.database).articles,
         lambda: datetime.now(UTC),

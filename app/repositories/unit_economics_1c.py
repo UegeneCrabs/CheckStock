@@ -1,7 +1,11 @@
 import json
+from dataclasses import dataclass
+from datetime import date
 from itertools import batched
 
 from app.core.constants import DATABASE
+from app.dto.ozon_calendar import OzonCalendarJournal
+from app.dto.ozon_margin import OzonMarginSnapshot
 from app.dto.ozon_source import OzonSourceCatalogItem, OzonSourceValues
 from app.dto.unit_economics_1c import (
     UnitEconomics1CCabinetSettings,
@@ -10,6 +14,7 @@ from app.dto.unit_economics_1c import (
     UnitEconomics1CProductSettings,
     UnitEconomics1CProductSettingsRequest,
 )
+from app.infrastructure.ozon_procurement_daily import MarginObservation
 from app.infrastructure.ozon_product_scope import OzonProductKeys
 from app.repositories.core import WRITE_LOCK, get_connection
 
@@ -99,10 +104,49 @@ def list_ozon_source_items() -> tuple[OzonSourceCatalogItem, ...]:
     with get_connection() as conn:
         rows = conn.execute(
             "SELECT id, store_slug, article, mp_product_id, mp_sku FROM stock_items "
-            "WHERE marketplace='OZON' AND is_service=0 "
-            "AND (mp_product_id IS NOT NULL OR mp_sku IS NOT NULL)"
+            "WHERE marketplace='OZON' AND is_service=0"
         ).fetchall()
     return tuple(OzonSourceCatalogItem.model_validate(dict(row)) for row in rows)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OzonSourceEvidence:
+    item_id: int
+    daily: OzonMarginSnapshot | None
+    procurement: MarginObservation | None
+    journal: OzonCalendarJournal | None
+
+
+def ozon_source_evidence(day: date) -> tuple[OzonSourceEvidence, ...]:
+    with get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT items.id, daily.payload, procurement.margin_payload, journal.payload_json
+            FROM stock_items items
+            LEFT JOIN ozon_margin_daily daily ON daily.store_slug=items.store_slug
+                AND daily.article=items.article AND daily.day=?
+            LEFT JOIN ozon_procurement_daily procurement ON procurement.store_slug=items.store_slug
+                AND procurement.article=items.article AND procurement.day=?
+            LEFT JOIN economics_daily journal ON journal.store_slug=items.store_slug
+                AND journal.marketplace=items.marketplace AND journal.article=items.article AND journal.day=?
+            WHERE items.marketplace='OZON' AND items.is_service=0
+                AND (procurement.product_id IS NULL OR procurement.product_id=items.mp_product_id)
+            """,
+            (day.isoformat(),) * 3,
+        ).fetchall()
+    return tuple(
+        OzonSourceEvidence(
+            item_id=int(str(row["id"])),
+            daily=OzonMarginSnapshot.model_validate_json(str(row["payload"])) if row["payload"] else None,
+            procurement=MarginObservation.model_validate_json(str(row["margin_payload"]))
+            if row["margin_payload"]
+            else None,
+            journal=OzonCalendarJournal.model_validate_json(str(row["payload_json"]))
+            if row["payload_json"]
+            else None,
+        )
+        for row in rows
+    )
 
 
 def get_ozon_source_values(

@@ -7,7 +7,7 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Protocol
 from uuid import UUID
 
-from app.core.constants import OzonAnalyticsReason
+from app.core.constants import JobStatus, OzonAnalyticsReason
 from app.dto.agent_ozon import AgentOzonRows
 from app.dto.agent_query import ReportQuery
 from app.dto.agent_rating import RatingRequest, RatingSources
@@ -55,7 +55,15 @@ from app.dto.ozon_limits import (
     PerformanceLease,
     PerformanceQuotaRequest,
 )
-from app.dto.ozon_procurement import ProcurementItem, ProcurementTable, ProcurementVersion
+from app.dto.ozon_procurement import (
+    ProcurementDates,
+    ProcurementDestination,
+    ProcurementItem,
+    ProcurementRow,
+    ProcurementTable,
+    ProcurementVersion,
+    RecoveryReport,
+)
 from app.dto.ozon_reports import (
     OzonProfitQuery,
     OzonReportCatalogItem,
@@ -109,7 +117,7 @@ from app.dto.identity import (
 )
 from app.dto.ozon_cabinet import OzonBuyoutSnapshot, OzonCabinetRecord, OzonCabinetSave
 from app.dto.ozon_history import OzonChartSettings, OzonHistoryEvidence, OzonHistoryQuery
-from app.dto.ozon_logistics import LogisticsStoreSnapshot
+from app.dto.ozon_logistics import LogisticsDimensions, LogisticsStoreSnapshot
 from app.dto.ozon_margin import OzonMarginSnapshot
 from app.dto.ozon_price_changes import (
     OzonPriceChangeIdentity,
@@ -216,6 +224,12 @@ class OzonHistoryReader(Protocol):
 
 
 class OzonMarginStore(Protocol):
+    async def missing_dimensions(self, store: str, now: datetime) -> tuple[str, ...]: ...
+
+    async def capture(
+        self, stores: tuple[str, ...], now: datetime, *, dimensions: tuple[LogisticsDimensions, ...] = ()
+    ) -> tuple[OzonMarginSnapshot, ...]: ...
+
     async def current(self, stores: tuple[str, ...], now: datetime) -> tuple[OzonMarginSnapshot, ...]: ...
 
     async def save(self, snapshots: tuple[OzonMarginSnapshot, ...], now: datetime) -> None: ...
@@ -630,8 +644,41 @@ class AgentRatingReader(Protocol):
     async def read(self, query: RatingRequest) -> RatingSources: ...
 
 
+class RecoverySource(Protocol):
+    async def load(
+        self, stores: tuple[str, ...], day: date, *, historical: bool
+    ) -> tuple[ProcurementItem, ...]: ...
+
+
+class RecoveryStore(Protocol):
+    async def stamp(self) -> str: ...
+    async def get(self, version: str) -> RecoveryReport | None: ...
+    async def save(self, report: RecoveryReport, stamp: str) -> RecoveryReport: ...
+    async def cancel(self, day: date, stores: tuple[str, ...], version: str) -> None: ...
+
+
 class ProcurementSource(Protocol):
     async def load(self, stores: tuple[str, ...], day: date) -> tuple[ProcurementItem, ...]: ...
+
+
+class ProcurementPublications(Protocol):
+    async def reserve(self, token: str, table: ProcurementTable) -> None: ...
+
+    async def discard(self, token: str) -> None: ...
+
+    async def prepare(
+        self, destination: ProcurementDestination, token: str, checksum: str, table: ProcurementTable
+    ) -> None: ...
+
+    async def confirm(
+        self,
+        destination: ProcurementDestination,
+        token: str,
+        checksum: str,
+        day: date,
+        rows: tuple[ProcurementRow, ...],
+        status: JobStatus,
+    ) -> tuple[ProcurementDates, ...]: ...
 
 
 class ProcurementPublisher(Protocol):

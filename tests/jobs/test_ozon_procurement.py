@@ -70,7 +70,7 @@ def item(day, store, seller, buyout, article="A-1"):
     )
 
 
-class ProcurementScheduleTests(IsolatedAsyncioTestCase):
+class ProcurementScheduleCase(IsolatedAsyncioTestCase):
     database_url = ""
 
     async def asyncSetUp(self):
@@ -96,7 +96,7 @@ class ProcurementScheduleTests(IsolatedAsyncioTestCase):
         self.enterContext(patch("app.jobs.catalog.settings", configured))
         self.google = sheets.SheetsEmulator()
         destination = ProcurementDestination(document_id=sheets.DOC, sheet_id=sheets.TARGET)
-        self.adapter = OzonProcurementSheet(self.google, destination)
+        self.adapter = OzonProcurementSheet(self.google, destination, self.google.publications)
         previous = sheets.ProcurementSheetTests.table(10, day=sheets.PREVIOUS)
         self.google.cells[sheets.TARGET][0] = list(previous.header)
         clock = self.enterContext(patch("app.integrations.ozon_procurement_sheet.datetime", wraps=datetime))
@@ -317,6 +317,8 @@ class ProcurementScheduleTests(IsolatedAsyncioTestCase):
                 finally:
                     release.set()
 
+
+class ProcurementScheduleTests(ProcurementScheduleCase):
     # Тест-кейс: Время и дата
     # allureid: da97b4e3-455e-41fa-a535-bef407f437c7
     async def test_daily_boundary(self):
@@ -578,7 +580,7 @@ class ProcurementScheduleTests(IsolatedAsyncioTestCase):
         # Given
         await self.prepare_retry()
 
-        async def fail(day):
+        async def fail(day, **kwargs):
             self.now, self.finish_at = self.finish_at, None
             raise RuntimeError(f"failure {day} SECRET-ARTICLE")
 
@@ -832,9 +834,9 @@ class ProcurementScheduleTests(IsolatedAsyncioTestCase):
         self.finish_at = BOUNDARY + timedelta(seconds=5)
         started = []
 
-        async def record_start(day):
+        async def record_start(day, **kwargs):
             started.extend([await self.row(SCHEDULES), await self.row(STATES), await self.history()])
-            return await original(day)
+            return await original(day, **kwargs)
 
         # When
         with (

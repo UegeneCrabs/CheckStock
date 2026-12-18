@@ -1,9 +1,9 @@
-from dataclasses import dataclass
+from collections import defaultdict
+from dataclasses import replace
 from datetime import date, timedelta
-from decimal import Decimal
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import literal, select
 
 from app.application.ozon_report_work import report_items
 from app.core.constants import (
@@ -17,44 +17,35 @@ from app.core.constants import (
     ProcurementPriceIssue,
 )
 from app.dto.ozon_advertising import AdvertisingPeriod, AdvertisingSourceDay
-from app.dto.ozon_analytics import OzonAnalyticsPrice
-from app.dto.ozon_economics import OzonProductsQuery
+from app.dto.ozon_economics import OzonCatalogProduct, OzonProductsQuery
 from app.dto.ozon_prices import PriceValue
-from app.dto.ozon_procurement import ProcurementAd, ProcurementError, ProcurementItem
+from app.dto.ozon_procurement import (
+    ProcurementAd,
+    ProcurementDates,
+    ProcurementError,
+    ProcurementEvidence,
+    ProcurementItem,
+    RecoveryReport,
+    Restoration,
+)
 from app.economics.ozon_margin import calculate_day
 from app.infrastructure.async_database import AsyncDatabase, table_for
 from app.infrastructure.async_orders_repository import AsyncOrdersRepository
-from app.infrastructure.async_prices_repository import stored_price_values
 from app.infrastructure.async_turnover_repository import AsyncTurnoverRepository
 from app.infrastructure.ozon_article_reports import article_advertising_history
 from app.infrastructure.ozon_economics_repository import OzonEconomicsRepository
 from app.infrastructure.ozon_list_revision import RevisionReader
-from app.infrastructure.ozon_margin_repository import OzonMarginRepository
+from app.infrastructure.ozon_margin_orm import OzonMarginDailyRecord
 from app.infrastructure.ozon_prices_orm import OzonPriceDailyRecord
+from app.infrastructure.ozon_procurement_economics import procurement_economics
+from app.infrastructure.ozon_procurement_orm import (
+    OzonProcurementPriceRecord,
+    ProcurementDailyRecord,
+    ProcurementRecoveryRecord,
+)
+from app.infrastructure.ozon_procurement_prices import ProcurementPrice, ProcurementPrices, procurement_prices
 from app.ozon.advertising_normalizer import daily_expense, kind_source, source_days, spend_summary
 from app.ozon.advertising_read_index import AdvertisingReadIndex
-from app.ozon.history_normalizer import observed_price
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class _ObservedPrice:
-    amount: Decimal | None = None
-    issue: ProcurementPriceIssue | None = None
-
-
-def _observation(value: PriceValue | None, day: date) -> _ObservedPrice:
-    amount = observed_price(value, day)
-    if amount is not None or value is None:
-        return _ObservedPrice(amount=amount)
-    if value.state == OzonPriceState.CONFLICT:
-        return _ObservedPrice(issue=ProcurementPriceIssue.CONFLICT)
-    if value.amount is None:
-        if value.state == OzonPriceState.MISSING and value.received_at is None:
-            return _ObservedPrice()
-        return _ObservedPrice(issue=ProcurementPriceIssue.AMOUNT)
-    if value.received_at is None:
-        return _ObservedPrice(issue=ProcurementPriceIssue.TIME)
-    return _ObservedPrice(issue=ProcurementPriceIssue.DATE)
 
 
 def _advertising_reason(
@@ -92,35 +83,83 @@ class OzonProcurementRepository:
         self.article_daily_path = article_daily_path
         self.revision = revision
 
-    async def _prices(self, stores: tuple[str, ...], day: date) -> tuple[OzonAnalyticsPrice, ...]:
+    async def _historical_products(
+        self, stores: tuple[str, ...], day: date
+    ) -> tuple[OzonCatalogProduct, ...]:
         prices = table_for(OzonPriceDailyRecord).c
-        query = select(prices.store_slug, prices.offer_id, prices.product_id, prices.last_payload).where(
-            prices.store_slug.in_(stores), prices.day == day.isoformat()
-        )
-        async with self.database.transaction() as connection:
-            rows = await connection.execute(query)
-        return tuple(
-            OzonAnalyticsPrice(
-                store_slug=row.store_slug,
-                article=row.offer_id,
-                product_id=row.product_id,
-                day=day,
-                values=stored_price_values(row.last_payload),
+        fields = table_for(OzonProcurementPriceRecord).c
+        daily = table_for(ProcurementDailyRecord).c
+        margin = table_for(OzonMarginDailyRecord).c
+        keys = (
+            select(prices.store_slug, prices.offer_id, prices.product_id)
+            .where(prices.store_slug.in_(stores), prices.day == day.isoformat())
+            .union(
+                select(fields.store_slug, fields.offer_id, fields.product_id).where(
+                    fields.store_slug.in_(stores), fields.day == day.isoformat()
+                ),
+                select(daily.store_slug, daily.article, daily.product_id).where(
+                    daily.store_slug.in_(stores), daily.day == day.isoformat()
+                ),
+                select(margin.store_slug, margin.article, literal(None)).where(
+                    margin.store_slug.in_(stores), margin.day == day.isoformat()
+                ),
             )
-            for row in rows
+        )
+        cards: dict[tuple[str, str], set[str]] = defaultdict(set)
+        async with self.database.transaction() as connection:
+            for store, article, product_id in await connection.execute(keys):
+                ids = cards[store, article]
+                if product_id:
+                    ids.add(product_id)
+        return tuple(
+            OzonCatalogProduct(
+                id=f"ozon:{store}:{article}",
+                store_slug=store,
+                store_name=store,
+                article=article,
+                barcode=None,
+                name=article,
+                image_url=None,
+                mp_sku=None,
+                mp_product_id=next(iter(ids)) if len(ids) == 1 else None,
+            )
+            for (store, article), ids in sorted(cards.items())
         )
 
-    async def load(self, stores: tuple[str, ...], day: date) -> tuple[ProcurementItem, ...]:
+    async def _operations(self, stores: tuple[str, ...], day: date) -> tuple[RecoveryReport, ...]:
+        ops = table_for(ProcurementRecoveryRecord).c
+        async with self.database.transaction() as connection:
+            saved = await connection.scalars(
+                select(ops.payload).where(
+                    ops.day.in_((day.isoformat(), (day - timedelta(days=1)).isoformat())), ops.cancelled == 0
+                )
+            )
+        return tuple(
+            report
+            for payload in saved
+            if (report := RecoveryReport.model_validate_json(payload)).day in (day, day - timedelta(days=1))
+            and set(stores).intersection(report.stores)
+        )
+
+    async def load(
+        self, stores: tuple[str, ...], day: date, *, historical: bool = False
+    ) -> tuple[ProcurementItem, ...]:
         before = await self.revision()
         today = day + timedelta(days=1)
         period = AdvertisingPeriod(start=day, end=day)
         reports = await article_advertising_history(
             self.database, self.article_daily_path, stores, period, ""
         )
-        catalog = await OzonEconomicsRepository(
-            self.database, article_daily_path=self.article_daily_path
-        ).catalog(stores, stock_view=OzonStockView.ALL, today=today)
-        selected = {product.store_slug for product in catalog.products}
+        products = (
+            await self._historical_products(stores, day)
+            if historical
+            else (
+                await OzonEconomicsRepository(
+                    self.database, article_daily_path=self.article_daily_path
+                ).catalog(stores, stock_view=OzonStockView.ALL, today=today)
+            ).products
+        )
+        selected = {product.store_slug for product in products}
         required = {kind_source(kind) for kind in OZON_ADVERTISING.required_spend_kinds}
         indexes = {}
         issues: dict[str, tuple[ProcurementAd, ...]] = {}
@@ -146,14 +185,37 @@ class OzonProcurementRepository:
             )
             if store not in selected:
                 empty.extend(issues[store])
+        operations = await self._operations(stores, day)
+        additions: dict[tuple[str, str, str], list[ProcurementEvidence]] = defaultdict(list)
+        references: dict[tuple[str, str, str], list[Restoration]] = defaultdict(list)
         prices = {
-            (item.store_slug, item.product_id, item.article): item.values
-            for item in await self._prices(stores, day)
+            (p.store_slug, p.offer_id, p.product_id): p
+            for p in await procurement_prices(self.database, stores, day)
         }
+        for operation in sorted(operations, key=lambda op: op.day, reverse=True):
+            for entry in operation.additions:
+                key = entry.store_slug, entry.article, entry.product_id
+                if entry.day != operation.day or entry.store_slug not in stores:
+                    continue
+                if entry.field in ProcurementDates._fields:
+                    restored = _restore_price(key, prices.get(key), entry)
+                    if restored is None:
+                        continue
+                    prices[key] = restored
+                elif entry.day != day:
+                    continue
+                additions[key].append(entry)
+                references[key].append(Restoration(operation.version, entry.field))
         margins = {
             (item.store_slug, item.article): item
-            for item in await OzonMarginRepository(self.database).history(stores, day, day)
-            if item.day == day
+            for item in await procurement_economics(
+                self.database,
+                stores,
+                day,
+                products,
+                prices=tuple(prices.values()),
+                recovered=tuple(e for group in additions.values() for e in group),
+            )
         }
         states = await AsyncOrdersRepository(self.database).state_evidence(stores, day, day)
         turnover = await AsyncTurnoverRepository(self.database).load(
@@ -163,13 +225,18 @@ class OzonProcurementRepository:
             raise ProcurementError(ProcurementIssue.REVISION)
 
         result: list[ProcurementItem] = []
-        async for product in report_items(catalog.products):
+        async for product in report_items(products):
             store, article = product.store_slug, product.article
-            snapshot = margins.get((store, article))
-            price = prices.get((store, product.mp_product_id, article)) if product.mp_product_id else None
-            seller = _observation(price.seller_price if price else None, day)
-            storefront = _observation(price.black_price if price else None, day)
-            card = _observation(price.green_price if price else None, day)
+            economic = margins[store, article]
+            snapshot = economic.snapshot
+            card_key = store, article, product.mp_product_id or ""
+            price = prices.get(card_key) if product.mp_product_id else None
+            unavailable = ProcurementPrice(
+                issue=None if product.mp_product_id else ProcurementPriceIssue.IDENTITY
+            )
+            seller = price.seller if price else unavailable
+            storefront = price.storefront if price else unavailable
+            card = price.card if price else unavailable
             expenses = None
             if not issues[store]:
                 expenses = spend_summary(
@@ -181,6 +248,23 @@ class OzonProcurementRepository:
             result.append(
                 ProcurementItem(
                     product=product,
+                    restorations=tuple(references.get(card_key, ())),
+                    origins=(
+                        *economic.origins,
+                        *(
+                            f"{field} {v.value.source or 'price_history'} {v.value.received_at.isoformat()}"
+                            for field, v in zip(
+                                ProcurementDates._fields, (seller, storefront, card), strict=True
+                            )
+                            if v.value
+                            and v.value.received_at
+                            and not any(r.field == field for r in references.get(card_key, ()))
+                        ),
+                    ),
+                    recovered=len(additions.get(card_key, ())),
+                    buyout=economic.buyout,
+                    economics_reason=economic.reason,
+                    dates=ProcurementDates(seller.day, storefront.day, card.day),
                     seller=seller.amount,
                     seller_issue=seller.issue,
                     storefront=storefront.amount,
@@ -193,3 +277,33 @@ class OzonProcurementRepository:
                 )
             )
         return tuple(result)
+
+
+def _restore_price(
+    key: tuple[str, str, str], price: ProcurementPrices | None, entry: ProcurementEvidence
+) -> ProcurementPrices | None:
+    empty = ProcurementPrice()
+    price = price or ProcurementPrices(
+        store_slug=key[0],
+        offer_id=key[1],
+        product_id=key[2],
+        seller=empty,
+        storefront=empty,
+        card=empty,
+        commission=None,
+    )
+    current: ProcurementPrice = getattr(price, entry.field)
+    if (current.day and current.day >= entry.day) or current.issue in (
+        ProcurementPriceIssue.AMBIGUOUS,
+        ProcurementPriceIssue.CONFLICT,
+    ):
+        return None
+    value = PriceValue(
+        amount=entry.amount, received_at=entry.received_at, state=OzonPriceState.AVAILABLE, currency="RUB"
+    )
+    restored = ProcurementPrice(value=value)
+    if entry.field == "seller":
+        return replace(price, seller=restored)
+    if entry.field == "storefront":
+        return replace(price, storefront=restored)
+    return replace(price, card=restored)

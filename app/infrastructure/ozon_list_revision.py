@@ -24,8 +24,10 @@ from app.infrastructure.ozon_cabinet_orm import OzonEconomicsRevisionRecord, Ozo
 from app.infrastructure.ozon_source_revisions import (
     GLOBAL_SCOPE,
     HISTORY_SOURCES,
+    PROCUREMENT_SOURCES,
     PROFIT_SOURCES,
     RevisionReport,
+    source_revisions_ready,
 )
 
 ListRevision = ReportRevision
@@ -121,6 +123,8 @@ class OzonListRevisionReader:
         return await self._revision()
 
     async def report_revision(self, report: RevisionReport, stores: tuple[str, ...]) -> ListRevision:
+        if report == RevisionReport.PROCUREMENT and not await source_revisions_ready(self.database):
+            raise RevisionUnavailable
         return await self._revision(stores=stores, report=report)
 
     async def _revision(
@@ -170,6 +174,8 @@ class OzonListRevisionReader:
                 if report is not None or self.extended:
                     source = table_for(OzonSourceRevisionRecord).c
                     tracked = HISTORY_SOURCES if history else PROFIT_SOURCES
+                    if report == RevisionReport.PROCUREMENT:
+                        tracked = PROCUREMENT_SOURCES
                     versions = select(
                         literal(3).label("kind"),
                         source.source.label("name"),

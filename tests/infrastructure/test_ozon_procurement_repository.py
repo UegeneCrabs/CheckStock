@@ -59,6 +59,7 @@ from app.infrastructure.ozon_margin_orm import OzonMarginDailyRecord
 from app.infrastructure.ozon_prices_orm import OzonPriceDailyRecord
 from app.ozon.advertising_normalizer import source_days
 from app.ozon.async_performance import PerformanceApiFailure, response_error
+from app.repositories import schema
 
 RUN = datetime(2026, 12, 16, 5, tzinfo=TIME.moscow_timezone)
 DAY = date(2026, 12, 15)
@@ -79,6 +80,17 @@ class ProcurementDatabaseCase(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch("app.ozon.tokens.has_performance_credentials", return_value=True))
         self.revision = AsyncMock(return_value=ReportRevision((), None))
         names = (
+            *[key for key in schema.OrmBase.metadata.tables if key.startswith("ozon_procurement_")],
+            "ozon_fbo_commissions_current",
+            "ozon_fbo_commissions_daily",
+            "ozon_buyout_daily",
+            "ozon_storage_runs",
+            "ozon_storage_daily",
+            "ozon_logistics_daily",
+            "ozon_logistics_runs",
+            "ozon_buyout_runs",
+            "ozon_cabinet_settings",
+            "unit_economics_1c_source_values",
             "stock_items",
             "mp_stock",
             "ff_stock",
@@ -94,6 +106,7 @@ class ProcurementDatabaseCase(unittest.IsolatedAsyncioTestCase):
             "ozon_margin_daily",
             "economics_daily",
             "ozon_economics_store_revisions",
+            "ozon_cache_source_revisions",
             "ozon_advertising_daily_facts",
             "ozon_advertising_source_windows",
         )
@@ -678,15 +691,21 @@ class OzonProcurementRepositoryTests(ProcurementDatabaseCase):
         await self.margin()
         before = ReportRevision((), None)
         after = ReportRevision((), None, stores=((STORE, "2"),))
-        self.revision.side_effect = (before, after, after, after)
+        versions = iter((before, after, after, after))
+
+        async def change():
+            version = next(versions)
+            if self.revision.await_count == 2:
+                await self.product(article="new", stock=1)
+            return version
+
+        self.revision.side_effect = change
         flow = await self.schedule()
         # When
         await flow.step()
-        await flow.assert_blocked("source_revision_changed 2026-12-15")
-        await self.product(article="new", stock=1)
-        flow.now += timedelta(minutes=1)
-        await flow.step()
         # Then
+        self.assertEqual(self.revision.await_count, 4)
+        self.assertEqual([row.status for row in await flow.history()], ["success", "partial"])
         await flow.assert_partial(2)
         self.assertCountEqual([row[3] for row in flow.google.snapshot().rows[1:] if row[0]], [ARTICLE, "new"])
 
@@ -785,7 +804,7 @@ class ProcurementSourceChecks(ProcurementDatabaseCase):
     # allureid: 33c08632-aa14-47d8-8241-e3d8209c3b8c
     async def test_observations_outside_moscow_day(self):
         """Тест-кейс: E за секунду до Y, F на границе следующих суток, есть сегодняшняя цена.
-        Ожидается публикация с пропусками цен за Y.
+        Ожидается временная E предыдущего дня и пропуски F/G.
         """
         # Given
         flow = await self.with_controls()
@@ -813,8 +832,8 @@ class ProcurementSourceChecks(ProcurementDatabaseCase):
         # When
         await flow.step()
         # Then
-        [row] = await self.check_rows(flow, 1, "wrong_day")
-        self.assertEqual(row[4:], ["—"] * 3 + [80] + ["—"] * 4)
+        [row] = await self.check_rows(flow, 1, "wrong_day", "carried")
+        self.assertEqual(row[4:], [500, "—", "—", 80] + ["—"] * 4)
 
     # Тест-кейс: неполное совпадение ключей истории цен.
     # allureid: 45fb2202-992e-47de-b449-95cd08b45ee4
@@ -1092,7 +1111,15 @@ class ProcurementSourceChecks(ProcurementDatabaseCase):
         reads = []
 
         def count_reads(conn, cursor, statement, params, context, many):
-            for table in ("ozon_prices_daily", "ozon_margin_daily", "economics_daily"):
+            for table in (
+                "ozon_prices_daily",
+                "ozon_margin_daily",
+                "economics_daily",
+                "ozon_procurement_prices",
+                "ozon_procurement_daily",
+                "ozon_buyout_daily",
+                "ozon_procurement_recovery",
+            ):
                 if statement.lower().startswith("select") and table in statement:
                     reads.append(table)
 
@@ -1133,7 +1160,18 @@ class ProcurementSourceChecks(ProcurementDatabaseCase):
                 reads.clear()
                 await flow.step()
                 # Then
-                self.assertCountEqual(reads, ["ozon_prices_daily", "ozon_margin_daily", "economics_daily"])
+                self.assertCountEqual(
+                    reads,
+                    [
+                        "ozon_prices_daily",
+                        "ozon_margin_daily",
+                        "economics_daily",
+                        "ozon_procurement_prices",
+                        "ozon_procurement_daily",
+                        "ozon_buyout_daily",
+                        "ozon_procurement_recovery",
+                    ],
+                )
                 await flow.assert_published(len(stores) * size)
                 rows = flow.google.snapshot().rows[1:]
                 self.assertEqual({(r[0], r[3]): (r[4], r[7]) for r in rows if r[0]}, expected)
@@ -1753,3 +1791,103 @@ for slug, ad_source in ADVERTISING_CASES:
     setattr(
         ProcurementAdvertisingTests, f"test_missing_{slug}_{ad_source.value}", no_attempt(slug, ad_source)
     )
+
+
+class ChangesDuringRead(ProcurementDatabaseCase):
+    async def export_changed(self, change):
+        await self.product(stock=1)
+        await self.full_price(store=STORE, article=ARTICLE, product_id="2233", seller=1000)
+        flow = await self.schedule()
+
+        async def change_on_read():
+            if self.revision.await_count == 2:
+                await change()
+            return ReportRevision((), None, stores=((STORE, str(min(2, self.revision.await_count))),))
+
+        self.revision.side_effect = change_on_read
+        await flow.step()
+        self.assertEqual(self.revision.await_count, 4)
+        self.assertEqual(flow.google.swaps, 1)
+        self.assertEqual((await flow.state()).status, "success")
+        return flow.google.snapshot().rows[1]
+
+    # Тест-кейс: Изменение заказов
+    # allureid: c9b90e97-b50d-4a73-9352-22a70854e464
+    async def test_orders(self):
+        """Тест-кейс: Изменение заказов.
+        Ожидается следующий результат. Сохранён контроль заказов, в выпуске применимы I–K
+        """
+        # Given
+        await self.margin()
+        await self.advertising(amount=200)
+        # When
+        row = await self.export_changed(lambda: self.orders(fbo=3, fbs=2, cancelled=1))
+        # Then
+        self.assertEqual(row[7:11], [80, 250, 62.5, 25])
+
+    # Тест-кейс: Изменение дневной рекламы
+    # allureid: a084c2cb-dfe2-4213-8b67-512f82873101
+    async def test_cpc(self):
+        """Тест-кейс: Изменение дневной рекламы.
+        Ожидается следующий результат. Повтор использует правильный источник дня
+        """
+        # Given
+        from app.ozon.advertising_article_days import ArticleAmounts, ArticleDay, DayContext
+
+        await self.margin()
+        await self.orders(fbo=5)
+        await self.advertising(amount=0, finalized=False, at=OBSERVED)
+        self.sidecar = Path(self.enterContext(TemporaryDirectory())) / "daily.sqlite"
+
+        async def close_cpc():
+            async with open_article_repository(self.sidecar) as daily:
+                await daily.record(
+                    STORE,
+                    AdvertisingSource.CPC,
+                    DAY,
+                    RUN + timedelta(minutes=1),
+                    data=ArticleDay(
+                        day=DAY,
+                        articles={ARTICLE: ArticleAmounts(spend_kopecks=20000)},
+                        source_rows=1,
+                        context=DayContext(
+                            period=PERIOD,
+                            traffic_collected=False,
+                            campaign_id=None,
+                            finalized=True,
+                            corrections=(),
+                        ),
+                    ),
+                )
+
+        # When
+        row = await self.export_changed(close_cpc)
+        # Then
+        self.assertEqual(row[7:11], [80, 250, 62.5, 25])
+
+    # Тест-кейс: Изменение правки
+    # allureid: 9ec6a0df-adac-47ab-bf64-5c62f835d32a
+    async def test_correction(self):
+        """Тест-кейс: Изменение правки.
+        Ожидается следующий результат. На стабильной ревизии H = 0, I–K неприменимы
+        """
+        # Given
+        await self.margin(buyout=75, corrections=(OzonCalendarOverride(field="buyout_percent", value=75),))
+        await self.orders(fbo=5)
+
+        async def correct():
+            table = records_table()
+            async with self.db.transaction(write=True) as conn:
+                old = OzonCalendarJournal.model_validate_json(await conn.scalar(select(table.c.payload_json)))
+                new = old.model_copy(
+                    update={
+                        "overrides": (OzonCalendarOverride(field="buyout_percent", value=0),),
+                        "revision": 3,
+                    }
+                )
+                await conn.execute(table.update().values(payload_json=new.model_dump_json(), revision=3))
+
+        # When
+        row = await self.export_changed(correct)
+        # Then
+        self.assertEqual(row[7:11], [0, "—", "—", "—"])

@@ -5,10 +5,12 @@ from sqlalchemy import select, update
 from sqlalchemy.engine import Row
 
 from app.core.constants import TIME, Marketplace, OzonPriceField, OzonPriceState
+from app.dto.ozon_commissions import FboCommissionObservation
 from app.dto.ozon_prices import PriceIdentity, PriceObservation, PriceValue, PriceValues, StoredPrices
 from app.infrastructure.async_database import AsyncDatabase, table_for, upsert
 from app.infrastructure.orm import StockItemRecord
 from app.infrastructure.ozon_prices_orm import OzonPriceCurrentRecord, OzonPriceDailyRecord
+from app.infrastructure.ozon_procurement_prices import PRICES, save_procurement_prices
 from app.infrastructure.ozon_product_scope import OzonProductKeys, product_key_filters
 
 
@@ -24,15 +26,13 @@ class AsyncPricesRepository:
         self.database = database
 
     async def pending_stores(self, now: datetime) -> tuple[str, ...]:
+        today = now.astimezone(TIME.moscow_timezone).date().isoformat()
         table = table_for(OzonPriceDailyRecord)
         async with self.database.transaction() as connection:
             rows = await connection.execute(
                 select(table.c.store_slug)
-                .distinct()
-                .where(
-                    table.c.day < now.astimezone(TIME.moscow_timezone).date().isoformat(),
-                    table.c.closed_at.is_(None),
-                )
+                .where(table.c.day < today, table.c.closed_at.is_(None))
+                .union(select(PRICES.c.store_slug).where(PRICES.c.day < today, PRICES.c.closed_at.is_(None)))
             )
             return tuple(rows.scalars())
 
@@ -73,11 +73,22 @@ class AsyncPricesRepository:
             for row in rows
         )
 
-    async def save(self, store: str, observations: tuple[PriceObservation, ...]) -> None:
+    async def save(
+        self,
+        store: str,
+        observations: tuple[PriceObservation, ...],
+        *,
+        site_offers: frozenset[str] | None = None,
+        commissions: tuple[FboCommissionObservation, ...] = (),
+        ambiguous: frozenset[int] = frozenset(),
+    ) -> None:
         current = table_for(OzonPriceCurrentRecord)
         daily = table_for(OzonPriceDailyRecord)
         async with self.database.transaction(write=True) as connection:
+            await save_procurement_prices(connection, store, observations, commissions, ambiguous)
             for item in observations:
+                if site_offers is not None and item.offer_id not in site_offers:
+                    continue
                 key = {"store_slug": store, "product_id": str(item.product_id)}
                 current_where = (current.c.store_slug == store, current.c.product_id == str(item.product_id))
                 saved = (await connection.execute(select(current.c.payload).where(*current_where))).scalar()
@@ -200,6 +211,11 @@ class AsyncPricesRepository:
         table = table_for(OzonPriceDailyRecord)
         today = now.astimezone(TIME.moscow_timezone).date().isoformat()
         async with self.database.transaction(write=True) as connection:
+            await connection.execute(
+                update(PRICES)
+                .where(PRICES.c.store_slug == store, PRICES.c.day < today, PRICES.c.closed_at.is_(None))
+                .values(closed_at=now.isoformat())
+            )
             result = await connection.execute(
                 update(table)
                 .where(
