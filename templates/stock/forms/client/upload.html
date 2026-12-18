@@ -2,6 +2,23 @@
 <p class="import-report-note">Не найдено в каталоге: <strong>{{unmatched_quantity}} шт.</strong> — они не будут внесены.</p>
 <!-- endtemplate -->
 
+<!-- template: unmatched-row -->
+<li>
+    <span>Строка <strong>{{source_row}}</strong></span>
+    <span>Артикул <strong>{{article}}</strong></span>
+    <span>Штрихкод <strong>{{barcode}}</strong></span>
+    <span>Количество <strong>{{quantity}} шт.</strong></span>
+</li>
+<!-- endtemplate -->
+
+<!-- template: unmatched-list -->
+<details open class="import-report-group import-report-group--warning import-unmatched">
+    <summary>{{summary}}</summary>
+    <p class="import-report-note">Эти строки не будут внесены.</p>
+    <ul tabindex="0" aria-label="Пропущенные строки">{{{rows}}}</ul>
+</details>
+<!-- endtemplate -->
+
 <!-- template: body -->
 <div class="import-report-summary"><span><strong>{{source_quantity}}</strong>шт. {{content}}</span><span><strong>{{added_quantity}}</strong>шт. будет внесено</span></div><p><strong>Колонка:</strong> ФФ для распределения {{marketplace}}</p>{{{unmatchedNote}}}<p>Всё количество к внесению прибавится к текущим остаткам. Повторная загрузка того же файла или таблицы добавит его ещё раз.</p><p>Проверьте количество и состав поставки. Если цифры неверны или поставка уже внесена, нажмите «ОТМЕНА».</p>
 <!-- endtemplate -->

@@ -1,10 +1,17 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import Field, PositiveInt, RootModel, field_validator
+from pydantic import Field, NonNegativeInt, PositiveInt, RootModel, field_validator
 
 from app.dto.common import DtoModel
 from app.dto.marketplace import Marketplace
+
+
+class UnmatchedImportItem(DtoModel):
+    source_row: PositiveInt
+    article: str
+    barcode: str
+    quantity: NonNegativeInt
 
 
 class PositiveStockEntry(DtoModel):

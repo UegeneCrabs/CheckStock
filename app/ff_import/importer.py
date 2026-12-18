@@ -6,10 +6,12 @@ import json
 import re
 import urllib.error
 import urllib.request
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from app import db
 from app.config import settings
+from app.dto.stock import UnmatchedImportItem
 from app.ff_import import google_service_account
 from app.infrastructure.database import DatabaseConnection
 
@@ -70,9 +72,15 @@ def _parse_quantity(raw: str) -> int:
         return 0
 
 
-def _rows_to_entries(
-    rows: list[list[str]],
-) -> tuple[list[tuple[str, str, int]], list[tuple[str, str, int]]]:
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _ImportRow:
+    source_row: int
+    article: str
+    barcode: str
+    quantity: int
+
+
+def _rows_to_entries(rows: list[list[str]]) -> tuple[list[_ImportRow], list[_ImportRow]]:
 
     if not rows:
         raise FFImportError("таблица пустая")
@@ -80,7 +88,7 @@ def _rows_to_entries(
     header_idx, idx = _find_header_row(rows)
     entries = []
     negative_skipped = []
-    for row in rows[header_idx + 1 :]:
+    for source_row, row in enumerate(rows[header_idx + 1 :], start=header_idx + 2):
         if not row or all(not _normalize_cell(c) for c in row):
             continue
         barcode = _normalize_cell(row[idx["barcode"]]) if idx["barcode"] < len(row) else ""
@@ -88,11 +96,13 @@ def _rows_to_entries(
         wb_raw = _normalize_cell(row[idx["quantity"]]) if idx["quantity"] < len(row) else ""
         if not barcode and not article:
             continue
-        quantity = _parse_quantity(wb_raw)
-        if quantity < 0:
-            negative_skipped.append((barcode, article, quantity))
+        entry = _ImportRow(
+            source_row=source_row, article=article, barcode=barcode, quantity=_parse_quantity(wb_raw)
+        )
+        if entry.quantity < 0:
+            negative_skipped.append(entry)
             continue
-        entries.append((barcode, article, quantity))
+        entries.append(entry)
     return entries, negative_skipped
 
 
@@ -257,13 +267,13 @@ def _parse_xlsx_rows(file_bytes: bytes) -> list[list[str]]:
 def _apply_entries(
     store_slug: str,
     fulfillment: str,
-    entries: list[tuple[str, str, int]],
+    entries: list[_ImportRow],
     *,
     marketplace: str,
     source_type: str,
     sheet_url: str | None,
     table_title: str,
-    negative_skipped: list[tuple[str, str, int]] | None = None,
+    negative_skipped: list[_ImportRow] | None = None,
     preview: bool = False,
     confirmation_token: str | None = None,
     connection: DatabaseConnection | None = None,
@@ -277,38 +287,37 @@ def _apply_entries(
     index = CatalogIndex(catalog)
     meta_by_article = {item["article"]: item for item in catalog}
 
-    def _label(barcode: str, article: str) -> str:
-
+    def _label(entry: _ImportRow) -> str:
         try:
-            item = index.resolve(article, barcode)
+            item = index.resolve(entry.article, entry.barcode)
         except CatalogMatchError:
             item = None
-        return item["article"] if item else article or barcode or "?"
+        return item["article"] if item else entry.article or entry.barcode or "?"
 
     resolved: dict[str, int] = {}
     unmatched = 0
     unmatched_quantity = 0
+    unmatched_items: list[_ImportRow] = []
 
-    for barcode, article, quantity in entries:
+    for entry in entries:
         try:
-            target = index.resolve(article, barcode)
+            target = index.resolve(entry.article, entry.barcode)
         except CatalogMatchError as error:
             raise FFImportError(str(error)) from error
         if target is None:
             unmatched += 1
-            unmatched_quantity += quantity
+            unmatched_quantity += entry.quantity
+            if preview:
+                unmatched_items.append(entry)
             continue
 
         target_article = target["article"]
-        resolved[target_article] = resolved.get(target_article, 0) + quantity
+        resolved[target_article] = resolved.get(target_article, 0) + entry.quantity
 
-    skipped_labels = [
-        {"article": _label(barcode, article), "quantity": quantity}
-        for barcode, article, quantity in negative_skipped
-    ]
+    skipped_labels = [{"article": _label(entry), "quantity": entry.quantity} for entry in negative_skipped]
 
     source_key = _source_key(source_type, sheet_url, table_title)
-    source_quantity = sum(quantity for _barcode, _article, quantity in entries)
+    source_quantity = sum(entry.quantity for entry in entries)
 
     report = _build_import_report(
         resolved,
@@ -332,7 +341,12 @@ def _apply_entries(
     )
 
     if preview:
-        return report | {"preview": True}
+        return report | {
+            "preview": True,
+            "unmatched_items": [
+                UnmatchedImportItem.model_validate(item).model_dump(mode="json") for item in unmatched_items
+            ],
+        }
 
     if confirmation_token is not None and confirmation_token != report["confirmation_token"]:
         raise FFImportConfirmationError(

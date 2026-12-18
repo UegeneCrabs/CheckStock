@@ -16,6 +16,74 @@
         if (window.stockTable) window.stockTable.refresh();
     }
 
+    function unmatchedNote(preview, textOnly) {
+        var items = preview.unmatched_items;
+        var quantity = preview.unmatched_quantity;
+        if (!Array.isArray(items)) {
+            if (!quantity) return '';
+            return textOnly
+                ? 'Не найдено в каталоге: ' + quantity + ' шт. — они не будут внесены.\n\n'
+                : window.CheckStockUI.render('stock/forms/upload/unmatched-note', { unmatched_quantity: quantity });
+        }
+        if (!items.length) return '';
+
+        var plural = new Intl.PluralRules('ru').select(items.length);
+        var unit = { one: 'строка', few: 'строки', many: 'строк' }[plural];
+        var summary = 'Не найдено в каталоге · ' + items.length + ' ' + unit + ' · ' + quantity + ' шт.';
+        var rows = items.map(function (item) {
+            var article = item.article || '—';
+            var barcode = item.barcode || '—';
+            if (textOnly) {
+                return 'Строка ' + item.source_row + ' · Артикул ' + article + ' · Штрихкод ' + barcode +
+                    ' · Количество ' + item.quantity + ' шт.';
+            }
+            return window.CheckStockUI.render('stock/forms/upload/unmatched-row', {
+                source_row: item.source_row,
+                article: article,
+                barcode: barcode,
+                quantity: item.quantity,
+            });
+        });
+        if (textOnly) return summary + '\nЭти строки не будут внесены.\n' + rows.join('\n') + '\n\n';
+        return window.CheckStockUI.render('stock/forms/upload/unmatched-list', {
+            summary: summary,
+            rows: rows.join(''),
+        });
+    }
+
+    function confirmImport(preview, sourceLabel, marketplace) {
+        if (!window.Modal || !window.Modal.confirm) {
+            return Promise.resolve(
+                window.confirm(
+                    sourceLabel + ': ' + preview.source_quantity + ' шт.\n' +
+                    'Будет внесено: ' + preview.added_quantity + ' шт.\n\n' +
+                    unmatchedNote(preview, true) +
+                    'Каждая загрузка прибавляет всё количество. Повторная загрузка добавит его ещё раз.\n\n' +
+                    'Внести в ФФ для распределения ' + marketplace + '?',
+                ),
+            );
+        }
+        var confirmation = window.Modal.confirm({
+            title: 'Проверка внесения стока',
+            bodyHtml: window.CheckStockUI.render('stock/forms/upload/body', {
+                source_quantity: preview.source_quantity,
+                content: sourceLabel.toLowerCase(),
+                added_quantity: preview.added_quantity,
+                marketplace: marketplace,
+                unmatchedNote: unmatchedNote(preview, false),
+            }),
+            confirmLabel: 'ДА',
+            cancelLabel: 'ОТМЕНА',
+        });
+        // Общий диалог фокусирует «ДА» и на небольшом экране прокручивает итоги за верхнюю границу.
+        var list = document.querySelector('.modal-box .import-unmatched ul');
+        if (list) {
+            list.focus({ preventScroll: true });
+            list.closest('.modal-box').scrollTop = 0;
+        }
+        return confirmation;
+    }
+
     function hasManualInput() {
         var rowsBox = document.getElementById('ff-manual-rows');
         if (!rowsBox) return false;
@@ -112,43 +180,7 @@
 
                 var preview = data.preview;
                 var sourceLabel = method === 'file' ? 'В файле' : 'В таблице';
-                var unmatchedNote = preview.unmatched_quantity
-                    ? window.CheckStockUI.render('stock/forms/upload/unmatched-note', {
-                          unmatched_quantity: preview.unmatched_quantity,
-                      })
-                    : '';
-                var body = window.CheckStockUI.render('stock/forms/upload/body', {
-                    source_quantity: preview.source_quantity,
-                    content: sourceLabel.toLowerCase(),
-                    added_quantity: preview.added_quantity,
-                    marketplace: marketplace,
-                    unmatchedNote: unmatchedNote,
-                });
-                var confirmation =
-                    window.Modal && window.Modal.confirm
-                        ? window.Modal.confirm({
-                              title: 'Проверка внесения стока',
-                              bodyHtml: body,
-                              confirmLabel: 'ДА',
-                              cancelLabel: 'ОТМЕНА',
-                          })
-                        : Promise.resolve(
-                              window.confirm(
-                                  sourceLabel +
-                                      ': ' +
-                                      preview.source_quantity +
-                                      ' шт.\n' +
-                                      'Будет внесено: ' +
-                                      preview.added_quantity +
-                                      ' шт.\n\n' +
-                                      'Каждая загрузка прибавляет всё количество. Повторная загрузка добавит его ещё раз.\n\n' +
-                                      'Внести в ФФ для распределения ' +
-                                      marketplace +
-                                      '?',
-                              ),
-                          );
-
-                return confirmation.then(function (approved) {
+                return confirmImport(preview, sourceLabel, marketplace).then(function (approved) {
                     if (!approved) {
                         status.textContent = 'Отменено. Сток не изменён.';
                         return null;

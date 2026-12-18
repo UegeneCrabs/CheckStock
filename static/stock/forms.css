@@ -586,6 +586,39 @@
     background: color-mix(in srgb, var(--amber) 7%, var(--paper));
 }
 
+.import-unmatched {
+    margin-bottom: 12px;
+}
+
+.import-unmatched summary {
+    color: var(--ink);
+    cursor: pointer;
+    font-size: 0.875rem;
+    font-weight: 700;
+}
+
+.import-unmatched ul {
+    max-height: clamp(190px, 32vh, 300px);
+}
+
+.import-unmatched li {
+    display: grid;
+    grid-template-columns: 4rem repeat(2, minmax(0, 1fr)) 5.5rem;
+}
+
+.import-unmatched li strong {
+    display: block;
+    white-space: pre-wrap;
+    user-select: text;
+}
+
+@media (max-width: 520px) {
+    .import-unmatched li {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px 12px;
+    }
+}
+
 .import-report-more,
 .import-report-note {
     margin: 8px 0 0;
