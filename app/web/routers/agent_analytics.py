@@ -1,4 +1,4 @@
-"""Small read-only API for ChatGPT Actions, reusing the website's reports and active accounts."""
+"""Read-only employee API for the website's reports."""
 
 import math
 from datetime import UTC, date, datetime
@@ -245,7 +245,7 @@ async def losses(request: Request, user: Employee, query: Annotated[LossQuery, Q
 
 
 @router.get("/openapi.json", include_in_schema=False)
-async def action_schema():
-    from app.agents.schema import build_action_schema
+async def analytics_schema():
+    from app.agents.schema import build_analytics_schema
 
-    return build_action_schema(router.routes)
+    return build_analytics_schema(router.routes)

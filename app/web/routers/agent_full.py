@@ -22,7 +22,7 @@ from app.agents.marketplaces import supports
 from app.agents.ozon_reports import SPECS as OZON_SPECS
 from app.agents.rating_reports import SPECS as RATING_SPECS
 from app.agents.wb_margin_diagnostics import margin_diagnostics
-from app.core.constants import AGENT_WB_RATING, AGENT_YANDEX_PRICE_HISTORY
+from app.core.constants import AGENT_ANALYZER_PRO, AGENT_WB_RATING, AGENT_YANDEX_PRICE_HISTORY
 from app.core.domain import MARKETPLACES, MOSCOW_TIMEZONE
 from app.core.logging_config import tagged_logger
 from app.core.stores import STORES
@@ -82,6 +82,12 @@ class ArticleLookupResponse(BaseModel):
 
 S = SectionName
 SPECS = {
+    AGENT_ANALYZER_PRO: (
+        S.ANALYZER,
+        True,
+        "week article search",
+        "Read the website's Analyzer Pro for WB or Yandex Market. Returns carts and advertising CTR for four displayed days, weighted CTR for the selected week, today's Moscow-time order turnover forecast, and stock days based on the previous complete week's demand. Yandex carts are preliminary. Treat missing values as unknown. For Ozon use getAnalyticsOzonAnalyzer.",
+    ),
     "product-newness": (
         S.UNIT_ECONOMICS_WB,
         True,
@@ -527,6 +533,10 @@ async def execute(name, request, user, query, *, paginate=True):
         from app.agents.rating_reports import execute as execute_rating
 
         return await execute_rating(name, request, query, paginate=paginate)
+    if name == AGENT_ANALYZER_PRO:
+        from app.agents.analyzer_pro import execute as execute_analyzer
+
+        return await execute_analyzer(request, query, user, paginate=paginate)
     if query.marketplace == "OZON":
         from app.agents.ozon_reports import execute as execute_ozon
 

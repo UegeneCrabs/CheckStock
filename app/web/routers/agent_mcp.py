@@ -446,9 +446,9 @@ async def revoke_connection(grant_id: str, user: Owner):
 
 
 async def catalog():
-    from app.web.routers.agent_analytics import PREFIX, action_schema
+    from app.web.routers.agent_analytics import PREFIX, analytics_schema
 
-    schema = await action_schema()
+    schema = await analytics_schema()
 
     def inline(value):
         if isinstance(value, list):

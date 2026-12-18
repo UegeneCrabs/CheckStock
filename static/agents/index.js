@@ -8,9 +8,6 @@
     const tell = (text) => {
         message.textContent = text;
     };
-    const editorHelp = document.getElementById('agent-editor-help');
-    if (document.getElementById('agent-open-editor-help')) document.getElementById('agent-open-editor-help').onclick = () => editorHelp.showModal();
-    if (document.getElementById('agent-close-editor-help')) document.getElementById('agent-close-editor-help').onclick = () => editorHelp.close();
     async function api(path, options = {}) {
         const response = await fetch('/api/ai-agents/keys' + path, {
             ...options,
@@ -99,36 +96,10 @@
     };
     const copy = text => window.CheckStockAgentClipboard(text, message);
     if (document.getElementById('agent-copy-key')) document.getElementById('agent-copy-key').onclick = () => copy(token.value);
-    function bindTextCopy(id, path, errorMessage) {
-        const button = document.getElementById(id);
-        if (!button) return;
-        button.onclick = async () => {
-            try {
-                const response = await fetch(path, { cache: 'no-store' });
-                if (!response.ok) throw new Error(errorMessage);
-                await copy(await response.text());
-            } catch (error) {
-                tell(error.message);
-            }
-        };
-    }
-    bindTextCopy('agent-copy-starters', '/static/agents/conversation-starters.txt', 'Не удалось загрузить фразы.');
     if (document.getElementById('agent-hide-key')) document.getElementById('agent-hide-key').onclick = () => {
         token.value = '';
         secret.hidden = true;
         tell('');
-    };
-    if (document.getElementById('agent-copy-schema')) document.getElementById('agent-copy-schema').onclick = async () => {
-        try {
-            const response = await fetch('/api/agent/v1/openapi.json', { cache: 'no-store' });
-            if (!response.ok) throw new Error('Не удалось загрузить схему API.');
-            const schema = await response.json();
-            if (location.protocol === 'https:') schema.servers = [{ url: location.origin }];
-            if (!schema.servers?.length) throw new Error('Администратор должен настроить внешний HTTPS-адрес API (CHECKSTOCK_AGENT_PUBLIC_URL).');
-            await copy(JSON.stringify(schema, null, 2));
-        } catch (error) {
-            tell(error.message);
-        }
     };
     if (document.getElementById('agent-refresh')) document.getElementById('agent-refresh').onclick = () => load().catch((error) => tell(error.message));
     if (form) window.addEventListener('pagehide', () => {

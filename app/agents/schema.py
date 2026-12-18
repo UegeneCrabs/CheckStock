@@ -4,8 +4,10 @@ import os
 
 from fastapi.openapi.utils import get_openapi
 
+from app.core.constants import AGENT_ANALYZER_PRO
 
-def build_action_schema(routes):
+
+def build_analytics_schema(routes):
     from app.web.routers.agent_full import PERIOD_REPORTS, SPECS, allowed_fields
 
     schema = get_openapi(title="CheckStock employee analytics", version="2.0.0", routes=routes)
@@ -35,6 +37,12 @@ def build_action_schema(routes):
                 parameter["required"] = True
                 parameter["description"] = (
                     "Required inclusive date in YYYY-MM-DD format. Supply both dates; at most 90 days."
+                )
+            if name == AGENT_ANALYZER_PRO and parameter["name"] == "marketplace":
+                parameter["schema"]["enum"] = ["WB", "YANDEX MARKET"]
+            if name == AGENT_ANALYZER_PRO and parameter["name"] == "week":
+                parameter["description"] = (
+                    "Any date of the selected ISO week. Defaults to the current Moscow week."
                 )
             if (
                 name in {"product-details", "economics-history", "rating-history"}
