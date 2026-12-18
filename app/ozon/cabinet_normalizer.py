@@ -42,7 +42,7 @@ def returned_quantities(evidence: OzonBuyoutEvidence, now: datetime) -> dict[str
     return returned
 
 
-def _confirmed_buyout(received: int, cancelled: int, returned: int) -> float | None:
+def confirmed_buyout(received: int, cancelled: int, returned: int) -> float | None:
     outcomes = received + cancelled
     if not outcomes:
         return None
@@ -79,7 +79,7 @@ def buyout_snapshot(
                 cancelled=cancelled,
                 unknown_cancelled=unknown,
                 returned=returned,
-                percent=_confirmed_buyout(received, cancelled, returned)
+                percent=confirmed_buyout(received, cancelled, returned)
                 if not missing and not unknown
                 else None,
             )
@@ -150,7 +150,7 @@ class BuyoutParameters:
         use_default = not unknown and (actual is None or actual == 0) and self.default_percent is not None
         percent = self.default_percent if use_default else actual
         if item and unknown and self.matches and self.state == OzonBuyoutState.AVAILABLE:
-            percent = _confirmed_buyout(item.received, item.cancelled, item.returned)
+            percent = confirmed_buyout(item.received, item.cancelled, item.returned)
         return OzonEffectiveBuyout(
             percent=percent,
             actual_percent=actual,

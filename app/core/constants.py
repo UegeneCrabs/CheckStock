@@ -385,6 +385,9 @@ OZON_ORDERS: Final = OzonOrdersConfig()
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OzonSourceConfig:
+    cost_fields: tuple[str, ...] = ("purchase_price", "fulfillment_cost", "team_commission_percent")
+    identifier_pattern: str = r"([0-9]+|[0-9]{1,3}(?: [0-9]{3})+)(?:[.,]0+)?"
+    max_safe_float_id: int = 2**53 - 1
     columns: tuple[tuple[str, str], ...] = (
         ("product_id", "артикулозон"),
         ("tag", "тег"),
@@ -1905,7 +1908,46 @@ class ProcurementAdReason(StrEnum):
     CREDENTIALS = "no_credentials"
 
 
+class ProcurementEvidenceSource(StrEnum):
+    ARCHIVE = "archive"
+    CORRECTION = "correction"
+
+
+class ProcurementEconomicsReason(StrEnum):
+    MISSING = "missing"
+    FORMULA = "formula"
+    WINDOW = "window"
+    COVERAGE = "coverage"
+    UNKNOWN_CANCELLATION = "unknown_cancellation"
+    NO_SETTING = "no_setting"
+    STORAGE_ZERO = "storage_zero"
+    STORAGE_BUYOUT = "storage_buyout"
+    STORAGE_ORDER = "storage_order"
+    LOGISTICS = "logistics"
+    CONFLICT = "conflict"
+
+
+class OzonSourceIssue(StrEnum):
+    INVALID_ID = "invalid_id"
+    MISSING_ID = "missing_id"
+    NO_CARD = "no_card"
+    AMBIGUOUS_PRODUCT = "ambiguous_product"
+    AMBIGUOUS_SKU = "ambiguous_sku"
+    DUPLICATE_CONFLICT = "duplicate_conflict"
+    EMPTY_CELL = "empty_cell"
+    FORMULA_ERROR = "formula_error"
+    INVALID_NUMBER = "invalid_number"
+    MISSING_LINK = "missing_link"
+    MISSING_ON_SHEETS = "missing_on_sheets"
+    NO_SNAPSHOT = "no_snapshot"
+    MISSING_CATALOG_ID = "missing_catalog_id"
+    CHANGED_VALUES = "changed_values"
+    MATCHED = "matched"
+
+
 class ProcurementPriceIssue(StrEnum):
+    AMBIGUOUS = "ambiguous"
+    IDENTITY = "missing_identity"
     CONFLICT = "conflict"
     AMOUNT = "missing_amount"
     TIME = "missing_time"
@@ -1926,6 +1968,13 @@ class ProcurementColumn(StrEnum):
 
 
 class ProcurementIssue(StrEnum):
+    JOB_BUSY = "procurement_busy"
+    RETRIES = "scheduled_retries_pending"
+    BUYOUT_DETAIL = "buyout_basis"
+    CARRIED = "carried_price"
+    PROVENANCE = "invalid_price_provenance"
+    DISABLED = "publication_disabled"
+    STALE = "stale_publication"
     IDENTITY_CONFLICT = "identity_conflict"
     PRICE_CONFLICT = "price_conflict"
     ECONOMICS_CONFLICT = "economics_conflict"
@@ -1957,6 +2006,9 @@ class ProcurementIssue(StrEnum):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OzonProcurementConfig:
+    legacy_price: str = "legacy"
+    commission_field: str = "sales_percent_fbo"
+    recovery_version: int = 1
     dash: str = "—"
     advertising_input: str = "advertising_amount"
     hour_msk: int = 5

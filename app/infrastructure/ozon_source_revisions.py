@@ -47,10 +47,17 @@ PROFIT_SOURCES = (
     "catalog_barcodes",
     "catalog_article_aliases",
 )
-TRACKED_SOURCES = tuple(sorted(set(HISTORY_SOURCES) | set(PROFIT_SOURCES)))
+PROCUREMENT_SOURCES = (
+    *PROFIT_SOURCES,
+    "ozon_fbo_commissions_daily",
+    "ozon_procurement_prices",
+    "ozon_procurement_daily",
+    "ozon_procurement_recovery",
+)
+TRACKED_SOURCES = tuple(sorted(set(HISTORY_SOURCES) | set(PROCUREMENT_SOURCES)))
 REVISION_TABLE = OzonSourceRevisionRecord.__tablename__
 SCHEMA_MARKER = "__policy__"
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 GLOBAL_SCOPE = ""
 CATALOG = StockItemRecord.__tablename__
 
@@ -58,6 +65,7 @@ CATALOG = StockItemRecord.__tablename__
 class RevisionReport(StrEnum):
     HISTORY = "history"
     PROFIT = "profit"
+    PROCUREMENT = "procurement"
 
 
 def _scope(fields: tuple[str, ...]) -> str:

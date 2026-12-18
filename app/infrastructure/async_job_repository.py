@@ -7,13 +7,15 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.constants import (
     JOBS,
+    OZON_PROCUREMENT,
     SCHEDULER,
     JobStatus,
     JobTrigger,
+    ProcurementIssue,
 )
 from app.core.export_journal import diagnostic
 from app.dto.jobs import JobSchedule, SyncJobSetting
-from app.dto.ozon_procurement import ProcurementFailure, ProcurementResult
+from app.dto.ozon_procurement import ProcurementError, ProcurementFailure, ProcurementResult
 from app.infrastructure.async_database import AsyncDatabase, table_for, upsert
 from app.infrastructure.orm import (
     ActivityLogRecord,
@@ -173,6 +175,80 @@ class AsyncJobRepository:
     async def start_manual(self, name: str, now: datetime) -> str:
         run_id = uuid4().hex
         async with self.database.transaction(write=True) as connection:
+            await self._started(connection, name, JobTrigger.MANUAL, now, run_id)
+        return run_id
+
+    async def owns_procurement(self, run_id: str) -> bool:
+        name = JOBS.ozon_procurement.name
+        query = (
+            select(RUNS.c.id)
+            .join(SCHEDULES, SCHEDULES.c.active_run_id == RUNS.c.id)
+            .join(STATES, STATES.c.name == SCHEDULES.c.name)
+            .where(
+                SCHEDULES.c.name == name,
+                RUNS.c.name == name,
+                RUNS.c.id == run_id,
+                RUNS.c.status == JobStatus.RUNNING,
+                STATES.c.status == JobStatus.RUNNING,
+                STATES.c.last_started_at == RUNS.c.started_at,
+            )
+        )
+        async with self.database.transaction() as connection:
+            return await connection.scalar(query) is not None
+
+    async def _procurement_queue(
+        self, connection: AsyncConnection, following: datetime, *, claim: bool
+    ) -> None:
+        name = JOBS.ozon_procurement.name
+        query = (
+            select(SCHEDULES, STATES.c.status)
+            .join(STATES, STATES.c.name == SCHEDULES.c.name)
+            .where(SCHEDULES.c.name == name)
+        )
+        schedule = (await connection.execute(query.with_for_update() if claim else query)).one_or_none()
+        if schedule is None:
+            raise ProcurementError(ProcurementIssue.RETRIES)
+        active = await connection.scalar(
+            select(RUNS.c.id).where(RUNS.c.name == name, RUNS.c.status == JobStatus.RUNNING).limit(1)
+        )
+        if schedule.active_run_id or schedule.status == JobStatus.RUNNING or active:
+            raise ProcurementError(ProcurementIssue.JOB_BUSY)
+        if schedule.attempt_number or datetime.fromisoformat(schedule.next_run_at) != following:
+            raise ProcurementError(ProcurementIssue.RETRIES)
+
+    async def check_procurement_queue(self, following: datetime) -> None:
+        async with self.database.transaction() as connection:
+            await self._procurement_queue(connection, following, claim=False)
+
+    async def begin_procurement_supplement(self, now: datetime, window: datetime, following: datetime) -> str:
+        name = JOBS.ozon_procurement.name
+        run_id = uuid4().hex
+        async with self.database.transaction(write=True) as connection:
+            await self._procurement_queue(connection, following, claim=True)
+            attempts = await connection.execute(
+                select(RUNS.c.trigger, RUNS.c.status, RUNS.c.error).where(
+                    RUNS.c.name == name,
+                    RUNS.c.started_at >= window.astimezone(UTC).isoformat(),
+                    RUNS.c.started_at < following.isoformat(),
+                    RUNS.c.finished_at.is_not(None),
+                )
+            )
+            automatic = 0
+            had_partial = False
+            for row in attempts:
+                if row.status == JobStatus.SUCCESS:
+                    raise ProcurementError(ProcurementIssue.STALE)
+                if row.trigger == JobTrigger.SCHEDULED:
+                    automatic += 1
+                    if row.status == JobStatus.PARTIAL or ProcurementFailure.from_history(row.error):
+                        had_partial = True
+            if automatic < 1 + len(OZON_PROCUREMENT.retry_delays) + int(had_partial):
+                raise ProcurementError(ProcurementIssue.RETRIES)
+            await connection.execute(
+                update(SCHEDULES)
+                .where(SCHEDULES.c.name == name)
+                .values(active_run_id=run_id, updated_at=now.isoformat())
+            )
             await self._started(connection, name, JobTrigger.MANUAL, now, run_id)
         return run_id
 

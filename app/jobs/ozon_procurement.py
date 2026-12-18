@@ -1,11 +1,15 @@
 import asyncio
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from functools import partial
+from time import monotonic
 
 from app.container import ozon_procurement_service
 from app.core.constants import JOBS, OZON_PROCUREMENT, TIME, JobStatus, ProcurementIssue
-from app.dto.ozon_procurement import ProcurementResult
+from app.dto.ozon_procurement import ProcurementError, ProcurementResult
 from app.infrastructure.async_resources import AsyncResources
+from app.jobs import async_locks
+from app.jobs.locks import SyncJobBusyError
 from app.jobs.scheduling import AsyncBackgroundJob
 from app.jobs.settings import configuration_from_rows
 
@@ -47,19 +51,88 @@ def _last_slot(now: datetime) -> datetime:
     return slot if now >= slot else slot - timedelta(days=1)
 
 
-async def _run(resources: AsyncResources, window: datetime | None = None) -> ProcurementResult:
+async def _guard(resources: AsyncResources, run_id: str, *, window: datetime | None = None) -> None:
+    if not await _enabled(resources):
+        raise ProcurementError(ProcurementIssue.DISABLED)
+    if not await resources.jobs.owns_procurement(run_id):
+        raise ProcurementError(ProcurementIssue.JOB_BUSY)
+    if window is not None and _last_slot(local_now()) != window:
+        raise ProcurementError(ProcurementIssue.STALE)
+
+
+async def _run(
+    resources: AsyncResources, window: datetime | None = None, *, run_id: str | None = None
+) -> ProcurementResult:
     day = (window or _last_slot(local_now())).date() - timedelta(days=1)
-    return await ozon_procurement_service(resources).run(day)
+    guard = partial(_guard, resources, run_id) if run_id is not None else None
+    return await ozon_procurement_service(resources).run(day, guard=guard)
+
+
+async def operator_supplement(
+    resources: AsyncResources, day: date, required_token: str, required_checksum: str
+) -> ProcurementResult:
+    name = JOBS.ozon_procurement.name
+    try:
+        async with async_locks.hold(name, resources.database):
+            return await _supplement_locked(resources, day, required_token, required_checksum)
+    except SyncJobBusyError as exc:
+        raise ProcurementError(ProcurementIssue.JOB_BUSY) from exc
+
+
+async def _supplement_locked(
+    resources: AsyncResources, day: date, required_token: str, required_checksum: str
+) -> ProcurementResult:
+    window = _last_slot(local_now())
+    if not await _enabled(resources):
+        raise ProcurementError(ProcurementIssue.DISABLED)
+    if day != window.date() - timedelta(days=1) or not required_token or not required_checksum:
+        raise ProcurementError(ProcurementIssue.STALE)
+    following = _next_run(window)
+    await resources.jobs.check_procurement_queue(following)
+    service = ozon_procurement_service(resources)
+    version = await service.sheet.read(day)
+    if (
+        not version
+        or version.day != day
+        or version.status != JobStatus.PARTIAL
+        or version.token != required_token
+        or version.checksum != required_checksum
+    ):
+        raise ProcurementError(ProcurementIssue.STALE)
+    now = local_now().astimezone(UTC)
+    if _last_slot(now) != window:
+        raise ProcurementError(ProcurementIssue.STALE)
+    run_id = await resources.jobs.begin_procurement_supplement(now, window, following)
+    started = monotonic()
+    try:
+        guard = partial(_guard, resources, run_id, window=window)
+        await guard()
+        result = await service.run(
+            day, required_token=required_token, required_checksum=required_checksum, guard=guard
+        )
+    except Exception as exc:
+        reason = exc.code if isinstance(exc, ProcurementError) else ProcurementIssue.UNKNOWN
+        result = ProcurementResult(status=JobStatus.ERROR, has_partial=True, error=f"{reason} {day}")
+    await resources.jobs.finish(
+        JOBS.ozon_procurement.name,
+        run_id,
+        finished_at=local_now().astimezone(UTC),
+        duration_ms=max(0, round((monotonic() - started) * TIME.milliseconds_per_second)),
+        error=None,
+        next_run_at=following,
+        procurement=result,
+    )
+    return result
 
 
 async def run_attempt(
-    resources: AsyncResources, started_at: datetime, *, resuming: bool, enabled: bool
+    resources: AsyncResources, started_at: datetime, *, run_id: str, resuming: bool, enabled: bool
 ) -> ProcurementResult:
     window = _last_slot(started_at)
     day = window.date() - timedelta(days=1)
     try:
         if not resuming:
-            return await _run(resources, window)
+            return await _run(resources, window, run_id=run_id)
         if enabled:
             recovered = await ozon_procurement_service(resources).recover(day, started_at)
             if recovered is not None:

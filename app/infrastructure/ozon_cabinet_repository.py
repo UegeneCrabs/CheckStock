@@ -1,5 +1,6 @@
 from collections import defaultdict
 from datetime import UTC, date, datetime
+from pathlib import Path
 
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -29,6 +30,7 @@ from app.infrastructure.orm import (
 from app.infrastructure.ozon_cabinet_orm import OzonBuyoutDailyRecord, OzonBuyoutRunRecord
 from app.infrastructure.ozon_cabinet_orm import OzonCabinetRecord as CabinetTable
 from app.infrastructure.ozon_list_revision import advance_store_revision
+from app.infrastructure.ozon_procurement_daily import save_buyout_observations, selection
 from app.infrastructure.ozon_product_scope import OzonProductKeys, product_key_filters
 from app.ozon.cabinet_normalizer import OzonCabinetParameters
 
@@ -47,7 +49,8 @@ def stored_cabinet_values(payload: str) -> OzonCabinetValues:
 
 
 class OzonCabinetRepository:
-    def __init__(self, database: AsyncDatabase):
+    def __init__(self, database: AsyncDatabase, *, article_daily_path: Path | None = None):
+        self.article_daily_path = article_daily_path
         self.database = database
 
     async def boost_settings(self) -> OzonBoostRecord:
@@ -311,6 +314,9 @@ class OzonCabinetRepository:
         return result
 
     async def save_buyout(self, snapshot: OzonBuyoutSnapshot) -> None:
+        products = await selection(
+            self.database, (snapshot.store_slug,), snapshot.day, self.article_daily_path
+        )
         table = table_for(OzonBuyoutDailyRecord)
         async with self.database.transaction(write=True) as connection:
             await connection.execute(
@@ -337,6 +343,15 @@ class OzonCabinetRepository:
                     ("store_slug", "day"),
                 )
             )
+            settings = (await self._settings(connection, (snapshot.store_slug,)))[0]
+            default = (
+                settings.values.buyout.default_percent
+                if settings.updated_at
+                and settings.updated_at.tzinfo is not None
+                and settings.updated_at <= snapshot.observed_at
+                else None
+            )
+            await save_buyout_observations(connection, products, snapshot, default)
             await advance_store_revision(connection, snapshot.store_slug)
 
     async def fail_buyout(self, store: str, error: str) -> None:

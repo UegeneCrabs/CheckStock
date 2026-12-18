@@ -22,6 +22,7 @@ from app.infrastructure import ozon_logistics_orm as ozon_logistics_orm
 from app.infrastructure import ozon_margin_orm as ozon_margin_orm
 from app.infrastructure import ozon_price_changes_orm as ozon_price_changes_orm
 from app.infrastructure import ozon_prices_orm as ozon_prices_orm
+from app.infrastructure import ozon_procurement_orm as ozon_procurement_orm
 from app.infrastructure import ozon_promotion_entry_orm as ozon_promotion_entry_orm
 from app.infrastructure import ozon_storage_orm as ozon_storage_orm
 from app.infrastructure import wb_standard_costs_orm as wb_standard_costs_orm

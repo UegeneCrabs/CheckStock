@@ -1,18 +1,23 @@
+import asyncio
 import json
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from hashlib import sha256
+from http import HTTPStatus
 from typing import Literal
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
 from pydantic import UUID4, AwareDatetime, BaseModel, Field, TypeAdapter
 
+from app.application.ozon_procurement import price_dates, validate_transition
+from app.application.ports import ProcurementPublications
 from app.core.constants import GOOGLE_WEEK, OZON_PROCUREMENT, JobStatus, ProcurementIssue
 from app.dto.google_week import GridBounds, GridRange, SheetProperties, WeekError
 from app.dto.ozon_procurement import (
+    ProcurementDates,
     ProcurementDestination,
     ProcurementError,
     ProcurementRow,
@@ -30,6 +35,7 @@ class _Version(BaseModel, extra="forbid"):
 
 
 class _Publication(_Version):
+    provenance: Literal[True] | None = None
     status: Literal[JobStatus.PARTIAL, JobStatus.SUCCESS]
     row_count: int = Field(gt=0)
     checksum: str = Field(pattern=r"^[a-f0-9]{64}$")
@@ -177,7 +183,13 @@ def _chunks(title: str, raw: tuple[_Row, ...]) -> Iterator[_Chunk]:
 
 
 class OzonProcurementSheet:
-    def __init__(self, google: GoogleWeekClient, destination: ProcurementDestination):
+    def __init__(
+        self,
+        google: GoogleWeekClient,
+        destination: ProcurementDestination,
+        publications: ProcurementPublications,
+    ):
+        self.publications = publications
         self.google = google
         self.destination = destination
 
@@ -218,6 +230,12 @@ class OzonProcurementSheet:
             if len(markers) > 1:
                 raise ValueError
             marker = _MARKER.validate_json(markers[0].metadataValue, strict=True) if markers else None
+            if (
+                isinstance(marker, _Publication)
+                and "provenance" in marker.model_fields_set
+                and not marker.provenance
+            ):
+                raise ValueError
             title = f"'{props.title}'"
             header = await self._read(f"{title}!1:1", formulas=True)
             if header:
@@ -254,6 +272,7 @@ class OzonProcurementSheet:
             raise ProcurementError(ProcurementIssue.NEWER)
         rows: tuple[ProcurementRow, ...] = ()
         status = JobStatus.SUCCESS
+        dates: tuple[ProcurementDates, ...] = ()
         if isinstance(marker, _Publication):
             status = marker.status
             if marker.day == day:
@@ -261,12 +280,20 @@ class OzonProcurementSheet:
                     checked = await self._confirmed_rows(marker)
                 except (WeekError, ValueError, AttributeError) as exc:
                     raise ProcurementError(ProcurementIssue.DESTINATION) from exc
+                if marker.provenance:
+                    verified = await self.publications.confirm(
+                        self.destination, str(marker.version), marker.checksum, day, checked, status
+                    )
+                    if status == JobStatus.PARTIAL:
+                        dates = verified
                 if status == JobStatus.PARTIAL:
                     rows = checked
         return ProcurementVersion(
             day=marker.day,
             status=status,
             token=str(marker.version),
+            checksum=marker.checksum if isinstance(marker, _Publication) else "",
+            dates=dates,
             published_at=marker.published_at,
             rows=rows,
         )
@@ -292,9 +319,6 @@ class OzonProcurementSheet:
                 f"{doc_id}/values:batchUpdate",
                 body={"valueInputOption": "RAW", "data": [{"range": chunk.address, "values": chunk.rows}]},
             )
-        for chunk in chunks:
-            chunk.check(await self._read(chunk.address))
-            chunk.check(await self._read(chunk.address, formulas=True))
 
     @staticmethod
     def _copy(requests: list[dict[str, object]], target: _Properties, stage: _Properties) -> None:
@@ -368,7 +392,11 @@ class OzonProcurementSheet:
                 "POST", f"{self.destination.document_id}:batchUpdate", body={"requests": requests}
             )
         except WeekError as exc:
-            if exc.problem.status and exc.problem.status < 500:
+            if (
+                exc.problem.status
+                and exc.problem.status < HTTPStatus.INTERNAL_SERVER_ERROR
+                and exc.problem.status != HTTPStatus.REQUEST_TIMEOUT
+            ):
                 raise ProcurementError(ProcurementIssue.PUBLISH) from exc
         try:
             current = await self._inspect()
@@ -388,21 +416,24 @@ class OzonProcurementSheet:
             raise ProcurementError(ProcurementIssue.CONTENT)
         if not table.rows:
             raise ProcurementError(ProcurementIssue.EMPTY)
-        if table.status not in (JobStatus.PARTIAL, JobStatus.SUCCESS):
+        status = table.status
+        if status not in (JobStatus.PARTIAL, JobStatus.SUCCESS):
             raise ProcurementError(ProcurementIssue.CONTENT)
         marker_only = False
         if previous and previous.day == table.day:
             if previous.status == JobStatus.SUCCESS:
                 return previous
-            if len(previous.rows) != len(table.rows) or any(
-                known is not None and known != new
-                for old_row, new_row in zip(previous.rows, table.rows, strict=True)
-                for known, new in zip(old_row, new_row, strict=True)
-            ):
-                raise ProcurementError(ProcurementIssue.CONTENT)
             marker_only = previous.rows == table.rows
-            if marker_only and table.status == previous.status:
-                return previous
+        validate_transition(table)
+        if not table.dates:
+            table = replace(table, dates=tuple(price_dates(row, table.day) for row in table.rows))
+        if (
+            previous
+            and marker_only
+            and table.status == previous.status
+            and (not previous.dates or previous.dates == table.dates)
+        ):
+            return previous
 
         raw = tuple(_raw(row) for row in table.rows)
         version = uuid4()
@@ -413,18 +444,42 @@ class OzonProcurementSheet:
                 await self._stage(state, stage, raw)
             except (WeekError, ValueError, AttributeError) as exc:
                 raise ProcurementError(ProcurementIssue.STAGING) from exc
-        current = await self._inspect()
-        if await self._version(current, table.day) != previous or current.metadata != state.metadata:
-            raise ProcurementError(ProcurementIssue.CONTENT)
-        if stage and stage not in current.sheets:
-            raise ProcurementError(ProcurementIssue.STAGING)
-        marker = _Publication(
-            day=table.day,
-            version=version,
-            published_at=datetime.now(UTC),
-            stage_id=stage.sheetId if stage else current.last_stage_id,
-            status=table.status,
-            row_count=len(raw),
-            checksum=_checksum(raw),
-        )
-        return await self._commit(current, stage, marker)
+        checksum = _checksum(raw)
+        await self.publications.prepare(self.destination, str(version), checksum, table)
+        try:
+            if stage:
+                try:
+                    for chunk in _chunks(stage.title, raw):
+                        chunk.check(await self._read(chunk.address))
+                        chunk.check(await self._read(chunk.address, formulas=True))
+                except (WeekError, ValueError, AttributeError) as exc:
+                    raise ProcurementError(ProcurementIssue.STAGING) from exc
+            current = await self._inspect()
+            if await self._version(current, table.day) != previous or current.metadata != state.metadata:
+                raise ProcurementError(ProcurementIssue.CONTENT)
+            if stage and stage not in current.sheets:
+                raise ProcurementError(ProcurementIssue.STAGING)
+            marker = _Publication(
+                day=table.day,
+                version=version,
+                published_at=datetime.now(UTC),
+                stage_id=stage.sheetId if stage else current.last_stage_id,
+                status=status,
+                row_count=len(raw),
+                checksum=checksum,
+                provenance=True,
+            )
+            if table.operations:
+                await self.publications.reserve(str(version), table)
+            if table.guard:
+                await table.guard()
+        except (Exception, asyncio.CancelledError):
+            if table.operations:
+                await self.publications.discard(str(version))
+            raise
+        try:
+            return await self._commit(current, stage, marker)
+        except ProcurementError as exc:
+            if table.operations and exc.code == ProcurementIssue.PUBLISH:
+                await self.publications.discard(str(version))
+            raise

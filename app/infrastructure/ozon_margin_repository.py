@@ -1,5 +1,6 @@
 from collections.abc import Mapping
 from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path
 
 from sqlalchemy import select, tuple_
@@ -8,8 +9,8 @@ from app.core.constants import OZON_MARGIN, TIME, Marketplace
 from app.core.request_profile import stage
 from app.dto.ozon_advertising import AdvertisingPeriod
 from app.dto.ozon_cabinet import OzonProductGoals
-from app.dto.ozon_economics import OzonProductsQuery
-from app.dto.ozon_logistics import LogisticsData, LogisticsPeriod
+from app.dto.ozon_economics import OzonCatalogProduct, OzonProductsQuery
+from app.dto.ozon_logistics import LogisticsData, LogisticsDimensions, LogisticsPeriod
 from app.dto.ozon_margin import OzonMarginSnapshot, OzonMarginSource
 from app.dto.ozon_new_product_costs import OzonFboLocality, OzonNewLogisticsSource
 from app.dto.ozon_prices import PriceValues
@@ -29,6 +30,7 @@ from app.infrastructure.ozon_cabinet_repository import OzonCabinetRepository
 from app.infrastructure.ozon_calendar_repository import OzonCalendarRepository
 from app.infrastructure.ozon_list_revision import advance_store_revision
 from app.infrastructure.ozon_margin_orm import OzonMarginDailyRecord
+from app.infrastructure.ozon_procurement_daily import missing_dimensions, save_margin_observations, selection
 from app.infrastructure.ozon_stock_repository import OzonStockRepository
 from app.ozon.advertising_normalizer import source_days, spend_summary
 from app.ozon.advertising_read_index import AdvertisingReadIndex
@@ -42,10 +44,34 @@ class OzonMarginRepository:
         self.article_daily_path = article_daily_path
 
     async def current(self, stores: tuple[str, ...], now: datetime) -> tuple[OzonMarginSnapshot, ...]:
-        paused = {
-            (item.store_slug, item.article)
-            for item in await OzonStockRepository(self.database).paused_products(stores)
-        }
+        return await self._collect(stores, now)
+
+    async def missing_dimensions(self, store: str, now: datetime) -> tuple[str, ...]:
+        return await missing_dimensions(self.database, store, now, self.article_daily_path)
+
+    async def capture(
+        self, stores: tuple[str, ...], now: datetime, *, dimensions: tuple[LogisticsDimensions, ...] = ()
+    ) -> tuple[OzonMarginSnapshot, ...]:
+        day = now.astimezone(TIME.moscow_timezone).date()
+        products = await selection(self.database, stores, day, self.article_daily_path)
+        return await self._collect(stores, now, products, dimensions)
+
+    async def _collect(
+        self,
+        stores: tuple[str, ...],
+        now: datetime,
+        products: tuple[OzonCatalogProduct, ...] | None = None,
+        dimensions: tuple[LogisticsDimensions, ...] = (),
+    ) -> tuple[OzonMarginSnapshot, ...]:
+        if products is None:
+            paused = {
+                (item.store_slug, item.article)
+                for item in await OzonStockRepository(self.database).paused_products(stores)
+            }
+            selected = None
+        else:
+            paused = {(p.store_slug, p.article) for p in products if p.stock_paused}
+            selected = {(p.store_slug, p.article) for p in products}
         stock = table_for(StockItemRecord)
         source = table_for(UnitEconomics1CSourceValueRecord)
         async with self.database.transaction() as connection:
@@ -57,6 +83,7 @@ class OzonMarginRepository:
                     source.c.purchase_price,
                     source.c.fulfillment_cost,
                     source.c.team_commission_percent,
+                    source.c.synced_at,
                 )
                 .select_from(stock.outerjoin(source, stock.c.id == source.c.stock_item_id))
                 .where(
@@ -65,14 +92,25 @@ class OzonMarginRepository:
                     stock.c.is_service == 0,
                 )
             )
-            sources = tuple(
-                OzonMarginSource.model_validate(row)
-                for row in rows.mappings()
-                if (row.store_slug, row.article) not in paused
-            )
-        if not sources:
+            synced = {}
+            collected = []
+            for row in rows:
+                key = row.store_slug, row.article
+                if selected is not None and key not in selected or selected is None and key in paused:
+                    continue
+                synced[key] = row.synced_at
+                collected.append(OzonMarginSource.model_validate(row))
+        if not collected:
             return ()
         day = now.astimezone(TIME.moscow_timezone).date()
+        cabinets = await OzonCabinetRepository(self.database).parameters(stores, day, now)
+        if products is not None:
+            await save_margin_observations(
+                self.database, products, tuple(collected), synced, cabinets, dimensions, now
+            )
+        sources = tuple(item for item in collected if (item.store_slug, item.article) not in paused)
+        if not sources:
+            return ()
         prices = {
             (v.store_slug, str(v.product_id)): price_freshness(v.prices, now)
             for v in await AsyncPricesRepository(self.database).load(stores)
@@ -81,7 +119,6 @@ class OzonMarginRepository:
             (v.store_slug, str(v.product_id)): v.value
             for v in await AsyncCommissionsRepository(self.database).load(stores)
         }
-        cabinets = await OzonCabinetRepository(self.database).parameters(stores, day, now)
         logistics = {
             (v.store_slug, p.article): LogisticsData(
                 snapshot=p, stale=p.period.day != day or bool(v.error), error=v.error
@@ -120,6 +157,7 @@ class OzonMarginRepository:
         day: date,
         *,
         localities: Mapping[str, OzonFboLocality] | None = None,
+        measured: Mapping[tuple[str, str], Decimal] | None = None,
     ) -> tuple[OzonMarginSnapshot, ...]:
         eligible = {
             (item.store_slug, item.article): item.observed_at
@@ -132,6 +170,8 @@ class OzonMarginRepository:
             and item.buyout_percent > 0
         }
         volumes = await AsyncLogisticsRepository(self.database).measured_volumes(day, eligible)
+        if measured:
+            volumes.update((key, amount) for key, amount in measured.items() if key in eligible)
         if not volumes:
             return snapshots
         if localities is None:

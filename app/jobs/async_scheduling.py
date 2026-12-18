@@ -41,7 +41,9 @@ async def _run_procurement(
     name = JOBS.ozon_procurement.name
     started = monotonic()
     try:
-        result = await ozon_procurement.run_attempt(resources, started_at, resuming=resuming, enabled=enabled)
+        result = await ozon_procurement.run_attempt(
+            resources, started_at, run_id=run_id, resuming=resuming, enabled=enabled
+        )
     except Exception as exc:
         result = ProcurementResult(status=JobStatus.ERROR, error=exception_error(exc))
         logger.exception("background_job_failed job=%s attempt=%s", name, attempt, extra=log_tags(name))
