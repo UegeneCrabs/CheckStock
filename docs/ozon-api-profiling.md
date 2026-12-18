@@ -1,6 +1,6 @@
 # Профилирование юнит-экономики Ozon
 
-Этап 1, рабочая ветка `codex/ozon-calculator`, база сравнения `a6987f14`. [Результаты измерений](task-results/ozon-api-baseline.md) · [Фактически выполненный SQL](task-results/ozon-api-sql.md).
+Этап 1, рабочая ветка `codex/ozon-calculator`, база сравнения `a6987f14`. [Результаты измерений](https://github.com/UegeneCrabs/CheckStock/blob/7d34afd793cca1e3b99434471bd5b6b23092ed35/docs/task-results/ozon-api-baseline.md) · [Фактически выполненный SQL](https://github.com/UegeneCrabs/CheckStock/blob/7d34afd793cca1e3b99434471bd5b6b23092ed35/docs/task-results/ozon-api-sql.md).
 
 ## Как повторить
 

@@ -124,18 +124,18 @@ React-оболочка на TypeScript и Vite находится в `frontend/`
 ## Запуск и проверка
 
 - [Профилирование Ozon: маршруты, кеширование, SQL и воспроизводимые измерения](ozon-api-profiling.md)
-- [Серверный кеш облегчённого списка Ozon, настройки и измерения](task-results/ozon-api-stage4.md)
-- [Остатки Ozon и кеш складского блока, этап 10](task-results/ozon-api-stage10.md)
-- [Поставки Ozon, общий кеш снимков и складской индекс, этап 11](task-results/ozon-api-stage11.md)
-- [Рекламные источники, согласование версий и инвалидация статуса заказов, этап 12](task-results/ozon-api-stage12.md)
-- [История маржи Ozon, журнал поправок и ревизии, этап 13](task-results/ozon-api-stage13.md)
-- [Адресные данные карточки Ozon и магазинные показатели, этап 14](task-results/ozon-api-stage14.md)
-- [Профиль CPU, память и оптимизация DTO Ozon, этап 15](task-results/ozon-api-stage15.md)
-- [Источники настроек, тарифы, категории и инвалидация Ozon, этап 16](task-results/ozon-api-stage16.md)
-- [Адресные и тяжёлые сборки Ozon, пул и измерения HTTP, этап 17](task-results/ozon-api-stage17.md)
-- [Кеширование и ревизии API Ozon, этап 18](task-results/ozon-api-stage18.md)
+- [Серверный кеш облегчённого списка Ozon, настройки и измерения](https://github.com/UegeneCrabs/CheckStock/blob/7d34afd793cca1e3b99434471bd5b6b23092ed35/docs/task-results/ozon-api-stage4.md)
+- [Остатки Ozon и кеш складского блока, этап 10](https://github.com/UegeneCrabs/CheckStock/blob/7d34afd793cca1e3b99434471bd5b6b23092ed35/docs/task-results/ozon-api-stage10.md)
+- [Поставки Ozon, общий кеш снимков и складской индекс, этап 11](https://github.com/UegeneCrabs/CheckStock/blob/7d34afd793cca1e3b99434471bd5b6b23092ed35/docs/task-results/ozon-api-stage11.md)
+- [Рекламные источники, согласование версий и инвалидация статуса заказов, этап 12](https://github.com/UegeneCrabs/CheckStock/blob/7d34afd793cca1e3b99434471bd5b6b23092ed35/docs/task-results/ozon-api-stage12.md)
+- [История маржи Ozon, журнал поправок и ревизии, этап 13](https://github.com/UegeneCrabs/CheckStock/blob/7d34afd793cca1e3b99434471bd5b6b23092ed35/docs/task-results/ozon-api-stage13.md)
+- [Адресные данные карточки Ozon и магазинные показатели, этап 14](https://github.com/UegeneCrabs/CheckStock/blob/7d34afd793cca1e3b99434471bd5b6b23092ed35/docs/task-results/ozon-api-stage14.md)
+- [Профиль CPU, память и оптимизация DTO Ozon, этап 15](https://github.com/UegeneCrabs/CheckStock/blob/7d34afd793cca1e3b99434471bd5b6b23092ed35/docs/task-results/ozon-api-stage15.md)
+- [Источники настроек, тарифы, категории и инвалидация Ozon, этап 16](https://github.com/UegeneCrabs/CheckStock/blob/7d34afd793cca1e3b99434471bd5b6b23092ed35/docs/task-results/ozon-api-stage16.md)
+- [Адресные и тяжёлые сборки Ozon, пул и измерения HTTP, этап 17](https://github.com/UegeneCrabs/CheckStock/blob/7d34afd793cca1e3b99434471bd5b6b23092ed35/docs/task-results/ozon-api-stage17.md)
+- [Кеширование и ревизии API Ozon, этап 18](https://github.com/UegeneCrabs/CheckStock/blob/7d34afd793cca1e3b99434471bd5b6b23092ed35/docs/task-results/ozon-api-stage18.md)
 - [Контракты браузерного API Ozon и план приёмки React, этап 19](frontend/ozon/README.md)
-- [Полный кеш отчётов Ozon, карточки и сравнение нагрузки](task-results/ozon-api-stage5.md)
+- [Полный кеш отчётов Ozon, карточки и сравнение нагрузки](https://github.com/UegeneCrabs/CheckStock/blob/7d34afd793cca1e3b99434471bd5b6b23092ed35/docs/task-results/ozon-api-stage5.md)
 
 Выпуск из `master` через `dev-release`, тег, обязательный дамп PostgreSQL и
 обновление сервера описаны в [инструкции по релизам](releases.md). Для работы
