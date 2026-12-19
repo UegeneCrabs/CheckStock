@@ -10,6 +10,7 @@ export interface FeatureToggleScope {
 interface FeatureToggleStore {
   scope: FeatureToggleScope | null
   values: ReadonlyMap<string, boolean>
+  resolved: boolean
   synchronize: (userId: number | null) => void
   cancelRead: () => void
   refresh: () => Promise<void>
@@ -32,13 +33,14 @@ export const useFeatureToggleStore = create<FeatureToggleStore>()((set, get) => 
   return {
     scope: null,
     values: new Map(),
+    resolved: false,
     cancelRead,
     synchronize(userId) {
       if ((get().scope?.userId ?? null) === userId) return
       cancelRead()
       saves.clear()
       // Each login gets a new scope even when it uses the same account.
-      set({ scope: userId === null ? null : { userId }, values: new Map() })
+      set({ scope: userId === null ? null : { userId }, values: new Map(), resolved: false })
       if (userId !== null) void get().refresh()
     },
     async refresh() {
@@ -49,11 +51,11 @@ export const useFeatureToggleStore = create<FeatureToggleStore>()((set, get) => 
       try {
         const toggles = await getFeatureToggles(current.signal)
         if (!current.signal.aborted) {
-          set({ values: new Map(toggles.map(({ key, enabled }) => [key, enabled])) })
+          set({ values: new Map(toggles.map(({ key, enabled }) => [key, enabled])), resolved: true })
         }
       } catch (error) {
         if (current.signal.aborted) return
-        set({ values: new Map() })
+        set({ values: new Map(), resolved: true })
         if (error instanceof FeatureToggleHttpError && error.status === 401) {
           void useSession.getState().checkSession()
         }

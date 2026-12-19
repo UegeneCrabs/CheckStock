@@ -8,6 +8,7 @@ from pydantic import TypeAdapter
 
 from app.access.authentication import is_active_user
 from app.access.resources import accessible_stores
+from app.config import settings
 from app.container import ozon_analytics_service
 from app.core.constants import (
     OZON_ANALYTICS,
@@ -35,8 +36,9 @@ from app.dto.ozon_analytics import (
     OzonAnalyticsWeekQuery,
 )
 from app.web.client_page import client_page
-from app.web.dependencies import AsyncResourcesDependency
+from app.web.dependencies import AsyncResourcesDependency, CurrentUserDependency
 from app.web.ozon_cached_response import build_report_json
+from app.web.ozon_react_redirect import redirect_ozon_to_react
 
 router = APIRouter()
 _analyzer_json = TypeAdapter(OzonAnalyticsAnalyzer)
@@ -65,7 +67,7 @@ async def invoke[Result](operation: Awaitable[Result]) -> Result:
         raise HTTPException(HTTPStatus.CONFLICT, OzonAnalyticsReason.CONFLICT) from error
 
 
-@router.get(OZON_ANALYTICS.api + "/settings/{store}", response_model=OzonAnalyticsForecastSettings)
+@router.get(OZON_ANALYTICS.forecast_settings_api + "/{store}", response_model=OzonAnalyticsForecastSettings)
 async def forecast_settings(
     request: Request, resources: AsyncResourcesDependency, store: str
 ) -> OzonAnalyticsForecastSettings:
@@ -76,7 +78,7 @@ async def forecast_settings(
     )
 
 
-@router.put(OZON_ANALYTICS.api + "/settings/{store}", response_model=OzonAnalyticsForecastSettings)
+@router.put(OZON_ANALYTICS.forecast_settings_api + "/{store}", response_model=OzonAnalyticsForecastSettings)
 async def save_forecast(
     request: Request, resources: AsyncResourcesDependency, store: str, change: OzonAnalyticsForecastSettings
 ) -> OzonAnalyticsForecastSettings:
@@ -87,10 +89,13 @@ async def save_forecast(
     )
 
 
-@router.get(OZON_ANALYTICS.pages + "/analyzer", response_class=HTMLResponse)
-async def analyzer_page(request: Request) -> HTMLResponse:
+@router.get(OZON_ANALYTICS.analyzer_page, response_class=HTMLResponse)
+async def analyzer_page(
+    request: Request, resources: AsyncResourcesDependency, current_user: CurrentUserDependency
+) -> Response:
     authorize(request)
-    return HTMLResponse(client_page("analytics/ozon/analyzer.html"))
+    redirect = await redirect_ozon_to_react(request, resources.database, current_user.id, settings.ui_origin)
+    return redirect or HTMLResponse(client_page("analytics/ozon/analyzer.html"))
 
 
 @router.get(OZON_ANALYTICS.pages + "/ephemerides", response_class=HTMLResponse)
@@ -106,7 +111,7 @@ async def sales_page(request: Request) -> HTMLResponse:
     return HTMLResponse(client_page("analytics/ozon/sales-api.html"))
 
 
-@router.get(OZON_ANALYTICS.api + "/analyzer", response_model=OzonAnalyticsAnalyzer)
+@router.get(OZON_ANALYTICS.analyzer_api, response_model=OzonAnalyticsAnalyzer)
 async def analyzer(
     request: Request, resources: AsyncResourcesDependency, query: Annotated[OzonAnalyticsWeekQuery, Query()]
 ) -> Response:
@@ -161,7 +166,7 @@ async def sales(
     )
 
 
-@router.post(OZON_ANALYTICS.api + "/analyzer/notes", response_model=OzonAnalyticsNoteResponse)
+@router.post(OZON_ANALYTICS.analyzer_notes_api, response_model=OzonAnalyticsNoteResponse)
 async def add_note(
     request: Request, resources: AsyncResourcesDependency, payload: OzonAnalyticsNoteCreate
 ) -> OzonAnalyticsNoteResponse:
@@ -174,7 +179,7 @@ async def add_note(
     )
 
 
-@router.put(OZON_ANALYTICS.api + "/analyzer/notes/{note_id}", response_model=OzonAnalyticsNoteResponse)
+@router.put(OZON_ANALYTICS.analyzer_notes_api + "/{note_id}", response_model=OzonAnalyticsNoteResponse)
 async def edit_note(
     request: Request,
     resources: AsyncResourcesDependency,

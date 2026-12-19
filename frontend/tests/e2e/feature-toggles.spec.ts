@@ -129,12 +129,12 @@ test('назначение видно только выбранному поль
     await checkboxA.check()
     await save.click()
     await expect(saved).toBeVisible()
-    await pageA.getByRole('link', { name: 'Расписание поставок' }).click()
+    await pageA.getByRole('link', { name: 'Тестовый переход к расписанию' }).click()
 
     // Then
     await expect(pageA).toHaveURL(/\/supply-schedule$/)
     await expect(pageA.getByLabel(probeLabel)).toHaveText('включена')
-    await pageA.getByRole('link', { name: 'РАКЕТА — на главную' }).click()
+    await pageA.getByRole('link', { name: 'Тестовый переход к складу' }).click()
     await expect(pageA).toHaveURL(/\/stock$/)
     await expect(pageA.getByLabel(probeLabel)).toHaveText('включена')
     await Promise.all([pageA.reload(), checkDisabledAfter(pageB, () => pageB.reload())])

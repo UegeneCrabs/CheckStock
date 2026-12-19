@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react'
 import { generatePath, NavLink } from 'react-router'
+import { legacyOzonUrl, legacyPageUrl } from '../legacy-navigation'
 import {
   accessDeniedPage,
   agentPages,
@@ -9,6 +10,8 @@ import {
   economicsPages,
   isPageActive,
   operationsPage,
+  ozonAnalyzerPath,
+  ozonEconomicsPath,
   reportPages,
   stockPages,
   yandexFinanceUrl,
@@ -66,13 +69,20 @@ function NavGroup({ id, icon, label, active, open, close, toggle, children }: Na
   )
 }
 
-function PageLinks({ pages, store, report }: { pages: readonly Page[]; store?: string | null; report?: boolean }) {
+function PageLinks({ pages, pathname, store, report }: {
+  pages: readonly Page[]; pathname: string; store?: string | null; report?: boolean
+}) {
   return pages.map((page) => {
     const to = page === operationsPage
       ? (store ? generatePath(operationsPage.path, { slug: encodeURIComponent(store) }) : accessDeniedPage.path)
       : page.path
     const classes = report ? `nav-subitem marketplace-report-${page.marketplace}` : 'nav-subitem'
-    return <NavLink key={page.path} className={classes} to={to} end>{page.label}</NavLink>
+    if (to === ozonAnalyzerPath) {
+      return <NavLink key={page.path} className={classes} to={to} end>{page.label}</NavLink>
+    }
+    const active = isPageActive({ ...page, path: to }, pathname)
+    const href = to === ozonEconomicsPath ? legacyOzonUrl(to) : legacyPageUrl(to).href
+    return <a key={page.path} className={`${classes}${active ? ' active' : ''}`} href={href}>{page.label}</a>
   })
 }
 
@@ -121,7 +131,7 @@ function AnalyticsBranches({ pathname }: { pathname: string }) {
           <Icon name="chevron" />
         </button>
         <div id={id} className="nav-branch-links" role="group" aria-label={label} hidden={!open}>
-          <PageLinks pages={pages} />
+          <PageLinks pages={pages} pathname={pathname} />
         </div>
       </div>
     )
@@ -162,20 +172,21 @@ export function Navigation({ pathname, store }: { pathname: string; store: strin
   return (
     <nav ref={nav} className="side-nav" aria-label="Основная навигация">
       <NavGroup {...group('stock', stockPages)} icon="stock" label="Сток">
-        <PageLinks pages={stockPages} store={store} />
+        <PageLinks pages={stockPages} pathname={pathname} store={store} />
       </NavGroup>
-      <NavLink className="nav-item" to={arrivalsPage.path} title={arrivalsPage.label} aria-label={arrivalsPage.label} end>
+      <a className={`nav-item${isPageActive(arrivalsPage, pathname) ? ' active' : ''}`}
+        href={legacyPageUrl(arrivalsPage.path).href} title={arrivalsPage.label} aria-label={arrivalsPage.label}>
         <Icon name="calendar" />
         <span>{arrivalsPage.label}</span>
-      </NavLink>
+      </a>
       <NavGroup {...group('analytics', analyticsGroups.flatMap(({ pages }) => pages))} icon="analytics" label="Аналитика">
         {openGroup === 'analytics' && <AnalyticsBranches pathname={pathname} />}
       </NavGroup>
       <NavGroup {...group('unit-1c', economicsPages)} icon="economics" label="Юнит-экономика 1С">
-        <PageLinks pages={economicsPages} />
+        <PageLinks pages={economicsPages} pathname={pathname} />
       </NavGroup>
       <NavGroup {...group('reports', reportPages)} icon="reports" label="Отчёты">
-        <PageLinks pages={reportPages} report />
+        <PageLinks pages={reportPages} pathname={pathname} report />
       </NavGroup>
       <NavGroup {...group('finance-reports')} icon="finance" label="Финансовые отчёты">
         <a className="nav-subitem" href={yandexFinanceUrl} target="_blank" rel="noopener noreferrer"
@@ -184,7 +195,7 @@ export function Navigation({ pathname, store }: { pathname: string; store: strin
         </a>
       </NavGroup>
       <NavGroup {...group('agents', agentPages)} icon="agents" label="API и интеграции">
-        <PageLinks pages={agentPages} />
+        <PageLinks pages={agentPages} pathname={pathname} />
       </NavGroup>
     </nav>
   )
