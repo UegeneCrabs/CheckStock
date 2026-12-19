@@ -13,10 +13,16 @@ else
     exit 1
 fi
 
+printf '%s\n' 'pre-commit: checking changed Python functions in the Git index.'
+"$python" -B .githooks/check_type_policy.py --changed-functions
+
 if ! command -v node >/dev/null 2>&1; then
     printf '%s\n' 'pre-commit: Node.js is required for the existing client tests.' >&2
     exit 1
 fi
+
+printf '%s\n' 'pre-commit: running the type policy tests.'
+"$python" -B -m unittest discover -s .githooks -v
 
 printf '%s\n' 'pre-commit: running the full unittest suite, including client checks.'
 exec "$python" -m unittest discover -s tests -v

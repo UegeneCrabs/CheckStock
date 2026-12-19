@@ -4,23 +4,35 @@ task: codex/agent-sdd-tdd
 type: automated
 ---
 
-# Git hook: успешные тесты разрешают коммит
+# Git hook запускает полный unittest после успешной диагностики
 
-[План](../../../tasks/codex/agent-sdd-tdd/plan.md). Автотест: [test_pre_commit_hook.py](../../../../tests/test_pre_commit_hook.py), `test_successful_runner_allows_commit`.
+[Исходный план](../../../tasks/codex/agent-sdd-tdd/plan.md) · [Уточнение, критерий 2](../../../tasks/codex/type-policy-check/plan.md#контракт-и-критерии-приёмки) · [Краткие сценарии](../../../tasks/codex/type-policy-check/test-cases.md#точки-запуска-проверки)
+
+[Автотест test_successful_runner_allows_commit](../../../../tests/test_pre_commit_hook.py)
 
 ## Предусловия
 
-Git и Node.js доступны, Python находится в `.venv`. Тест запускает настоящий hook через `git hook run` без создания коммита. Подменён только модуль unittest в дочернем процессе.
+Git, Node.js и Python 3.13 доступны. В изолированном Git-репозитории есть рабочие копии `pre-commit` и перенесённого скрипта. Вызовы интерпретатора из хука можно записать. Диагностика выполняется настоящим скриптом, а вместо полного `unittest` используется контролируемый runner, который печатает аргументы и возвращает 0.
 
-## Данные
+## Входные данные
 
-Контролируемый runner печатает аргументы и завершает процесс кодом 0.
+В HEAD `app/sample.py` содержит две функции:
+
+~~~python
+def edited() -> int:
+    return 1
+
+def legacy():
+    return 3
+~~~
+
+В индексе изменить `return 1` на `return 2` в `edited`. Другие строки оставить прежними.
 
 ## Шаги
 
-1. Подготовить runner и вызвать Git pre-commit.
-2. Проверить его аргументы, вывод и код завершения.
+1. Вызвать `git -c core.hooksPath=.githooks hook run pre-commit` без создания коммита.
+2. Проверить порядок вызовов и аргументы интерпретатора, stdout и код завершения.
 
 ## Ожидаемый результат
 
-Runner получает `discover -s tests -v`, вывод доступен пользователю, hook завершается кодом 0.
+Код 0. Сначала интерпретатор получает `-B .githooks/check_type_policy.py --changed-functions`. Диагностика пропуска типа у `legacy` отсутствует. Затем интерпретатор получает `-B -m unittest discover -s .githooks -v` и `-m unittest discover -s tests -v`. Вывод контролируемого runner доступен пользователю.
