@@ -1,0 +1,1251 @@
+import os
+import runpy
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+SCRIPT = Path(__file__).resolve().with_name("check_type_policy.py")
+type_diagnostics = runpy.run_path(str(SCRIPT))["type_diagnostics"]
+
+
+class TypeDiagnosticsTests(unittest.TestCase):
+    # Тест-кейс: Тип результата при полностью аннотированных параметрах
+    # allureid: 069b595c-3b5f-42af-bafd-0133f92f76af
+    def test_valid_parameters(self) -> None:
+        """Тест-кейс: Тип результата при полностью аннотированных параметрах.
+
+        Ожидается точный список диагностик с координатами.
+        """
+        # Given
+        source = (
+            "class StockRow:\n"
+            "    count: int\n"
+            "\n"
+            "def copy(src: list[StockRow], limit: int | None = None):\n"
+            "    return src[:limit]\n"
+        )
+        # When
+        result = sorted(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(result, [(4, 0, "TP001 missing return type for function 'copy'")])
+
+    # Тест-кейс: Пропуски в сигнатуре функции
+    # allureid: 3a144533-20f2-4341-935c-9dd6d9bbfe3b
+    def test_missing_parameters(self) -> None:
+        """Тест-кейс: Пропуски в сигнатуре функции.
+
+        Ожидается точный список диагностик с координатами.
+        """
+        # Given
+        source = "def f(a, /, b=1, *args, ok: int, flag=False, **kwargs): pass\n"
+        # When
+        result = sorted(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(
+            result,
+            [
+                (1, 0, "TP001 missing return type for function 'f'"),
+                (1, 6, "TP001 missing type for parameter 'a'"),
+                (1, 12, "TP001 missing type for parameter 'b'"),
+                (1, 18, "TP001 missing type for parameter 'args'"),
+                (1, 33, "TP001 missing type for parameter 'flag'"),
+                (1, 47, "TP001 missing type for parameter 'kwargs'"),
+            ],
+        )
+
+    # Тест-кейс: Вложенная асинхронная функция
+    # allureid: 1124438a-3560-4872-abb6-be3253c69c02
+    def test_nested_async(self) -> None:
+        """Тест-кейс: Вложенная асинхронная функция.
+
+        Ожидается точный список диагностик с координатами.
+        """
+        # Given
+        source = (
+            "class C:\n    def outer(receiver, /, n: int) -> None:\n        async def inner(self): pass\n"
+        )
+        # When
+        result = sorted(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(
+            result,
+            [
+                (3, 8, "TP001 missing return type for function 'inner'"),
+                (3, 24, "TP001 missing type for parameter 'self'"),
+            ],
+        )
+
+    # Тест-кейс: Граница исключения для методов
+    # allureid: 9168ec02-de91-4a60-84c9-a3f73eb4bab0
+    def test_method_receivers(self) -> None:
+        """Тест-кейс: Граница исключения для методов.
+
+        Ожидается точный список диагностик с координатами.
+        """
+        # Given
+        source = (
+            "class C:\n"
+            "    @classmethod\n"
+            "    def load(cls, key): pass\n"
+            "    @staticmethod\n"
+            "    def parse(cls, key: str): pass\n"
+        )
+        # When
+        result = sorted(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(
+            result,
+            [
+                (3, 4, "TP001 missing return type for function 'load'"),
+                (3, 18, "TP001 missing type for parameter 'key'"),
+                (5, 4, "TP001 missing return type for function 'parse'"),
+                (5, 14, "TP001 missing type for parameter 'cls'"),
+            ],
+        )
+
+    # Тест-кейс: Запрещённая аннотация получателя
+    # allureid: f1392d52-31c3-4635-8e51-ae6ac0c45fef
+    def test_annotated_receiver(self) -> None:
+        """Тест-кейс: Запрещённая аннотация получателя.
+
+        Ожидается точный список диагностик с координатами.
+        """
+        # Given
+        source = "class C:\n    def read(self: Any) -> None: pass\n"
+        # When
+        result = sorted(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(result, [(2, 19, "TP002 forbidden type 'Any'")])
+
+    # Тест-кейс: Вложенные типы и повторы
+    # allureid: 93b797e6-1378-4ad8-b719-93d8577eb057
+    def test_nested_duplicates(self) -> None:
+        """Тест-кейс: Вложенные типы и повторы.
+
+        Ожидается точный список диагностик с координатами.
+        """
+        # Given
+        source = (
+            "import typing as t\n"
+            "from typing_extensions import Any as A\n"
+            'def f(x: "list[t.Dict[str, A]]") -> tuple[dict, A, dict, A]: pass\n'
+        )
+        # When
+        result = sorted(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(
+            result,
+            [
+                (3, 9, "TP002 forbidden type 'Any'"),
+                (3, 9, "TP002 forbidden type 'dict'"),
+                (3, 36, "TP002 forbidden type 'Any'"),
+                (3, 36, "TP002 forbidden type 'dict'"),
+            ],
+        )
+
+    # Тест-кейс: Значения Literal и метаданные Annotated
+    # allureid: 0f0532c2-b441-4285-8916-0a65c58f6c08
+    def test_literal_metadata(self) -> None:
+        """Тест-кейс: Значения Literal и метаданные Annotated.
+
+        Ожидается точный список диагностик с координатами.
+        """
+        # Given
+        source = (
+            "from typing import Annotated, Literal\n"
+            "\n"
+            'def f(x: Literal["Any", "dict"], y: Annotated[str, "dict"], z: Annotated[dict, "Any"]) -> None: ...\n'
+        )
+        # When
+        result = sorted(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(result, [(3, 63, "TP002 forbidden type 'dict'")])
+        aliased = (
+            "from typing import Annotated, Literal\n"
+            "L = Literal\n"
+            "A = Annotated\n"
+            'def f(x: L["Any"], y: A[str, dict[str, object]]) -> None: ...\n'
+        )
+        self.assertEqual(list(type_diagnostics(Path("sample.py"), aliased.encode())), [])
+
+    # Тест-кейс: Поле DTO и локальная переменная
+    # allureid: 217a8827-52aa-4e71-9b26-67c7e0565cd4
+    def test_fields_and_locals(self) -> None:
+        """Тест-кейс: Поле DTO и локальная переменная.
+
+        Ожидается отсутствие диагностик.
+        """
+        # Given
+        source = (
+            "from collections.abc import Mapping, MutableMapping\n"
+            "from pydantic import BaseModel, JsonValue\n"
+            "from typing import Any\n"
+            "\n"
+            "class Payload(BaseModel):\n"
+            "    raw: tuple[dict[str, int], Mapping[str, int], MutableMapping[str, int], Any, object, JsonValue]\n"
+            "\n"
+            "    def read(self) -> None:\n"
+            "        local: tuple[dict[str, int], Mapping[str, int], MutableMapping[str, int], Any, object, JsonValue]\n"
+            "        index: dict[str, int] = dict()\n"
+            "        snapshot = self.model_dump()\n"
+        )
+        # When
+        result = sorted(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(result, [])
+
+    # Тест-кейс: Цепочка псевдонимов в сигнатуре
+    # allureid: 1ad27411-99f4-4e67-8db9-0e441b77a9a1
+    def test_aliases(self) -> None:
+        """Тест-кейс: Цепочка псевдонимов в сигнатуре.
+
+        Ожидается точный список диагностик с координатами.
+        """
+        # Given
+        source = "Raw = dict[str, int]\nAlias = Raw\nfield: Alias\n\ndef load(data: Alias) -> None: ...\n"
+        # When
+        result = sorted(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(result, [(5, 15, "TP002 forbidden type 'dict'")])
+
+    # Тест-кейс: Циклический псевдоним в сигнатуре
+    # allureid: 05b06588-dd6e-44dc-a801-7e753fb45105
+    def test_cyclic_alias(self) -> None:
+        """Тест-кейс: Циклический псевдоним в сигнатуре.
+
+        Ожидается точный список диагностик с координатами.
+        """
+        # Given
+        source = "from typing import Any\n\nA = B\nB = A | Any\n\ndef f(x: A) -> None: ...\n"
+        # When
+        result = sorted(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(result, [(6, 9, "TP002 forbidden type 'Any'")])
+
+    # Тест-кейс: Неиспользуемые объявления псевдонимов
+    # allureid: 8b9e5958-e23a-4363-9320-12d17fbf3c53
+    def test_type_alias_declarations(self) -> None:
+        """Тест-кейс: Неиспользуемые объявления псевдонимов.
+
+        Ожидается отсутствие диагностик.
+        """
+        # Given
+        source = (
+            "from typing import Any, TypeAlias\n"
+            "\n"
+            "Old: TypeAlias = dict[str, int]\n"
+            "type New = list[Any]\n"
+            "\n"
+            "def f(value: int) -> int: return value\n"
+        )
+        # When
+        result = sorted(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(result, [])
+
+    # Тест-кейс: Ограничение и значение по умолчанию параметра типа
+    # allureid: f129af25-421e-4069-b4a5-e5832e743788
+    def test_type_parameter(self) -> None:
+        """Тест-кейс: Ограничение и значение по умолчанию параметра типа.
+
+        Ожидается точный список диагностик с координатами.
+        """
+        # Given
+        source = (
+            "from typing import Any, TypeVar\n"
+            "\n"
+            "Legacy = TypeVar('Legacy', bound=dict, default=Any)\n"
+            "\n"
+            "def f[T: dict = Any](x: T) -> T: ...\n"
+            "def g(x: Legacy) -> Legacy: ...\n"
+        )
+        # When
+        result = sorted(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(
+            result,
+            [
+                (5, 24, "TP002 forbidden type 'Any'"),
+                (5, 24, "TP002 forbidden type 'dict'"),
+                (5, 30, "TP002 forbidden type 'Any'"),
+                (5, 30, "TP002 forbidden type 'dict'"),
+                (6, 9, "TP002 forbidden type 'Any'"),
+                (6, 9, "TP002 forbidden type 'dict'"),
+                (6, 20, "TP002 forbidden type 'Any'"),
+                (6, 20, "TP002 forbidden type 'dict'"),
+            ],
+        )
+
+    # Тест-кейс: Неразбираемая строка внутри аннотации
+    # allureid: 343e5eb2-e99b-4db9-9e7a-834f3eaf4ccc
+    def test_invalid_forward_reference(self) -> None:
+        """Тест-кейс: Неразбираемая строка внутри аннотации.
+
+        Ожидается точный список диагностик с координатами.
+        """
+        # Given
+        source = 'from typing import Any\n\ndef f(x: "list[", y: Any) -> None: ...\n'
+        # When
+        result = sorted(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(result, [(3, 21, "TP002 forbidden type 'Any'")])
+
+    # Тест-кейс: TP002 для вложенного dict и JsonValue
+    # allureid: 95e6482e-08e1-4838-a2d0-bc4653b06768
+    def test_json_dict(self) -> None:
+        """Тест-кейс: TP002 для вложенного dict и JsonValue.
+
+        Ожидается точный список диагностик с координатами.
+        """
+        # Given
+        source = (
+            "from pydantic import JsonValue\n"
+            "from typing import Any\n"
+            "\n"
+            "def f(\n"
+            "    rows: list[dict[str, int]],\n"
+            "    mixed: tuple[dict[str, JsonValue], dict[str, JsonValue], Any],\n"
+            ") -> list[dict[str, int]]: ...\n"
+        )
+        # When
+        result = sorted(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(
+            result,
+            [
+                (5, 10, "TP002 forbidden type 'dict'"),
+                (6, 11, "TP002 forbidden type 'Any'"),
+                (6, 11, "TP002 forbidden type 'JsonValue'"),
+                (6, 11, "TP002 forbidden type 'dict'"),
+                (7, 5, "TP002 forbidden type 'dict'"),
+            ],
+        )
+
+    # Тест-кейс: Квалифицированные и импортированные имена в сигнатуре
+    # allureid: 30e19e08-c9db-4042-937f-c6d2dbedc176
+    def test_qualified_mappings(self) -> None:
+        """Тест-кейс: Квалифицированные и импортированные имена в сигнатуре.
+
+        Ожидается точный список диагностик с координатами.
+        """
+        # Given
+        source = (
+            "import collections.abc as abc\n"
+            "import pydantic\n"
+            "import typing\n"
+            "from pydantic import JsonValue as J\n"
+            "from typing import Dict as D\n"
+            "\n"
+            "class StockRow:\n"
+            "    count: int\n"
+            "\n"
+            "def typed(data: D[str, int]) -> D[str, int]: ...\n"
+            "def read(data: typing.Mapping[str, StockRow]) -> typing.Mapping[str, StockRow]: ...\n"
+            "def write(data: list[abc.MutableMapping[str, str]]) -> list[abc.MutableMapping[str, str]]: ...\n"
+            "def payload(data: typing.Mapping[str, J]) -> abc.MutableMapping[str, pydantic.JsonValue]: ...\n"
+        )
+        # When
+        result = sorted(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(
+            result,
+            [
+                (10, 16, "TP002 forbidden type 'dict'"),
+                (10, 32, "TP002 forbidden type 'dict'"),
+                (11, 15, "TP002 forbidden type 'Mapping'"),
+                (11, 49, "TP002 forbidden type 'Mapping'"),
+                (12, 16, "TP002 forbidden type 'MutableMapping'"),
+                (12, 55, "TP002 forbidden type 'MutableMapping'"),
+                (13, 18, "TP002 forbidden type 'JsonValue'"),
+                (13, 18, "TP002 forbidden type 'Mapping'"),
+                (13, 45, "TP002 forbidden type 'JsonValue'"),
+                (13, 45, "TP002 forbidden type 'MutableMapping'"),
+            ],
+        )
+
+    # Тест-кейс: object в сигнатуре валидатора
+    # allureid: d2969808-f259-41b6-acfa-86297f5f9057
+    def test_object_values(self) -> None:
+        """Тест-кейс: object в сигнатуре валидатора.
+
+        Ожидается точный список диагностик с координатами.
+        """
+        # Given
+        source = (
+            "import builtins\n"
+            "from collections.abc import Mapping\n"
+            "from pydantic import BaseModel, field_validator\n"
+            "\n"
+            "class Query(BaseModel):\n"
+            "    value: int\n"
+            "\n"
+            '    @field_validator("value", mode="before")\n'
+            "    @classmethod\n"
+            "    def parse(cls, raw: object) -> builtins.object: return raw\n"
+            "\n"
+            "def f(data: Mapping[int, object]) -> int: return len(data)\n"
+        )
+        # When
+        result = sorted(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(
+            result,
+            [
+                (10, 24, "TP002 forbidden type 'object'"),
+                (10, 35, "TP002 forbidden type 'object'"),
+                (12, 12, "TP002 forbidden type 'Mapping'"),
+                (12, 12, "TP002 forbidden type 'object'"),
+            ],
+        )
+
+    # Тест-кейс: Вложенная async def со строковой аннотацией и обёртками
+    # allureid: 99c6583a-e042-4355-a0e0-8c194828e606
+    def test_wrapped_values(self) -> None:
+        """Тест-кейс: Вложенная async def со строковой аннотацией и обёртками.
+
+        Ожидается точный список диагностик с координатами.
+        """
+        # Given
+        source = (
+            "from collections.abc import Mapping\n"
+            "from pydantic import JsonValue\n"
+            "from typing import Annotated, Optional, Union\n"
+            "\n"
+            "def outer() -> None:\n"
+            "    async def inner(\n"
+            '        q: "list[Optional[Mapping[str, JsonValue]]]",\n'
+            "        u: tuple[Union[Mapping[str, JsonValue], None]],\n"
+            '        a: Annotated[Mapping[str, JsonValue | None] | None, "meta"],\n'
+            "    ) -> JsonValue | None: ...\n"
+        )
+        # When
+        result = sorted(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(
+            result,
+            [
+                (7, 11, "TP002 forbidden type 'JsonValue'"),
+                (7, 11, "TP002 forbidden type 'Mapping'"),
+                (8, 11, "TP002 forbidden type 'JsonValue'"),
+                (8, 11, "TP002 forbidden type 'Mapping'"),
+                (9, 11, "TP002 forbidden type 'JsonValue'"),
+                (9, 11, "TP002 forbidden type 'Mapping'"),
+                (10, 9, "TP002 forbidden type 'JsonValue'"),
+            ],
+        )
+
+    # Тест-кейс: Объявления и цепочки локальных псевдонимов JSON
+    # allureid: 2668153b-4782-4381-9d91-d26eb1df65c4
+    def test_declared_aliases(self) -> None:
+        """Тест-кейс: Объявления и цепочки локальных псевдонимов JSON.
+
+        Ожидается точный список диагностик с координатами.
+        """
+        # Given
+        source = (
+            "from collections.abc import Mapping\n"
+            "from pydantic import JsonValue\n"
+            "from typing import TypeAlias\n"
+            "\n"
+            "Base = Mapping[str, JsonValue]\n"
+            "Intermediate = Base\n"
+            "Legacy: TypeAlias = Intermediate\n"
+            "type Modern = Base\n"
+            "\n"
+            "class Report:\n"
+            "    rows: list[Legacy]\n"
+            "\n"
+            "def f(row: Modern) -> Intermediate: ...\n"
+        )
+        # When
+        result = sorted(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(
+            result,
+            [
+                (13, 11, "TP002 forbidden type 'JsonValue'"),
+                (13, 11, "TP002 forbidden type 'Mapping'"),
+                (13, 22, "TP002 forbidden type 'JsonValue'"),
+                (13, 22, "TP002 forbidden type 'Mapping'"),
+            ],
+        )
+
+    # Тест-кейс: Рекурсивный псевдоним открытого JSON
+    # allureid: 777d50da-8df3-4471-a2d2-041ad48ae0d4
+    def test_recursive_json(self) -> None:
+        """Тест-кейс: Рекурсивный псевдоним открытого JSON.
+
+        Ожидается точный список диагностик с координатами.
+        """
+        # Given
+        source = (
+            "from collections.abc import Mapping\n"
+            "from dataclasses import dataclass\n"
+            "\n"
+            'Recursive = None | bool | int | float | str | list["Recursive"] | Mapping[str, "Recursive"]\n'
+            "\n"
+            "@dataclass\n"
+            "class ConcreteDto:\n"
+            "    name: str\n"
+            "\n"
+            "Finite = str | int | ConcreteDto\n"
+            "\n"
+            "def f(bad: Recursive, good: Finite) -> Finite: ...\n"
+        )
+        # When
+        result = sorted(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(result, [(12, 11, "TP002 forbidden type 'Mapping'")])
+
+    # Тест-кейс: Отображения в ограничении и значении по умолчанию параметра типа
+    # allureid: 3ace7d1a-04d5-4348-9dd9-3b61c7d17fe2
+    def test_mapping_type_parameter(self) -> None:
+        """Тест-кейс: Отображения в ограничении и значении по умолчанию параметра типа.
+
+        Ожидается точный список диагностик с координатами.
+        """
+        # Given
+        source = (
+            "from collections.abc import Mapping, MutableMapping\n"
+            "from pydantic import JsonValue\n"
+            "\n"
+            "def f[T: Mapping[str, JsonValue] = MutableMapping[str, object]](value: list[T]) -> None: ...\n"
+            "def g[T: Mapping[str, JsonValue] = MutableMapping[str, object]](value: int) -> int: ...\n"
+        )
+        # When
+        result = sorted(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(
+            result,
+            [
+                (4, 71, "TP002 forbidden type 'JsonValue'"),
+                (4, 71, "TP002 forbidden type 'Mapping'"),
+                (4, 71, "TP002 forbidden type 'MutableMapping'"),
+                (4, 71, "TP002 forbidden type 'object'"),
+            ],
+        )
+
+    # Тест-кейс: Типы в аргументах Pydantic TypeAdapter
+    # allureid: c5fbba1a-7040-4d09-86de-9fb0d0b61b8d
+    def test_adapter_arguments(self) -> None:
+        """Тест-кейс: Типы в аргументах Pydantic TypeAdapter.
+
+        Ожидается отсутствие диагностик.
+        """
+        # Given
+        source = (
+            "import pydantic\n"
+            "from collections.abc import Mapping, MutableMapping\n"
+            "from pydantic import JsonValue, TypeAdapter as Adapter\n"
+            "from typing import Any\n"
+            "\n"
+            "Argument = tuple[Mapping[str, JsonValue], MutableMapping[str, object], Any]\n"
+            "direct = pydantic.TypeAdapter(dict[str, pydantic.JsonValue])\n"
+            "\n"
+            "def make() -> None:\n"
+            "    nested = Adapter(Argument)\n"
+        )
+        # When
+        result = sorted(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(result, [])
+
+    # Тест-кейс: DTO и именованный предметный контейнер в сигнатурах
+    # allureid: 898e07bf-e7e0-4a54-9679-c04840121792
+    def test_concrete_dtos(self) -> None:
+        """Тест-кейс: DTO и именованный предметный контейнер в сигнатурах.
+
+        Ожидается отсутствие диагностик.
+        """
+        # Given
+        source = (
+            "from collections.abc import Mapping, MutableMapping\n"
+            "from dataclasses import dataclass\n"
+            "from pydantic import BaseModel, TypeAdapter\n"
+            "\n"
+            "class StockRow(BaseModel):\n"
+            "    amount: int\n"
+            "\n"
+            "@dataclass\n"
+            "class StockIndex:\n"
+            "    rows: Mapping[str, StockRow]\n"
+            "    pending: MutableMapping[str, StockRow | None]\n"
+            "\n"
+            "def collect(rows: list[StockRow], index: StockIndex) -> list[StockRow]: return rows\n"
+            "def keep(row: StockRow, index: StockIndex) -> StockIndex: return index\n"
+            "\n"
+            "index_adapter = TypeAdapter(dict[str, StockRow])\n"
+        )
+        # When
+        result = sorted(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(result, [])
+
+    # Тест-кейс: Запрещённые имена как данные и обычные выражения
+    # allureid: 8a2f6079-c387-4c44-bafe-e35bd824ca3e
+    def test_non_type_expressions(self) -> None:
+        """Тест-кейс: Запрещённые имена как данные и обычные выражения.
+
+        Ожидается отсутствие диагностик.
+        """
+        # Given
+        source = (
+            "from typing import Annotated, Literal\n"
+            "from pydantic import JsonValue\n"
+            "\n"
+            "def show(\n"
+            '    x: Literal["Mapping[str, JsonValue]", "dict[str, object]"],\n'
+            '    y: Annotated[str, "Mapping[str, JsonValue]", dict[str, object]],\n'
+            ") -> str:\n"
+            "    return y\n"
+            "\n"
+            'text = {"example": "dict[str, JsonValue]"}\n'
+            'runtime = show("Mapping[str, JsonValue]", str(dict[str, JsonValue]))\n'
+        )
+        # When
+        result = sorted(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(result, [])
+
+
+class TypePolicyCliTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.directory = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        self.env["GIT_CEILING_DIRECTORIES"] = str(self.directory.parent)
+        self.env["GIT_CONFIG_COUNT"] = "1"
+        self.env["GIT_CONFIG_KEY_0"] = "safe.directory"
+        self.env["GIT_CONFIG_VALUE_0"] = self.directory.as_posix()
+        self.env["PYTHONUTF8"] = "1"
+
+    def write(self, name: str, source: str) -> None:
+        path = self.directory / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source + "\n", encoding="utf-8")
+
+    def git(self, *args: str, data: str | None = None) -> str:
+        return subprocess.run(
+            ["git", *args],
+            cwd=self.directory,
+            env=self.env,
+            input=data.encode() if data else None,
+            capture_output=True,
+            check=True,
+        ).stdout.decode("utf-8")
+
+    def check_policy(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), *args],
+            cwd=self.directory,
+            env=self.env,
+            capture_output=True,
+            encoding="utf-8",
+        )
+
+    def assert_clean(self, result: subprocess.CompletedProcess[str], count: int) -> None:
+        self.assertEqual(result.stderr, "")
+        lines = result.stdout.splitlines()
+        self.assertEqual(result.returncode, 0, "\n".join(lines[:4] + lines[-3:]))
+        self.assertEqual(result.stdout, f"0 type policy violations in {count} Python files.\n")
+
+    # Тест-кейс: Рабочее дерево после исправлений
+    # allureid: 5d81db22-8fa8-4877-a35b-8bbb067bd62e
+    def test_working_tree(self) -> None:
+        """Тест-кейс: Рабочее дерево после исправлений.
+
+        Ожидается код 0 и сводка без нарушений по всем файлам рабочего дерева.
+        """
+        # Given
+        for path in ("app/a.py", "scripts/b.py", "run.py", ".githooks/check_type_policy.py"):
+            self.write(path, "def f() -> None: pass")
+        self.write("tests/ignored.py", "def ignored(): pass")
+        # When
+        result = self.check_policy()
+        # Then
+        self.assert_clean(result, 4)
+
+    # Тест-кейс: Полный снимок исправлений
+    # allureid: 4536569f-6fcd-469e-a77c-869e156e05bf
+    def test_complete_index(self) -> None:
+        """Тест-кейс: Полный снимок исправлений.
+
+        Ожидается код 0 и сводка по всем файлам отдельного индекса без изменения пользовательского индекса.
+        """
+        # Given
+        self.git("init", "-q")
+        self.write("app/a.py", "def f() -> None: pass")
+        self.write(".githooks/check_type_policy.py", "def f() -> None: pass")
+        self.git("add", ".")
+        index = self.directory / ".git/index"
+        before = index.read_bytes()
+        self.write("app/a.py", "def f(): pass")
+        self.write("app/untracked.py", "def f(): pass")
+        # When
+        result = self.check_policy("--index")
+        # Then
+        self.assertEqual(index.read_bytes(), before)
+        self.assert_clean(result, 2)
+
+    # Тест-кейс: Стандартные пути
+    # allureid: a011ee92-474e-4c9e-a5b9-4e9f39a28e95
+    def test_default_paths(self) -> None:
+        """Тест-кейс: Стандартные пути.
+
+        Ожидается код 1. В выводе только четыре стандартных пути в указанном порядке.
+        """
+        # Given
+        for path in (
+            ".githooks/check_type_policy.py",
+            "app/sub/a.py",
+            "scripts/b.py",
+            "run.py",
+            "tests/t.py",
+            "app/x.txt",
+            ".githooks/ignored.py",
+        ):
+            self.write(path, "def f(x) -> None: pass")
+        # When
+        result = self.check_policy()
+        # Then
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(
+            result.stdout,
+            ".githooks/check_type_policy.py:1:7: TP001 missing type for parameter 'x'\napp/sub/a.py:1:7: TP001 missing type for parameter 'x'\nrun.py:1:7: TP001 missing type for parameter 'x'\nscripts/b.py:1:7: TP001 missing type for parameter 'x'\n4 type policy violations in 4 Python files.\n",
+        )
+        self.assertEqual(result.stderr, "")
+
+    # Тест-кейс: Пересекающиеся явные пути
+    # allureid: 5e302a81-6371-4965-8033-97e3fcb9f0fa
+    def test_overlapping_paths(self) -> None:
+        """Тест-кейс: Пересекающиеся явные пути.
+
+        Ожидается код 1. Файл a.py учтён один раз. Стандартный run.py за пределами выборки.
+        """
+        # Given
+        self.write("src/a.py", "def f(x: dict) -> None: pass")
+        self.write("src/b.py", "x: int")
+        self.write("run.py", "x: Any")
+        # When
+        result = self.check_policy("src/a.py", "src")
+        # Then
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(
+            result.stdout,
+            "src/a.py:1:10: TP002 forbidden type 'dict'\n1 type policy violations in 2 Python files.\n",
+        )
+        self.assertEqual(result.stderr, "")
+
+    # Тест-кейс: Отсутствующий файл
+    # allureid: 66bfd5ec-794f-4f37-a47f-b4277d4f7b5c
+    def test_missing_file(self) -> None:
+        """Тест-кейс: Отсутствующий файл.
+
+        Ожидается код 2. Нулевое число нарушений не означает успех при ошибке чтения.
+        """
+        # Given
+        self.assertFalse((self.directory / "missing.py").exists())
+        # When
+        result = self.check_policy("missing.py")
+        # Then
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.stdout, "0 type policy violations in 1 Python files.\n")
+        self.assertRegex(result.stderr, r"^missing\.py: .*Errno 2.*\n$")
+
+    # Тест-кейс: Синтаксическая ошибка среди нарушений
+    # allureid: fee970fd-6c48-4712-9c76-01b5ddb455ef
+    def test_syntax_error(self) -> None:
+        """Тест-кейс: Синтаксическая ошибка среди нарушений.
+
+        Ожидается код 2. Обход продолжается. Код 2 имеет приоритет над кодом 1.
+        """
+        # Given
+        self.write("a.py", "def broken(")
+        self.write("b.py", "def f(x) -> None: pass")
+        # When
+        result = self.check_policy("a.py", "b.py")
+        # Then
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(
+            result.stdout,
+            "b.py:1:7: TP001 missing type for parameter 'x'\n1 type policy violations in 2 Python files.\n",
+        )
+        self.assertRegex(result.stderr, r"^a\.py: .+\(a.py, line 1\)\n$")
+
+    # Тест-кейс: Разные версии файла на диске и в индексе
+    # allureid: 18fc82ba-b498-4b6a-98cd-4abb2a50b65d
+    def test_staged_version(self) -> None:
+        """Тест-кейс: Разные версии файла на диске и в индексе.
+
+        Ожидается код 1. В отчёт попадает только индексированная версия выбранного Python-файла.
+        """
+        # Given
+        self.git("init", "-q")
+        self.write("src/a.py", "def f(x: Any) -> None: pass")
+        self.write("src/info.txt", "x: dict")
+        self.write("other.py", "x: dict")
+        self.git("add", ".")
+        self.write("src/a.py", "x: int")
+        self.write("src/new.py", "x: dict")
+        # When
+        result = self.check_policy("--index", "src")
+        # Then
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(
+            result.stdout,
+            "src/a.py:1:10: TP002 forbidden type 'Any'\n1 type policy violations in 1 Python files.\n",
+        )
+        self.assertEqual(result.stderr, "")
+
+    # Тест-кейс: Пустая выборка индекса
+    # allureid: b6f93eed-61fa-4432-9f5d-44568befe63d
+    def test_empty_index_selection(self) -> None:
+        """Тест-кейс: Пустая выборка индекса.
+
+        Ожидается код 0. Перехода к файлам с диска нет.
+        """
+        # Given
+        self.git("init", "-q")
+        self.write("src/info.txt", "x: int")
+        self.git("add", ".")
+        self.write("src/a.py", "def f(x: Any) -> None: pass")
+        # When
+        result = self.check_policy("--index", "src")
+        # Then
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "0 type policy violations in 0 Python files.\n")
+        self.assertEqual(result.stderr, "")
+
+    # Тест-кейс: Неразрешённый конфликт Python-файла
+    # allureid: 6fa395b4-1970-4e9a-acfc-cec8744423d9
+    def test_unmerged_file(self) -> None:
+        """Тест-кейс: Неразрешённый конфликт Python-файла.
+
+        Ожидается код 2. Сводка и частичные результаты отсутствуют.
+        """
+        # Given
+        self.git("init", "-q")
+        ours = self.git("hash-object", "-w", "--stdin", data="x: int").strip()
+        theirs = self.git("hash-object", "-w", "--stdin", data="x: dict").strip()
+        self.git(
+            "update-index", "--index-info", data=f"100644 {ours} 2\tapp/a.py\n100644 {theirs} 3\tapp/a.py\n"
+        )
+        self.assertEqual([line.split()[2] for line in self.git("ls-files", "-u").splitlines()], ["2", "3"])
+        # When
+        result = self.check_policy("--index", "app")
+        # Then
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(
+            result.stderr, "Cannot check the Git index: Unmerged Python file in the Git index: app/a.py\n"
+        )
+
+    # Тест-кейс: Индекс недоступен
+    # allureid: e2b0f73c-39bc-4012-94b3-0985c5f800a8
+    def test_unavailable_index(self) -> None:
+        """Тест-кейс: Индекс недоступен.
+
+        Ожидается код 2. Скрипт не выдаёт успешную сводку по файлам на диске.
+        """
+        # Given
+        self.write("app/a.py", "x: int")
+        # When
+        result = self.check_policy("--index", "app")
+        # Then
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertRegex(result.stderr, r"Cannot check the Git index: .+")
+
+    # Тест-кейс: Новая TP002 на разных снимках одного файла
+    # allureid: 4c33f123-a785-44a3-889b-c77dca3cfee6
+    def test_snapshot_mapping(self) -> None:
+        """Тест-кейс: Новая TP002 на разных снимках одного файла.
+
+        Ожидается следующее поведение. Снимки с широкой формой дают одну TP002, остальные проходят.
+        """
+        # Given
+        self.git("init", "-q")
+        bad = (
+            "from pydantic import JsonValue, TypeAdapter\n\n"
+            "class Payload:\n"
+            "    row: dict[str, JsonValue]\n\n"
+            "adapter = TypeAdapter(dict[str, JsonValue])\n\n"
+            "def read(row: list[dict[str, JsonValue]]) -> None:\n"
+            "    local: dict[str, JsonValue] = {}\n"
+        )
+        good = bad.replace("row: list[dict[str, JsonValue]]", "row: list[Payload]")
+        for staged, current in ((bad, good), (good, bad)):
+            with self.subTest(staged_has_violation=staged == bad):
+                self.write("src/a.py", staged)
+                self.git("add", "src/a.py")
+                self.write("src/a.py", current)
+                # When
+                disk = self.check_policy("src")
+                index = self.check_policy("--index", "src")
+                # Then
+                self.assert_clean(disk if current == good else index, 1)
+                self.assert_diagnostics(
+                    index if staged == bad else disk,
+                    "src/a.py:8:15: TP002 forbidden type 'JsonValue'",
+                    "src/a.py:8:15: TP002 forbidden type 'dict'",
+                )
+
+    def commit_sample(self, source: str, name: str = "app/sample.py") -> None:
+        self.git("init", "-q")
+        self.write(name, source)
+        self.git("add", ".")
+        self.git(
+            "-c",
+            "user.name=Type Policy",
+            "-c",
+            "user.email=type-policy@example.test",
+            "commit",
+            "-qm",
+            "base",
+        )
+
+    def stage_sample(self, source: str, name: str = "app/sample.py") -> None:
+        self.write(name, source)
+        self.git("add", name)
+
+    def assert_diagnostics(self, result: subprocess.CompletedProcess[str], *expected: str) -> None:
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stderr, "")
+        *lines, summary = result.stdout.splitlines()
+        self.assertEqual(lines, list(expected))
+        self.assertRegex(summary, rf"^{len(expected)} type policy violations in \d+ Python files\.$")
+
+    def assert_missing_returns(
+        self,
+        result: subprocess.CompletedProcess[str],
+        *functions: tuple[int, int, str],
+    ) -> None:
+        self.assert_diagnostics(
+            result,
+            *(
+                f"app/sample.py:{line}:{column}: TP001 missing return type for function '{name}'"
+                for line, column, name in functions
+            ),
+        )
+
+    # Тест-кейс: Псевдоним из другого модуля проекта
+    # allureid: c044c8dd-46d9-4763-84a9-12221acfb5c8
+    def test_project_type_alias_uses_selected_snapshot(self) -> None:
+        """Тест-кейс: Псевдоним из другого модуля проекта.
+
+        Ожидается результат проверки выбранного снимка согласно кейсу.
+        """
+        # Given
+        self.write("app/__init__.py", "")
+        self.write(
+            "app/types.py",
+            "from collections.abc import Mapping\nfrom typing import TypeAlias\n\nRow: TypeAlias = Mapping[str, int]",
+        )
+        source = (
+            "from app.types import Row as Imported\n"
+            "\n"
+            'def load(row: "Imported") -> Imported | None:\n'
+            "    return row"
+        )
+        self.commit_sample(source, "app/consumer.py")
+        self.stage_sample(source.replace("return row", "return None"), "app/consumer.py")
+        self.write("app/types.py", "Row = tuple[str, int]")
+        # When
+        disk = self.check_policy()
+        indexed = [self.check_policy(flag) for flag in ("--index", "--changed-functions")]
+        # Then
+        self.assert_clean(disk, 3)
+        for result in indexed:
+            self.assert_diagnostics(
+                result,
+                "app/consumer.py:3:15: TP002 forbidden type 'Mapping'",
+                "app/consumer.py:3:30: TP002 forbidden type 'Mapping'",
+            )
+
+    # Тест-кейс: Явный тип None для функций без результата
+    # allureid: 1380d549-4039-4024-a984-f3dca99d21ba
+    def test_explicit_none_return(self) -> None:
+        """Тест-кейс: Явный тип None для функций без результата.
+
+        Ожидается результат проверки выбранного снимка согласно кейсу.
+        """
+        # Given
+        source = (
+            "def falls_through() -> None:\n"
+            "    pass\n"
+            "\n"
+            "def bare_return() -> None:\n"
+            "    return\n"
+            "\n"
+            "async def returns_none() -> None:\n"
+            "    return None"
+        )
+        self.write("app/sample.py", source)
+        # When
+        clean = self.check_policy()
+        self.write("app/sample.py", source.replace(" -> None", ""))
+        result = self.check_policy()
+        # Then
+        self.assert_clean(clean, 1)
+        self.assert_diagnostics(
+            result,
+            "app/sample.py:1:1: TP001 missing return type for function 'falls_through'",
+            "app/sample.py:4:1: TP001 missing return type for function 'bare_return'",
+            "app/sample.py:7:1: TP001 missing return type for function 'returns_none'",
+        )
+
+    # Тест-кейс: Изменённая функция, нетронутый сосед и контекст модуля
+    # allureid: bef57f33-bb02-4d94-89c8-90b6f5e99538
+    def test_changed_body_resolves_module_types(self) -> None:
+        """Тест-кейс: Изменённая функция, нетронутый сосед и контекст модуля.
+
+        Ожидается результат проверки выбранного снимка согласно кейсу.
+        """
+        # Given
+        source = (
+            "from pydantic import BaseModel, TypeAdapter\n"
+            "from typing import Any as Wide\n"
+            "\n"
+            "Alias = Wide\n"
+            "\n"
+            "class Payload(BaseModel):\n"
+            "    value: dict[str, Wide]\n"
+            "\n"
+            "def untouched(value: int):\n"
+            "    return value\n"
+            "\n"
+            "def edited(value) -> Alias:\n"
+            "    local_value: dict[str, Wide] = {}\n"
+            "    adapter = TypeAdapter(dict[str, Wide])\n"
+            "    return value\n"
+        )
+        self.commit_sample(source)
+        self.stage_sample(source.removesuffix("    return value\n") + "    return 2")
+        # When
+        result = self.check_policy("--changed-functions")
+        # Then
+        self.assert_diagnostics(
+            result,
+            "app/sample.py:12:12: TP001 missing type for parameter 'value'",
+            "app/sample.py:12:22: TP002 forbidden type 'Any'",
+        )
+
+    # Тест-кейс: Изменение только сигнатуры
+    # allureid: 1e69df5d-cfc5-422e-b8df-fd9e17f45b72
+    def test_changed_signature(self) -> None:
+        """Тест-кейс: Изменение только сигнатуры.
+
+        Ожидается результат проверки выбранного снимка согласно кейсу.
+        """
+        # Given
+        source = "def load(key: str) -> str:\n    return key\n"
+        self.commit_sample(source)
+        self.stage_sample(source.replace(" -> str", ""))
+        # When
+        result = self.check_policy("--changed-functions")
+        # Then
+        self.assert_missing_returns(result, (1, 1, "load"))
+
+    # Тест-кейс: Изменение только декоратора
+    # allureid: 9a089c77-3835-46fd-818a-8a8c5ee46e31
+    def test_changed_decorator(self) -> None:
+        """Тест-кейс: Изменение только декоратора.
+
+        Ожидается результат проверки выбранного снимка согласно кейсу.
+        """
+        # Given
+        source = (
+            "class Example:\n"
+            '    @registry.register("before")\n'
+            "    def load(self, key: str):\n"
+            "        return key\n"
+        )
+        self.commit_sample(source)
+        self.stage_sample(source.replace("before", "after"))
+        # When
+        result = self.check_policy("--changed-functions")
+        # Then
+        self.assert_missing_returns(result, (3, 5, "load"))
+
+    # Тест-кейс: Изменение только вложенной асинхронной функции
+    # allureid: 2901e244-693c-494c-a256-4596751e2acc
+    def test_changed_nested_function_only(self) -> None:
+        """Тест-кейс: Изменение только вложенной асинхронной функции.
+
+        Ожидается результат проверки выбранного снимка согласно кейсу.
+        """
+        # Given
+        source = "def outer(value: int):\n    async def inner():\n        return 1\n    return value\n"
+        self.commit_sample(source)
+        self.stage_sample(source.replace("return 1", "return 2"))
+        # When
+        result = self.check_policy("--changed-functions")
+        # Then
+        self.assert_missing_returns(result, (2, 5, "inner"))
+
+    # Тест-кейс: Частичный индекс и три режима аудита
+    # allureid: b11aff09-56b0-46f7-a23e-4244cb7e8013
+    def test_changed_functions_use_partial_index(self) -> None:
+        """Тест-кейс: Частичный индекс и три режима аудита.
+
+        Ожидается результат проверки выбранного снимка согласно кейсу.
+        """
+        # Given
+        source = "def edited() -> int:\n    return 1\n\ndef legacy():\n    return 3\n"
+        self.commit_sample(source)
+        new = source.replace("return 1", "return 2")
+        self.stage_sample(new.replace(" -> int", ""))
+        self.write("app/sample.py", new.replace("def legacy():", "def legacy() -> int:"))
+        # When
+        first = self.check_policy("--changed-functions")
+        self.stage_sample(new)
+        self.write("app/sample.py", new.replace("def legacy():", "def legacy() -> int:"))
+        changed = self.check_policy("--changed-functions")
+        indexed = self.check_policy("--index")
+        disk = self.check_policy()
+        # Then
+        self.assert_missing_returns(first, (1, 1, "edited"))
+        self.assert_clean(changed, 1)
+        self.assert_missing_returns(indexed, (4, 1, "legacy"))
+        self.assert_clean(disk, 1)
+
+    # Тест-кейс: Новые файлы в стандартной области
+    # allureid: 8fcb5a6e-966a-4510-a6ac-1298d65f8885
+    def test_changed_new_files_and_default_paths(self) -> None:
+        """Тест-кейс: Новые файлы в стандартной области.
+
+        Ожидается результат проверки выбранного снимка согласно кейсу.
+        """
+        # Given
+        self.commit_sample("def clean() -> None: pass", "seed.py")
+        source = "def first():\n    pass\n\nasync def second():\n    pass\n"
+        paths = (".githooks/check_type_policy.py", "app/new.py", "run.py", "scripts/new.py")
+        for path in (*paths, ".githooks/ignored.py", "tests/ignored.py"):
+            self.stage_sample(source, path)
+        # When
+        result = self.check_policy("--changed-functions")
+        # Then
+        self.assert_diagnostics(
+            result,
+            *(
+                f"{path}:{line}:1: TP001 missing return type for function '{name}'"
+                for path in paths
+                for line, name in ((1, "first"), (4, "second"))
+            ),
+        )
+
+    # Тест-кейс: Первый коммит без HEAD
+    # allureid: 6012931c-5753-4960-a19d-e733e4706bd4
+    def test_changed_functions_before_first_commit(self) -> None:
+        """Тест-кейс: Первый коммит без HEAD.
+
+        Ожидается результат проверки выбранного снимка согласно кейсу.
+        """
+        # Given
+        self.git("init", "-q")
+        self.stage_sample("def missing():\n    pass\n\ndef valid() -> None:\n    return None\n")
+        # When
+        result = self.check_policy("--changed-functions")
+        # Then
+        self.assert_missing_returns(result, (1, 1, "missing"))
+
+    # Тест-кейс: Удаление строки собственного тела
+    # allureid: 418f7ec1-afce-440b-9367-3ed8b6981e5d
+    def test_changed_functions_own_deleted_line(self) -> None:
+        """Тест-кейс: Удаление строки собственного тела.
+
+        Ожидается результат проверки выбранного снимка согласно кейсу.
+        """
+        # Given
+        source = "def trimmed():\n    value = 1\n    print(value)\n\ndef neighbor():\n    pass\n"
+        self.commit_sample(source)
+        self.stage_sample(source.replace("    print(value)\n", ""))
+        # When
+        result = self.check_policy("--changed-functions")
+        # Then
+        self.assert_missing_returns(result, (1, 1, "trimmed"))
+
+    # Тест-кейс: Полное удаление функции
+    # allureid: 4664cffd-77da-4a48-b6f2-93edc34c716d
+    def test_changed_functions_skip_deleted_definition(self) -> None:
+        """Тест-кейс: Полное удаление функции.
+
+        Ожидается результат проверки выбранного снимка согласно кейсу.
+        """
+        # Given
+        source = "def removed():\n    pass\n\ndef kept():\n    return 1\n"
+        self.commit_sample(source)
+        self.stage_sample(source.split("\n\n", 1)[1])
+        # When
+        result = self.check_policy("--changed-functions")
+        # Then
+        self.assert_clean(result, 1)
+
+    # Тест-кейс: Переименование Python-файла с тем же содержимым
+    # allureid: ded6e579-0f20-453c-a0a8-f8c80df063e7
+    def test_changed_functions_skip_unchanged_rename(self) -> None:
+        """Тест-кейс: Переименование Python-файла с тем же содержимым.
+
+        Ожидается результат проверки выбранного снимка согласно кейсу.
+        """
+        # Given
+        self.commit_sample("def legacy(): pass", "app/old.py")
+        self.git("mv", "app/old.py", "app/new.py")
+        # When
+        result = self.check_policy("--changed-functions")
+        # Then
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("TP001", result.stdout)
+
+    # Тест-кейс: Правка уровня модуля и сдвиг объявления
+    # allureid: 9417b269-c5db-41eb-92ed-e87a1cc8400a
+    def test_changed_functions_skip_module_only_edit(self) -> None:
+        """Тест-кейс: Правка уровня модуля и сдвиг объявления.
+
+        Ожидается результат проверки выбранного снимка согласно кейсу.
+        """
+        # Given
+        source = "def legacy(): pass"
+        self.commit_sample(source)
+        self.stage_sample("row: dict\n\n" + source)
+        # When
+        result = self.check_policy("--changed-functions")
+        # Then
+        self.assert_clean(result, 1)
+
+    # Тест-кейс: Пустая выборка при совпадении индекса с HEAD
+    # allureid: 6a8fb2fc-ac99-423c-ab03-7ddf9c5887fd
+    def test_changed_functions_empty_selection(self) -> None:
+        """Тест-кейс: Пустая выборка при совпадении индекса с HEAD.
+
+        Ожидается результат проверки выбранного снимка согласно кейсу.
+        """
+        # Given
+        self.commit_sample("def legacy(): pass")
+        self.write("app/sample.py", "def legacy(): return 42")
+        self.write("app/new.py", "def f(): pass")
+        # When
+        result = self.check_policy("--changed-functions")
+        # Then
+        self.assert_clean(result, 0)
+
+    # Тест-кейс: Синтаксическая ошибка среди отобранных файлов
+    # allureid: 7852588f-7ab8-4d90-8f8d-c8e6a8e1ddbf
+    def test_changed_functions_syntax_error_takes_priority(self) -> None:
+        """Тест-кейс: Синтаксическая ошибка среди отобранных файлов.
+
+        Ожидается результат проверки выбранного снимка согласно кейсу.
+        """
+        # Given
+        self.commit_sample("def f() -> None: pass")
+        self.stage_sample("def f(): pass")
+        self.stage_sample("def broken(", "app/broken.py")
+        self.write("app/sample.py", "def f() -> None: pass")
+        self.write("app/broken.py", "def fixed() -> None: pass")
+        # When
+        result = self.check_policy("--changed-functions")
+        # Then
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("app/broken.py:", result.stderr)
+        self.assertIn("app/sample.py:1:1: TP001 missing return type for function 'f'", result.stdout)

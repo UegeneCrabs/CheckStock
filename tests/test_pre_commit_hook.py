@@ -11,6 +11,7 @@ class PreCommitHookTests(unittest.TestCase):
         self.root = Path(__file__).resolve().parents[1]
         self.directory = Path(tempfile.mkdtemp(prefix="checkstock-hook-"))
         self.package = self.directory / "unittest"
+        self.index = self.directory / "index"
         self.package.mkdir()
         (self.package / "__init__.py").write_text("", encoding="utf-8")
         self.addCleanup(self.cleanup)
@@ -21,6 +22,7 @@ class PreCommitHookTests(unittest.TestCase):
             if path.exists():
                 path.unlink()
         self.package.rmdir()
+        self.index.unlink(missing_ok=True)
         self.directory.rmdir()
 
     def run_hook(
@@ -28,7 +30,7 @@ class PreCommitHookTests(unittest.TestCase):
     ) -> subprocess.CompletedProcess[str]:
         (self.package / "__main__.py").write_text(
             "import sys\nprint('controlled-runner:', ' '.join(sys.argv[1:]), flush=True)\n"
-            f"raise SystemExit({exit_code})\n",
+            f"raise SystemExit({exit_code} if sys.argv[1:] == ['discover', '-s', 'tests', '-v'] else 0)\n",
             encoding="utf-8",
         )
         command = [
@@ -38,7 +40,14 @@ class PreCommitHookTests(unittest.TestCase):
             "-c",
             f"core.hooksPath={(self.root / '.githooks').as_posix()}",
         ]
-        environment = os.environ | {"PYTHONPATH": str(self.directory), "PYTHONDONTWRITEBYTECODE": "1"}
+        environment = os.environ | {
+            "GIT_INDEX_FILE": str(self.index),
+            "PYTHONPATH": str(self.directory),
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+        subprocess.run(
+            [*command, "read-tree", "--empty"], cwd=self.root, env=environment, timeout=30, check=True
+        )
         if missing_environment:
             command.extend(("-c", f"core.worktree={self.directory.as_posix()}"))
             environment["GIT_WORK_TREE"] = str(self.directory)
@@ -59,7 +68,7 @@ class PreCommitHookTests(unittest.TestCase):
     def test_successful_runner_allows_commit(self) -> None:
         """Тест-кейс: Git вызывает hook с успешным runner.
 
-        Ожидается код 0 и запуск discover -s tests -v.
+        Ожидается код 0 и запуск unittest для .githooks и tests.
         """
         # Given
         exit_code = 0
@@ -67,7 +76,9 @@ class PreCommitHookTests(unittest.TestCase):
         result = self.run_hook(exit_code)
         # Then
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("controlled-runner: discover -s tests -v", result.stdout + result.stderr)
+        output = result.stdout + result.stderr
+        self.assertIn("controlled-runner: discover -s tests -v", output)
+        self.assertIn("controlled-runner: discover -s .githooks -v", output)
 
     # Тест-кейс: ненулевой результат тестов запрещает коммит.
     # allureid: e4023cd9-f10d-4c65-a5a2-f3b1bc2c0f95
