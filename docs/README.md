@@ -7,7 +7,7 @@
 - [Корневые инструкции агента](../AGENTS.md), [Этапы работы в отдельных чатах и маршрут правок документации](../.agents/skills/checkstock-task-guide/SKILL.md#спланировать-новую-задачу), [документы задач по именам веток](tasks/)
 - [Инструкции backend](../app/AGENT.md) и [инструкции frontend](../frontend/AGENT.md)
 - [Backend-кейсы](test-cases/backend/) и [правила их оформления](test-cases/backend/AGENT.md); [frontend-кейсы](test-cases/frontend/) и [правила их оформления](test-cases/frontend/AGENT.md)
-- [React-оболочка: локальный запуск и проверка](../frontend/README.md)
+- [React-оболочка: навигация, локальный запуск и проверка](../frontend/README.md)
 - [Персональные фичи React: регистрация, назначения, API и проверки](feature-toggles.md)
 - [Скилл переноса интерфейса на React и разработки REST API](../.agents/skills/checkstock-react-migration/SKILL.md)
 

@@ -8,7 +8,7 @@ CheckStock — FastAPI-приложение для каталогов, оста�
 
 ## С чего начинать поиск
 
-React-оболочка на TypeScript и Vite находится в `frontend/`. Она использует [сессию FastAPI](authentication.md#сессия-react). Таблица и карточка юнит-экономики Ozon находятся в `frontend/src/ozon/`. [Контракты Ozon](ozon-web-contracts.md#страница-react), [локальный запуск](../frontend/README.md) и [настройка поддомена](releases.md#поддомен-react).
+React-оболочка на TypeScript и Vite находится в `frontend/`. Она использует [сессию FastAPI](authentication.md#сессия-react). Таблица и карточка юнит-экономики Ozon находятся в `frontend/src/ozon/`, анализатор Ozon — в `frontend/src/ozon-analyzer/`. [Контракт юнит-экономики](ozon-web-contracts.md#страница-react), [контракт анализатора](ozon-analytics.md#страницы-и-api), [локальный запуск](../frontend/README.md) и [настройка поддомена](releases.md#поддомен-react).
 
 Персональные фичи React регистрируются в `app/core/constants.py`, проверяются через API в `app/web/routers/feature_toggles.py` и читаются в интерфейсе через `useFeatureToggle`. Активный пользователь с ID 1 управляет назначениями на `/admin/feature-toggles`. [Контракт и команды проверок](feature-toggles.md).
 

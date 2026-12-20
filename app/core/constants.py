@@ -1796,6 +1796,10 @@ YANDEX_ORDERS: Final = YandexOrdersConfig()
 class OzonAnalyticsConfig:
     pages: str = "/analytics/ozon"
     api: str = "/api/analytics/ozon"
+    analyzer_page: str = "/analytics/ozon/analyzer"
+    analyzer_api: str = "/api/analytics/ozon/analyzer"
+    analyzer_notes_api: str = "/api/analytics/ozon/analyzer/notes"
+    forecast_settings_api: str = "/api/analytics/ozon/settings"
     metric_identity: str = "fullArticle"
     first_week: date = date(2000, 1, 3)
     first_sales_day: date = date(2000, 1, 1)
@@ -2766,6 +2770,8 @@ class UiEconomicsConstants:
     ozon_path: str = "/api/unit-economics-1c/ozon"
     context_path: str = "/api/ui/context"
     comments_path: str = "/api/unit-economics-1c/product-comments/OZON"
+    legacy_view_param: str = "ui"
+    legacy_view_value: str = "legacy"
 
 
 UI_ECONOMICS: Final = UiEconomicsConstants()
@@ -2779,13 +2785,21 @@ class FeatureToggleDefinition:
     page: str
 
 
+OZON_ECONOMICS_REACT_TOGGLE: Final = FeatureToggleDefinition(
+    key="redirect_ozon_economics_to_react",
+    name="Переключение юнит-экономики Ozon на React",
+    description="Открывает анализатор Ozon и прямые ссылки на юнит-экономику Ozon в React для выбранных пользователей.",
+    page="Юнит-экономика Ozon",
+)
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class FeatureToggleConstants:
     key_pattern: str = r"^[a-z][a-z0-9_]{0,63}$"
     personal_path: str = "/api/ui/feature-toggles"
     admin_path: str = "/api/admin/feature-toggles"
     admin_user_id: int = 1
-    definitions: tuple[FeatureToggleDefinition, ...] = ()
+    definitions: tuple[FeatureToggleDefinition, ...] = (OZON_ECONOMICS_REACT_TOGGLE,)
 
 
 FEATURE_TOGGLES: Final = FeatureToggleConstants()

@@ -26,6 +26,7 @@ export const stockPages: readonly Page[] = [
 
 const economics = '/sales/unit-economics-1c'
 export const ozonEconomicsPath = economics + '/ozon'
+export const ozonAnalyzerPath = '/analytics/ozon/analyzer'
 
 export const economicsPages: readonly Page[] = [
   { path: economics, label: 'Wildberries', marketplace: 'wb' },

@@ -1,15 +1,36 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
 import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router'
 import type { SessionProfile } from './auth/api'
 import { Login } from './auth/Login'
 import { useSession } from './auth/session'
 import { FeatureTogglesPage } from './feature-toggles/FeatureTogglesPage'
-import { useFeatureToggleRefresh } from './feature-toggles/useFeatureToggle'
+import { useFeatureToggleRefresh, useResolvedFeatureToggle } from './feature-toggles/useFeatureToggle'
 import { Header } from './layout/Header'
-import { featureTogglesPage, homePath, loginPath, ozonEconomicsPath, pages, returnPath } from './pages'
+import { legacyOzonUrl } from './legacy-navigation'
+import { featureTogglesPage, homePath, loginPath, ozonAnalyzerPath, ozonEconomicsPath, pages, returnPath } from './pages'
 import type { Page } from './pages'
 
 const OzonEconomics = lazy(() => import('./ozon/OzonEconomics'))
+const OzonAnalyzer = lazy(() => import('./ozon-analyzer/OzonAnalyzer').then(({ OzonAnalyzer }) => ({ default: OzonAnalyzer })))
+const ozonReactToggle = 'redirect_ozon_economics_to_react'
+
+function OzonSwitch({ path, routeReady, loadingLabel, children }: {
+  path: string; routeReady: boolean; loadingLabel: string; children: ReactNode
+}) {
+  const enabled = useResolvedFeatureToggle(ozonReactToggle)
+  const { search, hash } = useLocation()
+
+  useEffect(() => {
+    if (!routeReady || enabled !== false) return
+    globalThis.location.replace(legacyOzonUrl(path + search + hash))
+  }, [path, routeReady, enabled, search, hash])
+
+  const loading = <span className="ui-route-skeleton" role="status" aria-label={loadingLabel} />
+  if (!routeReady || enabled !== true) return loading
+
+  return <Suspense fallback={loading}>{children}</Suspense>
+}
 
 function SectionPage({ title, description = 'Эта страница появится в будущем' }: { title: string; description?: string }) {
   useEffect(() => {
@@ -51,15 +72,24 @@ function Layout({ profile }: { profile: SessionProfile }) {
   )
 }
 
-function PageContent({ page, profile }: { page: Page; profile: SessionProfile | null }) {
+function PageContent({ page, profile, routeReady }: {
+  page: Page; profile: SessionProfile | null; routeReady: boolean
+}) {
   if (page.path === featureTogglesPage.path && profile) {
     return <FeatureTogglesPage userId={profile.id} />
   }
   if (page.path === ozonEconomicsPath && profile) {
     return (
-      <Suspense fallback={<span className="ui-route-skeleton" role="status" aria-label="Загружаем юнит-экономику Ozon" />}>
-        <OzonEconomics key={profile.id} userId={profile.id} />
-      </Suspense>
+      <OzonSwitch key={page.path + profile.id} path={page.path} routeReady={routeReady} loadingLabel="Загружаем юнит-экономику Ozon">
+        <OzonEconomics userId={profile.id} />
+      </OzonSwitch>
+    )
+  }
+  if (page.path === ozonAnalyzerPath && profile) {
+    return (
+      <OzonSwitch key={page.path + profile.id} path={page.path} routeReady={routeReady} loadingLabel="Загружаем анализатор Ozon">
+        <OzonAnalyzer />
+      </OzonSwitch>
     )
   }
   return <SectionPage title={page.label} />
@@ -69,7 +99,7 @@ export default function App() {
   const session = useSession((state) => state.session)
   const checkSession = useSession((state) => state.checkSession)
   const location = useLocation()
-  useFeatureToggleRefresh()
+  const routeReady = useFeatureToggleRefresh()
 
   useEffect(() => {
     void checkSession()
@@ -104,7 +134,7 @@ export default function App() {
       }>
         <Route index element={<Navigate to={homePath} replace />} />
         {pages.map((page) => <Route key={page.path} path={page.path} element={
-          <PageContent page={page} profile={session.status === 'authenticated' ? session.profile : null} />
+          <PageContent page={page} profile={session.status === 'authenticated' ? session.profile : null} routeReady={routeReady} />
         } />)}
         <Route path="*" element={<SectionPage title="Страница не найдена" description="Выберите раздел в меню." />} />
       </Route>

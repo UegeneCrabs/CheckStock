@@ -1,0 +1,40 @@
+import { expect } from '@playwright/test'
+import type { Browser, Page } from '@playwright/test'
+
+export const legacy = 'http://127.0.0.1:' + (process.env.CHECKSTOCK_TEST_BACKEND_PORT ?? 18089)
+export const stock = '/stock'
+export const flag = 'redirect_ozon_economics_to_react'
+export const analyzer = '/analytics/ozon/analyzer'
+export const personalApi = '/static/checkstock-ui/api/ui/feature-toggles'
+const adminApi = '/static/checkstock-ui/api/admin/feature-toggles'
+
+export async function login(page: Page, account: 'admin' | 'a' | 'b') {
+  await page.getByLabel('Логин').fill(account)
+  await page.getByLabel('Пароль').fill('feature-test-password')
+  await page.getByRole('button', { name: 'Войти', exact: true }).click()
+}
+
+export async function startSession(page: Page, origin: string, account: 'admin' | 'a' | 'b') {
+  await page.goto(origin + '/login')
+  await login(page, account)
+  await expect(page).toHaveURL(origin + stock)
+}
+
+export async function assignAnalyzer(browser: Browser, origin: string, ids: number[]) {
+  const page = await browser.newPage()
+  try {
+    await startSession(page, origin, 'admin')
+    const result = await page.evaluate(async ({ path, ids }) => {
+      const response = await fetch(path, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled_user_ids: ids }),
+      })
+      return { status: response.status, body: await response.json() as unknown }
+    }, { path: adminApi + '/' + flag, ids })
+    expect(result.status).toBe(200)
+    expect(result.body).toEqual(expect.objectContaining({ key: flag, enabled_user_ids: ids }))
+  } finally {
+    await page.close()
+  }
+}

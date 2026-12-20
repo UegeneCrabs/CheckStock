@@ -1,0 +1,148 @@
+.workspace:has(.ozon-analyzer) {
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.content:has(> .ozon-analyzer) {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  min-height: 0;
+  height: calc(100dvh - var(--app-header-height, 64px));
+  padding: 0;
+  overflow: hidden;
+}
+
+.ozon-analyzer .analyzer-photo > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}
+
+.ozon-analyzer .analyzer-photo {
+  display: inline-grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.ozon-analyzer .analyzer-search input {
+  padding-inline-start: 12px;
+}
+
+.ozon-analyzer .analyzer-column-label {
+  overflow-wrap: anywhere;
+}
+
+.ozon-analyzer .heads .tf-btn {
+  float: right;
+  margin-left: 3px;
+  background: transparent;
+  border-radius: 4px;
+}
+
+.ozon-analyzer .heads .tf-btn:hover,
+.ozon-analyzer .heads .tf-btn--active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.ozon-analyzer .analyzer-preferences {
+  position: absolute;
+  inset: 36px 0 auto auto;
+  max-width: calc(100vw - 24px);
+}
+
+.ozon-analyzer .analyzer-preference-group {
+  margin: 8px 0;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.ozon-analyzer .analyzer-preference-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 7px;
+  padding-inline-start: 10px;
+}
+
+.ozon-analyzer .analyzer-preference-columns label {
+  align-items: flex-start;
+  overflow-wrap: anywhere;
+}
+
+.analyzer-filter-popover {
+  position: fixed;
+  z-index: 225;
+  width: min(270px, calc(100vw - 16px));
+  max-height: min(290px, 50dvh);
+  overflow: auto;
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  box-shadow: 0 8px 24px #19263e38;
+}
+
+.analyzer-filter-popover input[type="search"] {
+  width: 100%;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+
+.analyzer-popover-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.analyzer-filter-popover .button {
+  height: 29px;
+  padding-inline: 8px;
+  font-size: 11px;
+}
+
+.analyzer-filter-values {
+  display: grid;
+  gap: 4px;
+  max-height: 120px;
+  overflow: auto;
+}
+
+.analyzer-filter-values label {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1250px) {
+  #analyzer.ozon-analyzer .jumps {
+    display: flex;
+    max-width: 100%;
+    overflow: auto;
+  }
+}
+
+@media (max-width: 700px) {
+  .ozon-analyzer .store-summary-wrap {
+    max-height: 105px;
+    overflow: auto;
+  }
+
+  .ozon-analyzer .table-actions {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .ozon-analyzer .analyzer-preferences {
+    position: fixed;
+    inset: auto 12px 12px auto;
+    max-height: 65dvh;
+  }
+}
