@@ -1,0 +1,96 @@
+.content:has(> .yandex-economics) {
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+    padding: 0;
+}
+
+.app-shell > .workspace:has(.yandex-economics) {
+    box-sizing: border-box;
+    height: 100dvh;
+    min-height: 100dvh;
+}
+
+.content > .yandex-economics {
+    box-sizing: border-box;
+    height: calc(100dvh - var(--app-header-height));
+}
+
+.yandex-economics .ue1c-page {
+    min-width: 0;
+}
+
+.yandex-economics .ue1c-period-range[hidden],
+.yandex-economics .ue1c-tab-panel[hidden] {
+    display: none;
+}
+
+.yandex-economics .ue1c-toolbar {
+    grid-template-columns: minmax(0, 1fr) minmax(125px, 150px) auto minmax(112px, max-content);
+}
+
+.yandex-economics .ue1c-column-settings {
+    justify-self: start;
+}
+
+.yandex-economics .ue1c-column-panel {
+    right: auto;
+    left: 0;
+}
+
+.yandex-economics .ue1c-product-name:disabled {
+    cursor: default;
+    color: var(--ue-text);
+    text-decoration: none;
+}
+
+.yandex-economics .ue1c-drawer {
+    top: var(--app-header-height);
+    z-index: 190;
+    height: calc(100dvh - var(--app-header-height));
+}
+
+.yandex-economics .ue1c-modal-backdrop {
+    z-index: 200;
+}
+
+.yandex-economics .ue1c-drawer-meta span {
+    display: inline-block;
+}
+
+.yandex-economics .ue1c-chart-daily-sales {
+    --ue1c-chart-days: 3;
+    text-align: center;
+}
+
+.yandex-economics .ue1c-close:focus-visible {
+    outline-offset: 1px;
+}
+
+@media (min-width: 1651px) {
+    .yandex-economics .ue1c-toolbar {
+        grid-template-columns: minmax(220px, 1fr) 150px auto 112px minmax(330px, auto) auto;
+    }
+
+    .yandex-economics .ue1c-toolbar:has(.ue1c-period-range:not([hidden])) .ue1c-column-panel {
+        right: 0;
+        left: auto;
+    }
+}
+
+@media (max-width: 760px) {
+    .yandex-economics .ue1c-toolbar {
+        position: relative;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .yandex-economics .ue1c-column-settings {
+        position: static;
+    }
+
+    .yandex-economics .ue1c-column-panel {
+        right: auto;
+        left: 0;
+        width: min(270px, calc(100vw - 20px));
+    }
+}
