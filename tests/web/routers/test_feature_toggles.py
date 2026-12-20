@@ -21,7 +21,8 @@ from app.access.security import Pbkdf2PasswordService
 from app.application.identity import IdentityService
 from app.config import MIN_PBKDF2_ITERATIONS, settings
 from app.container import ApplicationContainer
-from app.core.constants import FEATURE_TOGGLES, UI_AUTH, UI_ECONOMICS, FeatureToggleDefinition
+from app.core.constants import UI_AUTH, UI_ECONOMICS
+from app.core.feature_toggles import FEATURE_TOGGLES, FeatureToggleDefinition
 from app.dto.identity import CreateUserCommand, PasswordHashRequest, UserActiveChange, UserId
 from app.infrastructure.async_database import AsyncDatabase, table_for
 from app.infrastructure.async_resources import AsyncResources

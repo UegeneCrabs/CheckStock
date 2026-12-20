@@ -4,7 +4,7 @@ task: codex/agent-sdd-tdd
 type: automated
 ---
 
-# Git hook запускает полный unittest после успешной диагностики
+# Git hook запускает npm test и полный unittest после успешной диагностики
 
 [Исходный план](../../../tasks/codex/agent-sdd-tdd/plan.md) · [Уточнение, критерий 2](../../../tasks/codex/type-policy-check/plan.md#контракт-и-критерии-приёмки) · [Краткие сценарии](../../../tasks/codex/type-policy-check/test-cases.md#точки-запуска-проверки)
 
@@ -12,7 +12,7 @@ type: automated
 
 ## Предусловия
 
-Git, Node.js и Python 3.13 доступны. В изолированном Git-репозитории есть рабочие копии `pre-commit` и перенесённого скрипта. Вызовы интерпретатора из хука можно записать. Диагностика выполняется настоящим скриптом, а вместо полного `unittest` используется контролируемый runner, который печатает аргументы и возвращает 0.
+Git, Node.js с npm и Python 3.13 доступны. В изолированном Git-репозитории есть рабочие копии `pre-commit` и скрипта проверки типов. Диагностика выполняется настоящим скриптом. Подставные команды npm и unittest печатают аргументы и возвращают 0.
 
 ## Входные данные
 
@@ -31,8 +31,8 @@ def legacy():
 ## Шаги
 
 1. Вызвать `git -c core.hooksPath=.githooks hook run pre-commit` без создания коммита.
-2. Проверить порядок вызовов и аргументы интерпретатора, stdout и код завершения.
+2. Проверить аргументы вызовов, stdout и код завершения.
 
 ## Ожидаемый результат
 
-Код 0. Сначала интерпретатор получает `-B .githooks/check_type_policy.py --changed-functions`. Диагностика пропуска типа у `legacy` отсутствует. Затем интерпретатор получает `-B -m unittest discover -s .githooks -v` и `-m unittest discover -s tests -v`. Вывод контролируемого runner доступен пользователю.
+Код 0. Сначала хук запускает `-B .githooks/check_type_policy.py --changed-functions`. Диагностика пропуска типа у `legacy` отсутствует. Затем выполняются `npm --prefix frontend test`, `-B -m unittest discover -s .githooks -v` и `-m unittest discover -s tests -v`. Вывод команд доступен пользователю.

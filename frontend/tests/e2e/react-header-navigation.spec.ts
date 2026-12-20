@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
-import { assignAnalyzer, flag, legacy, login, startSession, stock } from './redirect-fixtures'
+import { assignAnalyzer, assignToggle, flag, legacy, login, startSession, stock, yandexFlag } from './redirect-fixtures'
 
 const arrivals = '/supply-schedule'
 const total = '/stock/total'
@@ -123,10 +123,11 @@ test('обычные пункты аналитики используют раб
 })
 
 // allureid: cece7cc8-566c-4deb-9979-c46090992da2
-test('отчёты и вкладки WB и ЯМ ведут на FastAPI при назначенном флаге Ozon', async ({ browser, page, baseURL }) => {
+test('флаг Ozon не переключает отчёты, вкладку WB и юнит-экономику ЯМ', async ({ browser, page, baseURL }) => {
   // Given
   const ui = baseURL!
   await assignAnalyzer(browser, ui, [2])
+  await assignToggle(browser, ui, yandexFlag, [])
   await startSession(page, legacy, 'a')
   await startSession(page, ui, 'a')
   const reports = {
@@ -145,7 +146,10 @@ test('отчёты и вкладки WB и ЯМ ведут на FastAPI при �
   // When
   await openMenu(page, 'Юнит-экономика 1С')
   await expectLink(link(page, 'Wildberries'), economics)
-  await expectLink(link(page, 'Яндекс Маркет'), economics + '/yandex-market')
+  await link(page, 'Яндекс Маркет').click()
+  await expect(page).toHaveURL(legacy + economics + '/yandex-market?ui=legacy')
+  await page.goBack()
+  await expect(page).toHaveURL(ui + stock)
   await openMenu(page, 'Отчёты')
 
   // Then

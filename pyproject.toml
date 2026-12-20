@@ -78,7 +78,7 @@ files = [
     "app/ozon/advertising_normalizer.py", "app/economics/ozon_advertising_breakdown.py",
     "app/economics/ozon_advertising_articles.py",
     "app/infrastructure/ozon_advertising_orm.py", "app/infrastructure/async_advertising_repository.py",
-    "app/core/constants.py",
+    "app/core/constants.py", "app/core/feature_toggles.py",
     "app/dto/orders.py", "app/dto/ozon_orders.py", "app/dto/jobs.py", "app/dto/database.py",
     "app/orders/normalizers/ozon.py", "app/orders/ozon_async.py",
     "app/ozon/async_api.py", "app/economics/ozon_turnover.py",

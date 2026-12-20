@@ -173,7 +173,7 @@
 
 | allureid | Что проверить / контракт | Условия и вход | Ожидаемый выход |
 | --- | --- | --- | --- |
-| [9c6e8d7f-7c32-4e51-8a13-c679e63eb284](../../../test-cases/backend/9c6e8d7f-7c32-4e51-8a13-c679e63eb284/case.md) · [test_successful_runner_allows_commit](../../../../tests/test_pre_commit_hook.py) | Хук запускает полный unittest после успешной диагностики | Отобранная функция типизирована. В том же файле есть неизменённая функция без типа результата. | Код 0. Хук передаёт новому скрипту `--changed-functions`, затем выполняет `-m unittest discover -s tests -v`. |
+| [9c6e8d7f-7c32-4e51-8a13-c679e63eb284](../../../test-cases/backend/9c6e8d7f-7c32-4e51-8a13-c679e63eb284/case.md) · [test_successful_runner_allows_commit](../../../../tests/test_pre_commit_hook.py) | Хук запускает npm test и полный unittest после успешной диагностики | Отобранная функция типизирована. В том же файле есть неизменённая функция без типа результата. | Код 0. После диагностики с `--changed-functions` хук выполняет `npm --prefix frontend test` и оба набора unittest. |
 | [1b9a7c3e-4a94-4116-816c-0c44dc9c538d](../../../test-cases/backend/1b9a7c3e-4a94-4116-816c-0c44dc9c538d/case.md) · [test_type_policy_violation_blocks_commit](../../../../tests/test_pre_commit_hook.py) | Хук останавливается при нарушении в изменённой функции | Настоящий хук и проверка типов. В отдельном репозитории индексирована правка функции без типа результата. | Код 1 и TP001 в stdout. `unittest` не вызывается. |
 | [158eeb48-2f91-4377-b541-307553b276d5](../../../test-cases/backend/158eeb48-2f91-4377-b541-307553b276d5/case.md) | Ручной запуск проверки через Makefile | Цель `make type-policy` из корня проекта в режиме dry run. | Цель вызывает `.githooks/check_type_policy.py` без флагов выбора снимка. |
 

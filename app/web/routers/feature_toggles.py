@@ -8,7 +8,8 @@ from starlette.exceptions import HTTPException
 
 from app.access.feature_toggles import can_manage_feature_toggles
 from app.application.feature_toggles import UnknownFeatureToggle, UnknownFeatureToggleUsers
-from app.core.constants import FEATURE_TOGGLES, HTTPStatus, WebErrorCode
+from app.core.constants import HTTPStatus, WebErrorCode
+from app.core.feature_toggles import FEATURE_TOGGLES
 from app.dto.feature_toggles import (
     AdminFeatureToggle,
     AdminFeatureToggles,

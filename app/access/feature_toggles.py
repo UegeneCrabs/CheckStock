@@ -1,4 +1,4 @@
-from app.core.constants import FEATURE_TOGGLES
+from app.core.feature_toggles import FEATURE_TOGGLES
 from app.dto.identity import User
 
 

@@ -21,6 +21,14 @@ if ! command -v node >/dev/null 2>&1; then
     exit 1
 fi
 
+if ! command -v npm >/dev/null 2>&1; then
+    printf '%s\n' 'pre-commit: npm is required for frontend tests.' >&2
+    exit 1
+fi
+
+printf '%s\n' 'pre-commit: running frontend tests.'
+npm --prefix frontend test
+
 printf '%s\n' 'pre-commit: running the type policy tests.'
 "$python" -B -m unittest discover -s .githooks -v
 

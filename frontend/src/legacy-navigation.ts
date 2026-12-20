@@ -4,7 +4,7 @@ export function legacyPageUrl(path: string) {
   return new URL(path, origin)
 }
 
-export function legacyOzonUrl(path: string) {
+export function legacyToggleUrl(path: string) {
   const target = legacyPageUrl(path)
   target.searchParams.set('ui', 'legacy')
   return target.href

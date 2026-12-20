@@ -12,9 +12,12 @@ class PreCommitHookTests(unittest.TestCase):
         self.directory = Path(tempfile.mkdtemp(prefix="checkstock-hook-"))
         self.package = self.directory / "unittest"
         self.index = self.directory / "index"
+        self.npm = self.directory / "npm"
         self.package.mkdir()
         (self.package / "__init__.py").write_text("", encoding="utf-8")
         self.addCleanup(self.cleanup)
+        self.npm.write_bytes(b"#!/bin/sh\nprintf 'controlled-npm: %s\\n' \"$*\"\n")
+        self.npm.chmod(0o755)
 
     def cleanup(self) -> None:
         for name in ("__main__.py", "__init__.py"):
@@ -23,6 +26,7 @@ class PreCommitHookTests(unittest.TestCase):
                 path.unlink()
         self.package.rmdir()
         self.index.unlink(missing_ok=True)
+        self.npm.unlink(missing_ok=True)
         self.directory.rmdir()
 
     def run_hook(
@@ -42,6 +46,7 @@ class PreCommitHookTests(unittest.TestCase):
         ]
         environment = os.environ | {
             "GIT_INDEX_FILE": str(self.index),
+            "PATH": os.pathsep.join((str(self.directory), os.environ["PATH"])),
             "PYTHONPATH": str(self.directory),
             "PYTHONDONTWRITEBYTECODE": "1",
         }
@@ -68,7 +73,7 @@ class PreCommitHookTests(unittest.TestCase):
     def test_successful_runner_allows_commit(self) -> None:
         """Тест-кейс: Git вызывает hook с успешным runner.
 
-        Ожидается код 0 и запуск unittest для .githooks и tests.
+        Ожидается код 0 и запуск npm test для frontend и unittest для .githooks и tests.
         """
         # Given
         exit_code = 0
@@ -77,6 +82,7 @@ class PreCommitHookTests(unittest.TestCase):
         # Then
         self.assertEqual(result.returncode, 0, result.stderr)
         output = result.stdout + result.stderr
+        self.assertIn("controlled-npm: --prefix frontend test", output)
         self.assertIn("controlled-runner: discover -s tests -v", output)
         self.assertIn("controlled-runner: discover -s .githooks -v", output)
 

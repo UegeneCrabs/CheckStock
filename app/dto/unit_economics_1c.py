@@ -1,10 +1,19 @@
 from datetime import date
 from typing import Annotated, Literal
 
-from pydantic import Field, FiniteFloat, field_validator
+from pydantic import ConfigDict, Field, FiniteFloat, field_validator
 
 from app.core.constants import WB_ANALYZER
 from app.dto.common import DtoModel
+
+
+class YandexEconomicsPageQuery(DtoModel):
+    model_config = ConfigDict(extra="ignore", str_strip_whitespace=False)
+
+    data: str = ""
+    store: str = ""
+    article: str = ""
+
 
 TargetRoiCode = Literal["A", "B", "C", "D", "F", "NEW", "U"]
 TargetRoiPercent = Annotated[float, Field(ge=0, le=1_000_000, allow_inf_nan=False)]

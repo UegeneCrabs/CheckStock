@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router'
 import { useSession } from '../auth/session'
 import { useFeatureToggleStore } from './store'
+import type { FeatureToggleScope } from './store'
 
 export function useFeatureToggle(key: string): boolean {
   return useFeatureToggleStore((state) => state.values.get(key) ?? false)
@@ -18,18 +19,23 @@ export function useFeatureToggleRefresh() {
   const checkSession = useSession((state) => state.checkSession)
   const cancelRead = useFeatureToggleStore((state) => state.cancelRead)
   const refresh = useFeatureToggleStore((state) => state.refresh)
-  const checking = useRef<Promise<void> | null>(null)
+  const refreshing = useRef<{ scope: FeatureToggleScope; result: Promise<void> } | null>(null)
 
   const confirmAndRefresh = useCallback(async () => {
     const { scope, resolved } = useFeatureToggleStore.getState()
-    if (!scope || !resolved) return
-    if (checking.current) return checking.current
+    if (!scope) return
+    if (resolved && refreshing.current?.scope !== scope) cancelRead()
+    await checkSession()
+    if (!resolved || useFeatureToggleStore.getState().scope !== scope) return
+    if (refreshing.current?.scope === scope) return refreshing.current.result
 
-    cancelRead()
-    checking.current = checkSession().then(async () => {
-      if (useFeatureToggleStore.getState().scope === scope) await refresh()
-    }).finally(() => { checking.current = null })
-    return checking.current
+    const current = { scope, result: refresh() }
+    refreshing.current = current
+    try {
+      await current.result
+    } finally {
+      if (refreshing.current === current) refreshing.current = null
+    }
   }, [cancelRead, checkSession, refresh])
 
   useEffect(() => {

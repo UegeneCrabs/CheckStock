@@ -55,10 +55,10 @@ export const useFeatureToggleStore = create<FeatureToggleStore>()((set, get) => 
         }
       } catch (error) {
         if (current.signal.aborted) return
-        set({ values: new Map(), resolved: true })
         if (error instanceof FeatureToggleHttpError && error.status === 401) {
-          void useSession.getState().checkSession()
+          await useSession.getState().checkSession()
         }
+        if (!current.signal.aborted) set({ values: new Map(), resolved: true })
       } finally {
         if (reading === current) reading = undefined
       }

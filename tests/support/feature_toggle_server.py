@@ -17,7 +17,8 @@ from app.dto.stores import Store
 from app.infrastructure.async_database import AsyncDatabase, table_for
 from app.infrastructure.async_resources import AsyncResources
 from app.infrastructure.database import database_for_path
-from app.infrastructure.orm import OrmBase, StockItemRecord
+from app.infrastructure.orm import MarketplaceStockRecord, OrmBase, StockItemRecord
+from app.repositories import core
 from app.repositories import schema as schema
 
 
@@ -33,7 +34,7 @@ def main() -> None:
     object.__setattr__(settings, "economics_preview_enabled", True)
 
     from app import container as assembly
-    from app.core.constants import FEATURE_TOGGLES, FeatureToggleDefinition
+    from app.core.feature_toggles import FEATURE_TOGGLES, FeatureToggleDefinition
     from app.core.stores import STORES
     from app.main import create_app
     from app.web.routers import ui_auth
@@ -63,6 +64,13 @@ def main() -> None:
                     mp_sku="16",
                     mp_product_id="16",
                 )
+            )
+            sku = {"store_slug": "rimili", "marketplace": "YANDEX MARKET", "article": "ym-e2e-sku"}
+            connection.execute(
+                insert(table_for(StockItemRecord)).values(**sku, name="Тестовый товар ЯМ", barcode="46010001")
+            )
+            connection.execute(
+                insert(table_for(MarketplaceStockRecord)).values(**sku, scheme="fbo", quantity=5)
             )
         app_container = assembly.ApplicationContainer(lambda: path)
         password_hash = app_container.passwords.hash(
@@ -94,6 +102,7 @@ def main() -> None:
             with (
                 patch.object(assembly, "FEATURE_TOGGLES", registry),
                 patch.object(ui_auth, "LOCAL_UI_ORIGIN", options.ui_origin),
+                patch.object(core, "DB_PATH", path),
                 patch(
                     "app.infrastructure.ozon_analytics_repository.tokens.has_performance_credentials",
                     return_value=False,
@@ -103,6 +112,9 @@ def main() -> None:
                     {
                         "qa-warehouse-2": Store(name="Склад QA", color="#3A86FF", initials="QA", text="#fff"),
                         "test-ozon": Store(name="Тестовый Ozon", color="#E63946", initials="OZ", text="#fff"),
+                        "rimili": Store(
+                            name="Тестовый Яндекс Маркет", color="#E63946", initials="ЯМ", text="#fff"
+                        ),
                     },
                     clear=True,
                 ),
