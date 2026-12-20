@@ -93,7 +93,7 @@ from app.ozon.advertising_normalizer import (
 from app.ozon.advertising_read_index import AdvertisingReadIndex
 from app.ozon.margin_normalizer import missing_unit_inputs
 from app.ozon.price_normalizer import price_freshness
-from app.ozon.turnover_normalizer import period_turnover
+from app.ozon.turnover_normalizer import net_orders_count, period_turnover
 
 
 def base_products(
@@ -178,7 +178,17 @@ def base_products(
     return tuple(products)
 
 
-def paused_product(item: OzonCatalogProduct, query: OzonProductsQuery) -> OzonProduct:
+def activity_period(today: date) -> AdvertisingPeriod:
+    return AdvertisingPeriod(
+        start=today - timedelta(days=OZON_ORDERS.lookback_days), end=today - timedelta(days=1)
+    )
+
+
+def paused_product(
+    item: OzonCatalogProduct, query: OzonProductsQuery, turnover: OzonTurnoverData, today: date
+) -> OzonProduct:
+    days = turnover.products.get((item.store_slug, item.article), ())
+    orders = next((day for day in days if day.day == today), None)
     start, end = query.period_from.isoformat(), query.period_to.isoformat()
     return OzonProduct(
         id=item.id,
@@ -200,7 +210,11 @@ def paused_product(item: OzonCatalogProduct, query: OzonProductsQuery) -> OzonPr
         is_new=None,
         sales_days=None,
         price=OzonPrices(),
-        current_economics=OzonCurrentEconomics(),
+        current_economics=OzonCurrentEconomics(
+            net_orders_count=net_orders_count(
+                orders, confirmed=today in turnover.confirmed_days.get(item.store_slug, ())
+            )
+        ),
         economics_7d=OzonPeriodEconomics(
             turnover=None, turnover_coverage=None, margin=None, roi=None, period_from=start, period_to=end
         ),
@@ -330,19 +344,20 @@ class OzonEconomicsRepository:
             )
         )
 
-    async def _inactive_products(self, candidates: OzonProductKeys, today: date) -> OzonProductKeys:
+    async def _inactive_products(
+        self, candidates: OzonProductKeys, today: date, turnover: OzonTurnoverData | None = None
+    ) -> OzonProductKeys:
         stores = tuple(sorted({store for store, _ in candidates}))
-        order_period = AdvertisingPeriod(
-            start=today - timedelta(days=OZON_ORDERS.lookback_days), end=today - timedelta(days=1)
-        )
-        order_states = await AsyncOrdersRepository(self.database).state_evidence(
-            stores, order_period.start, order_period.end
-        )
-        turnover = await AsyncTurnoverRepository(self.database).load(
-            OzonProductsQuery(stores=stores, period_from=order_period.start, period_to=order_period.end),
-            order_states=order_states,
-            today=today,
-        )
+        order_period = activity_period(today)
+        if turnover is None:
+            order_states = await AsyncOrdersRepository(self.database).state_evidence(
+                stores, order_period.start, order_period.end
+            )
+            turnover = await AsyncTurnoverRepository(self.database).load(
+                OzonProductsQuery(stores=stores, period_from=order_period.start, period_to=order_period.end),
+                order_states=order_states,
+                today=today,
+            )
         required_days = frozenset(period_days(order_period))
         complete_stores = {
             store
@@ -354,7 +369,11 @@ class OzonEconomicsRepository:
             key
             for key in candidates
             if key[0] in complete_stores
-            and not any(day.ordered or day.cancelled for day in turnover.products.get(key, ()))
+            and not any(
+                day.ordered or day.cancelled
+                for day in turnover.products.get(key, ())
+                if day.day in required_days
+            )
         }
         if not no_orders:
             return frozenset()
@@ -434,11 +453,11 @@ class OzonEconomicsRepository:
 
     @staticmethod
     def turnover_query(query: OzonProductsQuery, today: date) -> OzonProductsQuery:
+        start = today - timedelta(days=OZON_ORDERS.lookback_days - 1)
+        if not query.article and query.stock in (OzonStockView.ALL, OzonStockView.OUT_OF_STOCK):
+            start = activity_period(today).start
         return query.model_copy(
-            update={
-                "period_to": max(today, query.period_to),
-                "period_from": min(query.period_from, today - timedelta(days=OZON_ORDERS.lookback_days - 1)),
-            }
+            update={"period_from": min(query.period_from, start), "period_to": max(today, query.period_to)}
         )
 
     async def products(
@@ -496,7 +515,7 @@ class OzonEconomicsRepository:
         cabinet_settings: tuple[OzonCabinetRecord, ...] | None = None,
     ) -> OzonProducts | OzonProductList:
         selected = target.selected if target is not None else None
-        paused_rows: tuple[OzonProduct, ...] = ()
+        paused_items: tuple[OzonCatalogProduct, ...] = ()
         excluded: OzonProductKeys = frozenset()
         if query.stock == OzonStockView.WORKING:
             excluded = frozenset(
@@ -511,29 +530,35 @@ class OzonEconomicsRepository:
                 stock_view=query.stock,
                 article=query.article,
                 today=today,
-                omit_inactive=target is None,
+                omit_inactive=False,
             )
             included = frozenset(
                 (item.store_slug, item.article) for item in catalog.products if not item.stock_paused
             )
             selected = included if selected is None else selected & included
-            paused_rows = tuple(paused_product(item, query) for item in catalog.products if item.stock_paused)
+            paused_items = tuple(item for item in catalog.products if item.stock_paused)
 
         result = OzonProducts(
-            products=paused_rows,
+            products=(),
             period_days=(query.period_to - query.period_from).days + 1,
             period_from=query.period_from,
             period_to=query.period_to,
             period_mode="custom" if custom else "preset",
             last_complete_day=last_complete_day,
         )
-        if not query.stores or (selected is not None and not selected):
+        no_active = selected is not None and not selected
+        if not query.stores or (no_active and not paused_items):
             return OzonProductList.model_validate(result) if compact else result
         snapshot_at = min(
             datetime.now(UTC), datetime.combine(today, time.max, TIME.moscow_timezone)
         ).astimezone(UTC)
         advertising_week = drr.calculator_advertising_period(today)
-        expanded = self.turnover_query(query, today)
+        filter_inactive = bool(paused_items) and target is None and not query.article
+        if no_active:
+            start = activity_period(today).start if filter_inactive else today
+            expanded = query.model_copy(update={"period_from": start, "period_to": today})
+        else:
+            expanded = self.turnover_query(query, today)
         if turnover_source is not None:
             if turnover_source.today != today:
                 raise ValueError("Turnover calculation day differs")
@@ -541,7 +566,7 @@ class OzonEconomicsRepository:
         if order_states is None:
             start = (
                 expanded.period_from
-                if list_only
+                if list_only or no_active
                 else min(expanded.period_from, LogisticsPeriod.for_day(today).start)
             )
             order_states = await AsyncOrdersRepository(self.database).state_evidence(
@@ -554,6 +579,18 @@ class OzonEconomicsRepository:
                 expanded, order_states=order_states, today=today
             )
         )
+        if filter_inactive:
+            inactive = await self._inactive_products(
+                frozenset((item.store_slug, item.article) for item in paused_items), today, turnover_data
+            )
+            paused_items = tuple(
+                item for item in paused_items if (item.store_slug, item.article) not in inactive
+            )
+        paused_rows = tuple(paused_product(item, query, turnover_data, today) for item in paused_items)
+        if paused_rows:
+            result = result.model_copy(update={"products": paused_rows})
+        if no_active:
+            return OzonProductList.model_validate(result) if compact else result
         snapshots = {
             snapshot.store_slug: snapshot
             for snapshot in await self.inbound.snapshots(
@@ -966,9 +1003,12 @@ class OzonEconomicsRepository:
                     defaults=defaults_by_store[product.store_slug],
                 )[0]
             )
+            today_order = None
             counts: dict[date, int] = defaultdict(int)
             for row in turnover_data.products.get((product.store_slug, product.article), ()):
                 counts[row.day] += row.ordered + row.cancelled
+                if row.day == today:
+                    today_order = row
             daily = (
                 tuple(
                     ozon_margin.calculate_day(
@@ -1014,6 +1054,10 @@ class OzonEconomicsRepository:
                         today,
                         today,
                         include_open_days=True,
+                    ),
+                    net_orders_count=net_orders_count(
+                        today_order,
+                        confirmed=today in turnover_data.confirmed_days.get(product.store_slug, ()),
                     ),
                 ),
                 "economics_7d": ozon_margin.period(

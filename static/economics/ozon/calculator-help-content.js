@@ -189,8 +189,7 @@ window.OzonCalculatorHelpContent = (() => {
                 period(p.logistics?.snapshot?.period.start, p.logistics?.snapshot?.period.end), stamp('Логистика', p.logistics?.snapshot?.observed_at), stamp('Хранение', p.storage?.snapshot?.observed_at));
             d.note = lines((v.result?.missing || []).length ? 'Не хватает: ' + v.result.missing.map(field => window.OzonEconomicsUI.marginLabels[field] || field).join(', ') + '.' : '',
                 !session.changed && p.current_economics?.calculation?.issues?.filter(field => !['orders_partial', 'advertising_partial'].includes(field)).map(field => window.OzonEconomicsUI.marginLabels[field] || field).join('. '));
-            if (key === 'roi') d.note = lines(d.note, 'Введите ROI, чтобы подобрать цену с текущими расходами и скидками. Сервер пересчитает связанные цены и тариф комиссии Ozon. Фактический ROI не ниже заданного; округление цены и смена тарифа комиссии могут дать превышение. Следующая правка расходов пересчитывает ROI обычным способом.');
-            else d.note = lines(d.note, 'Введите чистую прибыль в рублях или процентах, чтобы подобрать связанные цены с текущими расходами и скидками. Допустимы отрицательные значения. Подбор выполняется по последнему изменённому полю: сумма прибыли, процент прибыли или ROI. Фактический результат не ниже заданного; округление и смена тарифа комиссии могут дать превышение.');
+            d.note = lines(d.note, 'Значение рассчитывается автоматически при изменении цен и расходов.');
         } else {
             if (key === 'total_drr') {
                 const spend = '(' + rub(v.click_spend) + ' + ' + rub(v.order_spend) + ' + ' + rub(v.other_spend) + ')';
@@ -227,7 +226,7 @@ window.OzonCalculatorHelpContent = (() => {
             d.calculation = rub(v.seller_price) + ' × ' + n(v.total_drr) + ' / 100 = ' + rub(v.advertising_amount);
             d.source = 'Общий ДРР задан вручную в открытой карточке. Выкуп уже учтён в ставке; повторно не применяется.';
             d.dates = priceDates(p, ['seller_price']);
-            d.note = 'Ставка сохраняется при изменении цены и подборе ROI. Правка выкупа или составляющих рекламы возвращает расчёт по недельным данным. Правка рекламы на штуку задаёт фиксированную сумму.';
+            d.note = 'Ставка сохраняется при изменении цены. Правка выкупа или составляющих рекламы возвращает расчёт по недельным данным. Правка рекламы на штуку задаёт фиксированную сумму.';
         } else if (key === 'total_drr') d.note = lines(d.note, 'Введите общий ДРР для локального расчёта рекламы на штуку, чистой прибыли и ROI. Ставка применяется к цене с учётом акции.');
         if (session.changed) d.note = lines(d.note, 'Показан текущий сценарий. Даты относятся к исходным данным; правки не сохраняются в Ozon.');
         if (session.settingsError) d.note = lines(d.note, session.settingsError);

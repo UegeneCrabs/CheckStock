@@ -17,7 +17,7 @@
         return ratios.reduce(function (s, value) { return s + value; }, 0) / (ratios.length || 1);
     }
     window.CheckStockYandexOfferDrr = offerDrr;
-    window.CheckStockYandexTotals = function (products, legacy, splitYandex) {
+    window.CheckStockYandexTotals = function (products, legacy, splitYandex, ozon) {
         var result = {0: {title: 'Количество товаров'}};
         function articleCount(rows) {
             return new Set(rows.map(function (p) {
@@ -77,6 +77,8 @@
         sum(26, function (p) { return (p.current_economics || {}).turnover; }, 'money',
             'Сумма ТО FBO и FBS после отмен за сегодня · МСК. Данные на момент последней выгрузки.',
             function (p) { return (p.current_economics || {}).turnover_coverage; });
+        if (ozon) sum(29, function (p) { return (p.current_economics || {}).net_orders_count; }, '',
+            'Заказы FBO и FBS за сегодня по Москве за вычетом отмен.');
         sum(4, function (p) { return p.economics_7d.turnover; }, 'money', 'Сумма ТО после отмен.', function (p) { return p.economics_7d.turnover_coverage; });
         sum(5, function (p) { return p.economics_7d.margin; }, 'money', 'Сумма сохранённой прибыли за выбранный период.', function (p) { return p.economics_7d.margin_coverage; });
         function periodPurchase(p) { var e = p.economics_7d; return e.roi_purchase_value !== undefined ? e.roi_purchase_value : e.purchase_value; }

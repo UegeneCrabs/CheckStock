@@ -128,7 +128,9 @@ def calculate_day(
     )
 
 
-def current(value: OzonMarginDay, turnover: OzonTurnoverValue) -> OzonCurrentEconomics:
+def current(
+    value: OzonMarginDay, turnover: OzonTurnoverValue, *, net_orders_count: int | None
+) -> OzonCurrentEconomics:
     complete = value.profit is not None and not value.missing and not value.issues
     return OzonCurrentEconomics(
         turnover=float(turnover.amount) if turnover.amount is not None else None,
@@ -136,6 +138,7 @@ def current(value: OzonMarginDay, turnover: OzonTurnoverValue) -> OzonCurrentEco
         margin=float(value.margin) if value.margin is not None else None,
         roi=float(value.roi) if value.roi is not None else None,
         orders=value.orders,
+        net_orders_count=net_orders_count,
         buyout_percent=float(value.buyout_percent) if value.buyout_percent is not None else None,
         advertising_spend=float(value.advertising_spend) if value.advertising_spend is not None else None,
         period_to=value.day.isoformat(),

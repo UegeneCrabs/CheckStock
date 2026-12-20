@@ -2,7 +2,13 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from app.core.constants import OZON_ORDERS
-from app.dto.ozon_economics import OzonCoverage, OzonTurnoverData, OzonTurnoverValue
+from app.dto.ozon_economics import OzonCoverage, OzonOrderDay, OzonTurnoverData, OzonTurnoverValue
+
+
+def net_orders_count(order: OzonOrderDay | None, *, confirmed: bool) -> int | None:
+    if order is not None:
+        return order.ordered
+    return 0 if confirmed else None
 
 
 def period_turnover(

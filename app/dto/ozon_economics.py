@@ -54,6 +54,7 @@ class OzonCurrentEconomics(DtoModel):
     margin: float | None = None
     roi: float | None = None
     orders: int | None = None
+    net_orders_count: int | None = None
     buyout_percent: float | None = None
     advertising_spend: float | None = None
     period_to: str | None = None

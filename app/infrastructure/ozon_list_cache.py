@@ -48,10 +48,10 @@ from app.infrastructure.ozon_source_revisions import RevisionReport
 from app.infrastructure.ozon_table_publications import OzonTablePublications, TableSnapshot
 
 TARGET_NAMESPACE = "ozon.reports.target_price.v1"
-FULL_NAMESPACE = "ozon.products.full.v1"
-DETAIL_NAMESPACE = "ozon.product.detail.v1"
-LIST_NAMESPACE = "ozon.products.list.v1"
-METRICS_NAMESPACE = "ozon.products.metrics.v1"
+FULL_NAMESPACE = "ozon.products.full.v3"
+DETAIL_NAMESPACE = "ozon.product.detail.v3"
+LIST_NAMESPACE = "ozon.products.list.v3"
+METRICS_NAMESPACE = "ozon.products.metrics.v3"
 HISTORY_NAMESPACE = "ozon.history.v1"
 PROFIT_NAMESPACE = "ozon.reports.unit_profit.v1"
 RETAINED_NAMESPACES = frozenset((FULL_NAMESPACE, LIST_NAMESPACE, METRICS_NAMESPACE, TARGET_NAMESPACE))

@@ -22,6 +22,10 @@
 <button class="ue1c-copy-value" type="button" data-copy-value="{{value}}" data-copy-kind="{{copyKind}}" data-copy-tooltip="Нажмите, чтобы скопировать" aria-label="Скопировать {{content}} {{value_2}}">{{{content_2}}}<strong>{{value_3}}</strong></button>
 <!-- endtemplate -->
 
+<!-- template: column-short-label -->
+<abbr title="{{label}}" aria-label="{{label}}">{{shortLabel}}</abbr>
+<!-- endtemplate -->
+
 <!-- template: column-label -->
 {{{label}}}<span class="ue1c-header-help" title="{{help}}" aria-label="{{help_2}}">?</span>
 <!-- endtemplate -->
@@ -73,11 +77,12 @@
 <!-- endtemplate -->
 
 <!-- template: render-product-6 -->
-{{{turnoverCell}}}<td class="ue1c-num{{{currentStart}}}{{{marginState}}}" title="{{currentTitle}}"><strong>{{{content}}}</strong></td><td class="ue1c-num{{{roi}}}{{{roiState}}}" title="{{currentTitle_2}}"><strong>{{{content_2}}}</strong></td>{{{discountCell}}}
+{{{orderCells}}}<td class="ue1c-num{{{currentStart}}}{{{marginState}}}" title="{{currentTitle}}"><strong>{{{content}}}</strong></td><td class="ue1c-num{{{roi}}}{{{roiState}}}" title="{{currentTitle_2}}"><strong>{{{content_2}}}</strong></td>{{{discountCell}}}
 <!-- endtemplate -->
 
-<!-- template: current-turnover-cell -->
+<!-- template: ozon-order-cells -->
 <td class="ue1c-num ue1c-group-start{{{state}}}"><strong>{{{value}}}</strong></td>
+<td class="ue1c-num"><strong>{{orders}}</strong></td>
 <!-- endtemplate -->
 
 <!-- template: current-discount-cell -->
@@ -105,7 +110,7 @@
 <!-- endtemplate -->
 
 <!-- template: render-product-10 -->
-<td class="ue1c-num ue1c-group-start"><strong title="{{fulfillmentTitle}}">{{{content}}}</strong></td><td class="ue1c-num"><span class="ue1c-stock-channel is-fbs">{{{content_2}}}</span></td><td class="ue1c-num"><span class="ue1c-stock-channel is-fbo">{{{content_3}}}</span></td><td class="ue1c-num"><span class="ue1c-stock-channel" title="{{fulfillmentTitle}}">{{{content_4}}}</span></td><td class="ue1c-num{{{stockCoverage}}}"><strong>{{{content_5}}}</strong></td>
+<td class="ue1c-num ue1c-group-start"><strong>{{{content}}}</strong></td><td class="ue1c-num"><span class="ue1c-stock-channel is-fbs">{{{content_2}}}</span></td><td class="ue1c-num"><span class="ue1c-stock-channel is-fbo">{{{content_3}}}</span></td><td class="ue1c-num"><span class="ue1c-stock-channel" title="{{fulfillmentTitle}}">{{{content_4}}}</span></td><td class="ue1c-num{{{stockCoverage}}}"><strong title="{{stockTitle}}">{{{content_5}}}</strong></td>
 <!-- endtemplate -->
 
 <!-- template: render-product-11 -->

@@ -22,6 +22,7 @@ from app.ozon.advertising_read_index import AdvertisingReadIndex
 from app.ozon.cabinet_normalizer import effective_buyout
 from app.ozon.drr import metrics
 from app.ozon.margin_normalizer import money
+from app.ozon.turnover_normalizer import net_orders_count
 
 
 def observed_price(value: PriceValue | None, day: date) -> Decimal | None:
@@ -112,7 +113,8 @@ def history_days(
         partial = []
         stale = []
         order = orders.get(day)
-        known_orders = order is not None or day in confirmed
+        ordered = net_orders_count(order, confirmed=day in confirmed)
+        known_orders = ordered is not None
         if known_orders and day not in confirmed:
             partial.append(OzonHistoryField.ORDERS)
         if known_orders and (day not in eligible or query.store in turnover.stale_stores):
@@ -218,7 +220,7 @@ def history_days(
                 buyout=buyout,
                 buyout_formula_version=saved_buyout.formula_version if saved_buyout else None,
                 date=day,
-                orders_count=order.ordered if order else 0 if known_orders else None,
+                orders_count=ordered,
                 turnover_rub=order.amount if order else Decimal(0) if known_orders else None,
                 advertising_rub=expense.amount,
                 drr_percent=ratio.drr,

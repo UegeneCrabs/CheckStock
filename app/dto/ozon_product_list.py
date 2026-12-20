@@ -33,6 +33,7 @@ class OzonListCurrentEconomics(DtoModel):
     margin: float | None
     roi: float | None
     orders: int | None
+    net_orders_count: int | None
     day_profit: Decimal | None
     expected_buyouts: Decimal | None
     day_purchase_value: Decimal | None

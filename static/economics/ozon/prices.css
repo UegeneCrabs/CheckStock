@@ -102,7 +102,7 @@
     gap: 0;
     padding: 0;
     grid-template-areas:
-        "base   drr      results"
+        "base   margin   results"
         "seller buyout   results"
         "buyer  purchase results"
         "wallet ff       results"
@@ -114,9 +114,18 @@
 .ozon-profit .ue1c-calculator-inputs > * { grid-column: 1 / -1; }
 .ozon-profit .ozon-price-row:has([data-ozon-calculator-input="base_price"]) { grid-area: base; }
 .ozon-profit .ozon-seller-prices { grid-area: seller; min-width: 0; }
-.ozon-seller-heading { display: grid; grid-template: "price toggle" auto / minmax(0, 1fr) 16px; }
-.ozon-seller-heading > .ozon-price-row { grid-area: price; min-width: 0; }
-.ozon-limits-toggle { grid-area: toggle; display: grid; place-items: center; padding: 0; border: 0; border-bottom: 1px solid var(--ue-line); background: transparent; color: var(--ue-accent); cursor: pointer; }
+.ozon-seller-heading > .ozon-price-row { display: contents; }
+.ozon-limits-toggle {
+    grid-area: toggle;
+    align-self: stretch;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--ue-accent);
+    cursor: pointer;
+}
 .ozon-limits-toggle::before { content: ""; width: 7px; height: 7px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
 .ozon-limits-toggle[aria-expanded="true"]::before { transform: rotate(225deg); }
 #ozon-price-limits { padding: 3px; background: var(--ue-surface-2); font-size: var(--ozon-data-font, 11px); }
@@ -127,7 +136,7 @@
 .ozon-profit .ozon-price-row:has([data-ozon-calculator-input="spp_percent"]) { grid-area: spp; }
 .ozon-profit .ozon-price-row:has([data-ozon-calculator-input="wallet_percent"]) { grid-area: bank; }
 .ozon-profit .ue1c-calculator-inputs > :has([data-ozon-scenario-input="advertising_amount"]) { display: grid; grid-area: ads; }
-.ozon-profit .ue1c-calculator-inputs > :has([data-ozon-scenario-input="total_drr"]) { grid-area: drr; }
+.ozon-profit .ue1c-calculator-inputs > [data-ozon-result="margin_percent"] { grid-area: margin; }
 .ozon-profit .ue1c-calculator-inputs > [data-ozon-metric-row="buyoutPercent"] { grid-area: buyout; }
 .ozon-profit .ue1c-calculator-inputs > :has([data-ozon-scenario-input="purchase"]) { grid-area: purchase; }
 .ozon-profit .ue1c-calculator-inputs > :has([data-ozon-scenario-input="fulfillment"]) { grid-area: ff; }
@@ -156,6 +165,8 @@
 }
 .ozon-profit .ym-logistics-fields > .ue1c-calculator-row > span:first-child { font-size: var(--ozon-data-font, 11px); }
 .ozon-profit .ozon-price-row,
+.ozon-profit .ozon-seller-heading,
+.ozon-profit [data-ozon-result="margin_percent"],
 .ozon-profit .ue1c-calculator-inputs > .ue1c-calculator-row:has([data-ozon-scenario-input]),
 .ozon-profit .ozon-logistics > summary,
 .ozon-profit-costs .ue1c-calculator-row {
@@ -165,6 +176,11 @@
     gap: 2px;
     border: solid var(--ue-line-strong);
     border-width: 0 1px 1px 0;
+}
+.ozon-profit .ozon-seller-heading {
+    display: grid;
+    grid-template: "label toggle price" auto / minmax(0, 1fr) 16px min(35%, 65px);
+    align-items: center;
 }
 .ozon-profit .ue1c-calculator-row > span:first-child,
 .ozon-profit .ym-logistics-heading,
@@ -280,6 +296,9 @@
 .ozon-profit .ue1c-calculator-results > div:nth-of-type(odd) { background: var(--ue-surface-2); }
 .ozon-profit .ue1c-calculator-results > div:last-of-type { border-bottom: 0; }
 .ozon-profit .ue1c-calculator-results > div > span { color: var(--ue-text); font-size: var(--ozon-data-font, 11px); line-height: 1.3; }
+@container (width > 475px) {
+    .ozon-profit .ue1c-calculator-results > [data-ozon-result="total_drr"] > span { line-height: 1.1; text-wrap: balance; }
+}
 .ozon-profit .ue1c-calculator-results .ozon-roi-field,
 .ozon-profit .ue1c-calculator-results .ozon-target-price-button {
     margin: 0;
@@ -291,8 +310,10 @@
     text-align: right;
 }
 .ozon-profit .ue1c-calculator-results .ozon-roi-field { gap: 4px; overflow: visible; }
-.ozon-profit .ozon-roi-field.is-positive { background: color-mix(in srgb, var(--ue-green) 11%, white); }
-.ozon-profit .ozon-roi-field.is-negative { background: var(--ue-danger-soft); }
+.ozon-profit [data-ozon-result="margin_percent"] .is-positive input,
+.ozon-profit .ozon-roi-field.is-positive { color: var(--ue-green); background: color-mix(in srgb, var(--ue-green) 11%, white); }
+.ozon-profit [data-ozon-result="margin_percent"] .is-negative input,
+.ozon-profit .ozon-roi-field.is-negative { color: var(--ue-danger); background: var(--ue-danger-soft); }
 .ozon-profit .ue1c-calculator-results .ozon-target-input {
     flex: 1 1 0;
     padding: 0;
@@ -302,6 +323,25 @@
     font-weight: 750;
     text-align: right;
 }
+.ozon-profit .ue1c-calculator-results > div[data-ozon-result="margin"] {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    padding-left: 6px;
+    background: var(--ue-accent-soft);
+    box-shadow: inset 3px 0 var(--ue-accent);
+}
+.ozon-profit [data-ozon-result="margin"] > span {
+    font-weight: 700;
+    line-height: 1.1;
+    text-wrap: balance;
+}
+.ozon-profit [data-ozon-result="margin"] .ozon-roi-field {
+    font-size: 16px;
+    line-height: 1.15;
+    padding-block: 0;
+    background: transparent;
+}
+.ozon-profit [data-ozon-result="margin"] .ozon-roi-field b { font-size: inherit; }
 .ozon-profit .ozon-roi-field:focus-within { outline: 2px solid var(--ue-accent); outline-offset: 1px; }
 .ozon-profit .ue1c-calculator-results .ozon-target-price-button {
     justify-self: end;
@@ -320,7 +360,7 @@
     .ozon-profit .ue1c-calculator-body {
         grid-template-columns: minmax(0, 1fr) minmax(0, .55fr);
         grid-template-areas: "base results" "seller results" "buyer results" "wallet results"
-            "spp results" "bank results" "drr results" "buyout results"
+            "spp results" "bank results" "margin results" "buyout results"
             "purchase results" "ff results" "ads results" "shipping results";
     }
     .ozon-profit .ue1c-calculator-results > div { flex: 0 0 auto; padding: 5px 3px; }

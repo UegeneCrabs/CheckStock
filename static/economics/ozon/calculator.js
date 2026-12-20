@@ -1,10 +1,10 @@
 window.OzonCalculatorUI = (() => {
     'use strict';
     const sessions = new WeakMap();
-    const targetFields = ['margin', 'margin_percent', 'roi'];
-    const totalDrrLabel = 'Общий ДРР %';
+    const resultFields = ['margin', 'margin_percent', 'roi'];
+    const fieldRow = '.ue1c-calculator-row, [data-ozon-result]';
     const fields = [
-        { key: 'total_drr', legacy: 'drr', label: totalDrrLabel, signed: true },
+        { key: 'total_drr', legacy: 'drr', label: 'Общий ДРР %', signed: true },
         { key: 'advertising_amount', legacy: 'advertisingRub', label: 'Реклама на штуку', signed: true },
         { key: 'buyout_percent', metric: 'buyoutPercent', label: 'Процент выкупа', percent: true },
         { key: 'click_spend', label: 'Расходы за клики · 7 дней', signed: true },
@@ -209,13 +209,7 @@ window.OzonCalculatorUI = (() => {
             };
             session.pricesPending = event => {
                 if (event.detail.productId !== session.productId) return;
-                if (event.detail.edited) {
-                    session.priceTarget = null;
-                    targetFields.forEach(key => {
-                        delete session.draft[key];
-                        session.invalid.delete(key);
-                    });
-                }
+                if (event.detail.edited) session.priceTarget = null;
                 window.clearTimeout(session.timer);
                 if (session.controller) session.controller.abort();
                 ++session.sequence;
@@ -283,22 +277,15 @@ window.OzonCalculatorUI = (() => {
         session.sourceCosts = sourceCosts;
         session.product = product;
         syncExpenses(session, expenses);
-        const totalDrr = container.querySelector('[data-calculator-input="drr"]');
-        const totalDrrRow = totalDrr.closest('.ue1c-calculator-row');
-        totalDrrRow.hidden = false;
-        totalDrrRow.firstElementChild.textContent = totalDrrLabel;
-        totalDrrRow.style.setProperty('--compact-order', '2');
-        totalDrrRow.style.setProperty('--expanded-order', '4');
-        totalDrr.dataset.ozonTotalDrr = '';
-        totalDrr.readOnly = false;
-        totalDrr.disabled = false;
-        totalDrr.placeholder = '—';
-        totalDrr.removeAttribute('min');
-        totalDrr.removeAttribute('max');
+        const metrics = calculator.querySelector('#ue1c-price-metrics');
+        if (!metrics.querySelector('[data-ozon-result="margin"]')) {
+            container.querySelector('[data-calculator-input="drr"]')?.closest('.ue1c-calculator-row').remove();
+            metrics.replaceChildren(document.getElementById('ozon-profit-results-template').content.cloneNode(true));
+        }
         fields.forEach(spec => {
             let input;
             if (spec.metric) input = container.querySelector('[data-ozon-metric-row="' + spec.metric + '"] input');
-            else if (spec.legacy) input = container.querySelector('[data-calculator-input="' + spec.legacy + '"]');
+            else if (spec.legacy) input = calculator.querySelector('[data-calculator-input="' + spec.legacy + '"]');
             else input = container.querySelector('[data-ozon-scenario-input="' + spec.key + '"]');
             if (!input) {
                 const row = document.createElement('label');
@@ -315,7 +302,7 @@ window.OzonCalculatorUI = (() => {
                 row.append(caption, field);
                 container.append(row);
             }
-            const row = input.closest('.ue1c-calculator-row');
+            const row = input.closest(fieldRow);
             if (spec.compactOrder != null) row.style.setProperty('--compact-order', String(spec.compactOrder));
             if (spec.key === 'advertising_amount') {
                 row.hidden = false;
@@ -368,7 +355,7 @@ window.OzonCalculatorUI = (() => {
             const unavailable = key === 'total_drr' && (session.pending || session.pricePending || !session.initialized || session.error || session.invalid.size);
             const value = Object.hasOwn(session.draft, key) ? session.draft[key] : unavailable ? '' : display(session.values[key]);
             if (input.value !== value) input.value = value;
-            const row = input.closest('.ue1c-calculator-row');
+            const row = input.closest(fieldRow);
             if (row.classList.contains('ozon-ad-costs')) {
                 if (key.endsWith('_drr')) window.OzonCalculatorHelp.bind(row, () =>
                     window.OzonCalculatorHelpContent.adCosts(session, key.split('_')[0], row.getAttribute('aria-label')));
@@ -391,40 +378,17 @@ window.OzonCalculatorUI = (() => {
         root.dispatchEvent(new CustomEvent('ozon-calculator-changed', { detail: { productId: session.productId } }));
     }
 
-    function bindTarget(root, session, input, key, value) {
-        const drafting = Object.hasOwn(session.draft, key);
-        if (!drafting || document.activeElement !== input) input.value = drafting ? session.draft[key] : display(value);
-        input.oninput = () => {
-            session.changed = true;
-            targetFields.filter(field => field !== key).forEach(field => {
-                delete session.draft[field];
-                session.invalid.delete(field);
-            });
-            session.draft[key] = input.value;
-            session.priceTarget = null;
-            if (!input.checkValidity()) session.invalid.add(key);
-            else {
-                session.invalid.delete(key);
-                if (input.value !== '') session.priceTarget = { target: key, value: input.value };
-            }
-            queue(root, session);
-        };
-    }
-
     function paintResult(root, session) {
         const node = root.querySelector('#ue1c-price-metrics');
         if (!node) return;
         const result = session.values.result || {};
         const waiting = session.pending || session.pricePending || !session.initialized;
         const unavailable = waiting || session.error || session.invalid.size;
-        if (!node.querySelector('[data-ozon-result="margin"]')) {
-            node.replaceChildren(document.getElementById('ozon-profit-results-template').content.cloneNode(true));
-        }
-        targetFields.forEach(key => {
-            const row = node.querySelector('[data-ozon-result="' + key + '"]');
+        resultFields.forEach(key => {
+            const row = root.querySelector('[data-ozon-result="' + key + '"]');
             const value = unavailable ? null : result[key];
             const amount = row.querySelector('strong');
-            bindTarget(root, session, amount.querySelector('input'), key, value);
+            amount.querySelector('input').value = display(value);
             amount.classList.toggle('is-negative', value != null && Number(value) < 0);
             amount.classList.toggle('is-positive', value != null && Number(value) >= 0);
             window.OzonCalculatorHelp.bind(row, () => window.OzonCalculatorHelpContent.calculator(session, key, row.querySelector('input').getAttribute('aria-label')));
@@ -439,7 +403,7 @@ window.OzonCalculatorUI = (() => {
         window.clearTimeout(session.timer);
         if (session.controller) session.controller.abort();
         const sequence = ++session.sequence;
-        session.error = session.invalid.has('margin') ? 'Введите чистую прибыль целиком, например 200 или −50,5.' : session.invalid.has('margin_percent') ? 'Введите процент чистой прибыли целиком, например 20 или −12,5.' : session.invalid.has('roi') ? 'Введите ROI целиком, например −20 или −12,5.' : session.invalid.size ? 'Проверьте диапазоны: выкуп и ставки от 0 до 100%; отрицательные суммы допустимы для рекламы и корректировок хранения.' : '';
+        session.error = session.invalid.size ? 'Проверьте диапазоны: выкуп и ставки от 0 до 100%; отрицательные суммы допустимы для рекламы и корректировок хранения.' : '';
         session.pending = !session.invalid.size;
         paint(root, session);
         if (session.invalid.size || session.pricePending) return;
@@ -463,11 +427,7 @@ window.OzonCalculatorUI = (() => {
                 });
                 if (response.status === 409) throw new Error('Работа с товаром приостановлена до появления остатка.');
                 if (!response.ok) throw new Error(target
-                    ? (target.target === 'roi'
-                        ? 'Не удалось подобрать цену для ROI. Нужны положительная закупочная стоимость, известные скидки и все расходы; заданный ROI должен быть достижим с текущими ставками.'
-                        : target.target === 'margin'
-                        ? 'Не удалось подобрать цену для чистой прибыли. Нужны известные скидки и все расходы; заданная прибыль должна быть достижима с текущими ставками.'
-                        : 'Не удалось подобрать цену для процента чистой прибыли. Нужны известные скидки и все расходы; заданный процент должен быть достижим с текущими ставками.')
+                    ? 'Не удалось подобрать цену для чистой прибыли. Нужны известные скидки и все расходы; заданная прибыль должна быть достижима с текущими ставками.'
                     : 'Не удалось пересчитать. Проверьте суммы, ставки и базы: ненулевой ДРР требует выкупа больше нуля, налог и комиссии должны соответствовать цене.');
                 const result = await response.json();
                 if (sessions.get(root) !== session || sequence !== session.sequence) return;
@@ -496,11 +456,11 @@ window.OzonCalculatorUI = (() => {
     }
 
     function breakEven(root) {
-        const input = root.querySelector('[data-ozon-margin-input]');
-        if (input) {
-            input.value = '0';
-            input.dispatchEvent(new Event('input', { bubbles: true }));
-        }
+        const session = sessions.get(root);
+        if (!session) return;
+        session.changed = true;
+        session.priceTarget = { target: 'margin', value: '0' };
+        queue(root, session);
     }
 
     return { render, reset, clear, snapshot, breakEven };

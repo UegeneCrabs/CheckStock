@@ -51,6 +51,7 @@
     </div>
 </template>
 <template id="ozon-profit-costs-template">
+    <label class="ue1c-calculator-row" data-ozon-result="margin_percent"><span>Маржа</span><strong class="ue1c-calculator-field"><input type="number" readonly data-ozon-margin-percent-input aria-label="Маржа, %" placeholder="—" /><b>%</b></strong></label>
     <label class="ue1c-calculator-row"><span>Закупка</span><span data-ozon-existing-field="purchase"></span></label>
     <label class="ue1c-calculator-row"><span>Затр. ФФ</span><span data-ozon-existing-field="fulfillment"></span></label>
     <div class="ozon-profit-costs" role="group" aria-label="Подробный расчёт">
@@ -104,9 +105,9 @@
     </div>
 </template>
 <template id="ozon-profit-results-template">
-    <div data-ozon-result="margin"><span>Чистая прибыль на шт.</span><strong class="ozon-roi-field"><input type="number" step="any" min="-1000000000000" max="1000000000000" class="ozon-target-input" data-ozon-margin-input aria-label="Чистая прибыль на штуку, ₽" placeholder="—" /><b>₽</b></strong></div>
-    <div data-ozon-result="margin_percent"><span>Маржа</span><strong class="ozon-roi-field"><input type="number" step="any" min="-1000000000000" max="1000000000000" class="ozon-target-input" data-ozon-margin-percent-input aria-label="Маржа, %" placeholder="—" /><b>%</b></strong></div>
-    <div data-ozon-result="roi"><span>ROI</span><strong class="ozon-roi-field"><input type="number" step="any" min="-1000000000000" max="1000000000000" class="ozon-target-input" data-ozon-roi-input aria-label="ROI, %" placeholder="—" /><b>%</b></strong></div>
+    <div data-ozon-result="margin"><span>Чистая прибыль на шт.</span><strong class="ozon-roi-field"><input type="number" readonly class="ozon-target-input" data-ozon-margin-input aria-label="Чистая прибыль на штуку, ₽" placeholder="—" /><b>₽</b></strong></div>
+    <div data-ozon-result="total_drr"><span>Общий ДРР %</span><strong class="ozon-roi-field"><input type="number" class="ozon-target-input" data-calculator-input="drr" data-ozon-total-drr /><b>%</b></strong></div>
+    <div data-ozon-result="roi"><span>ROI</span><strong class="ozon-roi-field"><input type="number" readonly class="ozon-target-input" data-ozon-roi-input aria-label="ROI, %" placeholder="—" /><b>%</b></strong></div>
     <div data-ozon-result="target"><span>Целевая цена</span><button type="button" class="ozon-target-price-button" disabled>—</button></div>
 </template>
 <template id="ozon-price-history-template">
@@ -164,4 +165,4 @@
 <script src="/static/economics/ozon/table-layout.js?v=20261210-column-filter"></script>
 <script src="/static/economics/ozon/report-updates.js?v=20261211"></script>
 <!-- include: economics/shared/dashboard.html -->
-<link rel="stylesheet" href="/static/economics/ozon/dashboard-layout.css?v=20261214-report-date" />
+<link rel="stylesheet" href="/static/economics/ozon/dashboard-layout.css?v=20261219-ozon-drawer-tools" />
