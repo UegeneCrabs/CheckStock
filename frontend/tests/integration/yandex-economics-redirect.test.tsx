@@ -57,6 +57,7 @@ function pendingResponse() {
 function expectWaiting() {
   expect(screen.getByLabelText('Текущий адрес').textContent).toBe(target)
   expect(screen.queryByRole('heading', heading)).toBeNull()
+  expect(screen.queryByRole('table')).toBeNull()
   expect(screen.queryByText(placeholder)).toBeNull()
   expect(replace).not.toHaveBeenCalled()
 }
@@ -87,7 +88,7 @@ afterEach(() => {
 })
 
 // allureid: fca777c8-a5f2-4fae-b700-959461028e12
-it('показывает заглушку ЯМ после подтверждения сессии и включённого флага', async () => {
+it('показывает демонстрационную таблицу ЯМ после подтверждения сессии и включённого флага', async () => {
   // Given
   const session = pendingResponse()
   const flags = pendingResponse()
@@ -111,8 +112,12 @@ it('показывает заглушку ЯМ после подтвержден
   await flags.finish(flagResponse(true))
 
   // Then
-  expect(await screen.findByRole('heading', heading)).toBeTruthy()
-  expect(screen.getByText(placeholder)).toBeTruthy()
+  expect(await screen.findByRole('table')).toBeTruthy()
+  expect(screen.getByRole('searchbox', { name: 'Поиск по всем столбцам таблицы' })).toBeTruthy()
+  expect(screen.getByText('Итого · 3')).toBeTruthy()
+  expect(screen.getByRole('navigation', { name: 'Страницы' })).toBeTruthy()
+  expect(screen.queryByText(placeholder)).toBeNull()
+  expect(document.title).toBe('CheckStock — Юнит-экономика 1С — Яндекс Маркет')
   expect(screen.getByLabelText('Текущий адрес').textContent).toBe(target)
   expect(replace).not.toHaveBeenCalled()
 })

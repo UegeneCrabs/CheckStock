@@ -37,8 +37,10 @@ async function openEconomicsMenu(page: Page) {
 
 async function expectReact(page: Page, target: string) {
   await expect(page).toHaveURL(target)
-  await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
-  await expect(page.getByText(placeholder, { exact: true })).toBeVisible()
+  await expect(page.getByRole('table').getByText('DEMO-YM-01', { exact: true })).toBeVisible()
+  await expect(page.getByText('Итого · 3', { exact: true })).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'Страницы', exact: true })).toBeVisible()
+  await expect(page.getByText(placeholder, { exact: true })).toHaveCount(0)
 }
 
 async function expectLegacy(page: Page, target: string) {
@@ -128,7 +130,7 @@ test('администратор назначает флаг ЯМ только A
 })
 
 // allureid: 0cce35e4-6675-46b7-bd40-5f09ad6225ff
-test('меню FastAPI открывает React для A и Назад возвращает на FastAPI', async ({ browser, baseURL, page }) => {
+test('меню FastAPI открывает React для A с рабочими переходами Назад и Вперёд', async ({ browser, baseURL, page }) => {
   // Given
   const ui = baseURL!
   await assignA(browser, ui)
@@ -142,6 +144,8 @@ test('меню FastAPI открывает React для A и Назад возв�
   await expectReact(page, ui + economics)
   await page.goBack()
   await expect(page).toHaveURL(legacy + stock)
+  await page.goForward()
+  await expectReact(page, ui + economics)
 })
 
 // allureid: 657d7a72-2ee2-4a84-989e-9792c9eab460
@@ -172,12 +176,17 @@ test('прямой переход FastAPI сохраняет период, query
 
   // Then
   await expectReact(page, ui + target)
+  const rows = await page.getByRole('table').getByRole('row').allTextContents()
   await page.reload()
   await expectReact(page, ui + target)
+  expect(await page.getByRole('table').getByRole('row').allTextContents()).toEqual(rows)
+  await page.goto(ui + economics)
+  await expectReact(page, ui + economics)
+  expect(await page.getByRole('table').getByRole('row').allTextContents()).toEqual(rows)
 })
 
 // allureid: 7baff9be-fd79-4f1a-974c-e1d3a4282c8e
-test('меню React открывает заглушку ЯМ для A с одной React-сессией', async ({ browser, baseURL, page }) => {
+test('меню React открывает таблицу ЯМ для A с одной React-сессией', async ({ browser, baseURL, page }) => {
   // Given
   const ui = baseURL!
   await assignA(browser, ui)
@@ -190,8 +199,65 @@ test('меню React открывает заглушку ЯМ для A с одн
   await expectReact(page, ui + economics)
 })
 
+// allureid: c186807a-1c05-4034-9826-a1faa3d28623
+test('осмотр вёрстки ЯМ не запрашивает предметные данные и не сохраняет настройки', async ({ browser, baseURL, page }) => {
+  // Given
+  const ui = baseURL!
+  const target = ui + economics + query + hash
+  await assignA(browser, ui)
+  await startSession(page, ui, 'a')
+  const readStorage = () => page.evaluate(() => ({
+    local: Object.entries(localStorage).sort(),
+    session: Object.entries(sessionStorage).sort(),
+  }))
+  const storage = await readStorage()
+  const requests: { method: string; url: URL; type: string }[] = []
+  page.on('request', request => requests.push({
+    method: request.method(), url: new URL(request.url()), type: request.resourceType(),
+  }))
+
+  // When
+  await page.goto(target)
+  await expectReact(page, target)
+  const table = page.getByRole('table')
+  const initialRows = await table.getByRole('row').allTextContents()
+  const period = page.getByRole('combobox', { name: 'Период экономики' })
+  const columns = page.getByRole('button', { name: 'Колонки' })
+  await period.selectOption('custom')
+  await page.getByLabel('Начало периода', { exact: true }).fill('01.10.2026')
+  await page.getByLabel('Конец периода', { exact: true }).fill('03.10.2026')
+  await columns.click()
+  await expect(table.getByRole('textbox', { name: /комментарий/i }).first()).toBeDisabled()
+  await table.getByRole('button', { name: /Демонстрационный товар ЯМ с длинным названием/ }).click()
+  await expect(page.getByRole('button', { name: /сохранить цену/i })).toBeDisabled()
+  await page.getByRole('tab', { name: 'Параметры 1С' }).click()
+  await expect(page.getByText('Параметры расчёта')).toBeVisible()
+  await page.getByRole('tab', { name: 'Экономика', exact: true }).click()
+  await page.keyboard.press('Escape')
+
+  // Then
+  await expect(page).toHaveURL(target)
+  expect(await table.getByRole('row').allTextContents()).toEqual(initialRows)
+  await page.reload()
+  await expectReact(page, target)
+  await expect(period).toHaveValue('7')
+  await expect(columns).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByRole('tab', { name: 'Экономика', exact: true })).toHaveCount(0)
+  expect(await table.getByRole('row').allTextContents()).toEqual(initialRows)
+  expect(await readStorage()).toEqual(storage)
+  for (const { method, url, type } of requests) {
+    expect(method, url.href).toBe('GET')
+    if (type === 'document') expect(url.href).toBe(target.split('#')[0])
+    else if (type === 'fetch' || type === 'xhr') {
+      expect(['/api/auth/session', personalApi], url.href).toContain(url.pathname)
+    } else {
+      expect(url.pathname).not.toMatch(/\/(?:api\/|sales\/unit-economics-1c\/)/)
+    }
+  }
+})
+
 // allureid: 3e8e53fe-f692-486d-b858-e9fa84015656
-test('меню React возвращает B в FastAPI с рабочей кнопкой Назад', async ({ browser, baseURL, page }) => {
+test('меню React возвращает B в FastAPI с рабочими переходами Назад и Вперёд', async ({ browser, baseURL, page }) => {
   // Given
   const ui = baseURL!
   await assignA(browser, ui)
@@ -206,6 +272,9 @@ test('меню React возвращает B в FastAPI с рабочей кно�
   await expectSku(page)
   await page.goBack()
   await expect(page).toHaveURL(ui + stock)
+  await page.goForward()
+  await expectLegacy(page, economics + '?ui=legacy')
+  await expectSku(page)
 })
 
 // allureid: 820eaeea-e169-42bf-a9e3-4e6f7359bb78

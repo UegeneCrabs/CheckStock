@@ -14,6 +14,7 @@ import {
 import type { Page } from './pages'
 
 const OzonEconomics = lazy(() => import('./ozon/OzonEconomics'))
+const YandexEconomics = lazy(() => import('./yandex-economics/YandexEconomics'))
 const OzonAnalyzer = lazy(() => import('./ozon-analyzer/OzonAnalyzer').then(({ OzonAnalyzer }) => ({ default: OzonAnalyzer })))
 const ozonReactToggle = 'redirect_ozon_economics_to_react'
 const yandexReactToggle = 'redirect_yandex_economics_to_react'
@@ -89,7 +90,7 @@ function PageContent({ page, profile, routeReady }: {
         key={key} path={page.path} toggle={yandexReactToggle}
         routeReady={routeReady} loadingLabel="Загружаем юнит-экономику Яндекс Маркета"
       >
-        <SectionPage title={page.label} />
+        <YandexEconomics />
       </FeatureToggleRoute>
     )
   }
