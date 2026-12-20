@@ -1,8 +1,8 @@
 # Персональные фичи React
 
-1. Добавьте `FeatureToggleDefinition` в `FEATURE_TOGGLES.definitions` и укажите `key`, `name`, `description` и `page`. Ключ должен быть уникальным и соответствовать `^[a-z][a-z0-9_]{0,63}$`. [Реестр](../app/core/constants.py)
+1. Добавьте `FeatureToggleDefinition` в `FEATURE_TOGGLES.definitions` и укажите `key`, `name`, `description` и `page`. Ключ должен быть уникальным и соответствовать `^[a-z][a-z0-9_]{0,63}$`. Определения и настройки реестра находятся в одном файле. [Реестр](../app/core/feature_toggles.py)
 2. В React-компоненте показывайте фичу, когда `useFeatureToggle('new_report')` возвращает `true`. [Хук](../frontend/src/feature-toggles/useFeatureToggle.ts)
-3. Под активной учётной записью с ID `1` откройте «Фичи» (`/admin/feature-toggles`), отметьте пользователей и сохраните назначения.
+3. Под активной учётной записью с ID `1` откройте «Фичи» (`/admin/feature-toggles`). В нужном тогле найдите пользователей по имени, логину или ID и отметьте их. В списке «Выбрано для теста» видны все отмеченные пользователи независимо от поиска. Чтобы снять назначение, нажмите «Убрать» рядом с пользователем. Для применения изменений нажмите «Сохранить».
 
 [Контракт API](tasks/codex/feature-toggles/plan.md#http-контракты-и-доступ) · [Команды проверок](tasks/codex/feature-toggles/plan.md#проверки-готовности-задачи-и-команды)
 
@@ -36,3 +36,7 @@ FastAPI при любом назначении и завершает перех�
 [Контракт анализатора](ozon-analytics.md#страницы-и-api) ·
 [Адрес FastAPI в React](../frontend/README.md#локальный-запуск) ·
 [Кейсы переключения](tasks/codex/feature-toggle-redirect/test-cases.md).
+
+## Юнит-экономика Яндекс Маркета
+
+Флаг `redirect_yandex_economics_to_react` действует для назначенных пользователей. В «Фичах» он отображается как «Юнит-экономика Яндекс Маркета в React». Снятие назначения вступает в силу при следующем открытии страницы. [Правила переходов](unit-economics-yandex.md#выбор-версии-страницы) · [Сценарии проверки](tasks/codex/yandex-unit-economics-toggle/test-cases.md)

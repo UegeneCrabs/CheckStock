@@ -10,7 +10,7 @@ CheckStock — FastAPI-приложение для каталогов, оста�
 
 React-оболочка на TypeScript и Vite находится в `frontend/`. Она использует [сессию FastAPI](authentication.md#сессия-react). Таблица и карточка юнит-экономики Ozon находятся в `frontend/src/ozon/`, анализатор Ozon — в `frontend/src/ozon-analyzer/`. [Контракт юнит-экономики](ozon-web-contracts.md#страница-react), [контракт анализатора](ozon-analytics.md#страницы-и-api), [локальный запуск](../frontend/README.md) и [настройка поддомена](releases.md#поддомен-react).
 
-Персональные фичи React регистрируются в `app/core/constants.py`, проверяются через API в `app/web/routers/feature_toggles.py` и читаются в интерфейсе через `useFeatureToggle`. Активный пользователь с ID 1 управляет назначениями на `/admin/feature-toggles`. [Контракт и команды проверок](feature-toggles.md).
+Персональные фичи React регистрируются в `app/core/feature_toggles.py`, проверяются через API в `app/web/routers/feature_toggles.py` и читаются в интерфейсе через `useFeatureToggle`. Активный пользователь с ID 1 управляет назначениями на `/admin/feature-toggles`. [Контракт и команды проверок](feature-toggles.md).
 
 | Задача | Сначала открыть |
 |---|---|
@@ -144,7 +144,7 @@ React-оболочка на TypeScript и Vite находится в `frontend/`
 Из корня проекта установите `requirements-dev.txt`, скопируйте `.env.example` в `.env`, добавьте необходимые файлы в `secrets/` и запустите `python run.py` с активированным окружением. Команда запускает сайт с reload и планировщик в одном терминале; `Ctrl+C` останавливает оба процесса. Для Docker используйте `docker compose --env-file .env -f deploy/docker-compose.yml up --build -d`; Compose запускает отдельный сервис `scheduler` и требует `POSTGRES_PASSWORD` в `.env`. Веб проверяется через `/healthz` и `/readyz`, планировщик — командой `python -m app.jobs.worker --healthcheck`.
 
 Для проверок Ruff запустите `python -m ruff format --check app scripts run.py` и `python -m ruff check app scripts run.py`.
-Перед коммитом Git hook проверяет сигнатуры новых и изменённых функций в индексе и при успехе запускает `unittest` для `.githooks/` и `tests/`. [Настройка pre-commit](../.githooks/README.md).
+Перед коммитом Git hook проверяет сигнатуры новых и изменённых функций в индексе, запускает `npm --prefix frontend test` и `unittest` для `.githooks/` и `tests/`. Для push и открытия PR используется результат этого прогона. [Настройка pre-commit](../.githooks/README.md).
 
 После объединения локальной ветки и stash 19 октября 2026 года модули Ozon подключены через `app/jobs/ozon.py`, `app/web/ozon_jobs.py` и `app/web/routers/ozon_economics.py`. Страница использует асинхронный JSON API; пять задач обслуживают заказы, цены с комиссией, закрытие дней, рекламу и дневную логистику. Общие складские страницы сохраняют прежние обработчики; [фактические подключения и совместимость](architecture.md#состояние-объединения-19-октября-2026).
 

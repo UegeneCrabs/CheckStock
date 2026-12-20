@@ -2,7 +2,7 @@ from dataclasses import replace
 from unittest import IsolatedAsyncioTestCase
 
 from app.application.feature_toggles import FeatureToggleService, UnknownFeatureToggle
-from app.core.constants import FeatureToggleDefinition
+from app.core.feature_toggles import FeatureToggleDefinition
 from app.dto.feature_toggles import FeatureToggleAdminSnapshot, ReplaceFeatureToggleUsers
 
 

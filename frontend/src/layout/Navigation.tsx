@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react'
 import { generatePath, NavLink } from 'react-router'
-import { legacyOzonUrl, legacyPageUrl } from '../legacy-navigation'
+import { legacyPageUrl, legacyToggleUrl } from '../legacy-navigation'
 import {
   accessDeniedPage,
   agentPages,
@@ -14,6 +14,7 @@ import {
   ozonEconomicsPath,
   reportPages,
   stockPages,
+  yandexEconomicsPath,
   yandexFinanceUrl,
 } from '../pages'
 import type { Page } from '../pages'
@@ -77,11 +78,11 @@ function PageLinks({ pages, pathname, store, report }: {
       ? (store ? generatePath(operationsPage.path, { slug: encodeURIComponent(store) }) : accessDeniedPage.path)
       : page.path
     const classes = report ? `nav-subitem marketplace-report-${page.marketplace}` : 'nav-subitem'
-    if (to === ozonAnalyzerPath) {
+    if (to === ozonAnalyzerPath || to === yandexEconomicsPath) {
       return <NavLink key={page.path} className={classes} to={to} end>{page.label}</NavLink>
     }
     const active = isPageActive({ ...page, path: to }, pathname)
-    const href = to === ozonEconomicsPath ? legacyOzonUrl(to) : legacyPageUrl(to).href
+    const href = to === ozonEconomicsPath ? legacyToggleUrl(to) : legacyPageUrl(to).href
     return <a key={page.path} className={`${classes}${active ? ' active' : ''}`} href={href}>{page.label}</a>
   })
 }

@@ -1,0 +1,29 @@
+---
+allureid: 324a6dcc-5cd7-4d30-ae53-5036a507088a
+task: codex/yandex-unit-economics-toggle
+type: automated
+---
+
+# E08 · После входа в React браузер восстанавливает адрес и показывает заглушку ЯМ (AC2, AC4)
+
+[План и критерии](../../../tasks/codex/yandex-unit-economics-toggle/plan.md#ожидаемое-поведение-и-критерии-приёмки) · [Краткие сценарии](../../../tasks/codex/yandex-unit-economics-toggle/test-cases.md)
+
+[Автотест](../../../../frontend/tests/e2e/yandex-economics-redirect.spec.ts).
+
+## Предусловия
+
+Использовать [общие тестовые данные](../../../tasks/codex/yandex-unit-economics-toggle/test-cases.md#тестовые-данные). У A включён флаг. React-cookie отсутствует до первого перехода.
+
+## Данные
+
+A вошёл только в FastAPI. Открыть `FastAPI + P?Q#details`, затем войти в React как A.
+
+## Шаги
+
+1. Перейти на `FastAPI + P?Q#details` под A.
+2. На React убедиться, что открылась штатная форма входа и заглушка ЯМ ещё не показана.
+3. Войти как A и дождаться нового чтения персональных флагов. Проверить восстановленный адрес и содержимое заглушки.
+
+## Ожидаемый результат
+
+До входа открывается `/login` на React-origin. После входа персональный ответ A содержит `true` для ключа ЯМ, а адрес восстанавливается до `React + P?Q#details`. В query сохранены `period_days=14`, `date_from=2026-10-01`, `date_to=2026-10-03` и `tag=a%2Bb&tag=&tag=c` в исходном порядке. Фрагмент равен `#details`. Видны заголовок «Яндекс Маркет» и текст «Эта страница появится в будущем».

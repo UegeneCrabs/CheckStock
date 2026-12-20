@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
-from app.core.constants import FEATURE_TOGGLES, FeatureToggleDefinition
+from app.core.feature_toggles import FEATURE_TOGGLES, FeatureToggleDefinition
 from app.dto.feature_toggles import (
     AdminFeatureToggle,
     AdminFeatureToggles,

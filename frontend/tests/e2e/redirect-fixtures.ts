@@ -4,6 +4,7 @@ import type { Browser, Page } from '@playwright/test'
 export const legacy = 'http://127.0.0.1:' + (process.env.CHECKSTOCK_TEST_BACKEND_PORT ?? 18089)
 export const stock = '/stock'
 export const flag = 'redirect_ozon_economics_to_react'
+export const yandexFlag = 'redirect_yandex_economics_to_react'
 export const analyzer = '/analytics/ozon/analyzer'
 export const personalApi = '/static/checkstock-ui/api/ui/feature-toggles'
 const adminApi = '/static/checkstock-ui/api/admin/feature-toggles'
@@ -20,21 +21,28 @@ export async function startSession(page: Page, origin: string, account: 'admin' 
   await expect(page).toHaveURL(origin + stock)
 }
 
-export async function assignAnalyzer(browser: Browser, origin: string, ids: number[]) {
+export async function saveAssignments(page: Page, key: string, ids: number[]) {
+  const result = await page.evaluate(async ({ path, ids }) => {
+    const response = await fetch(path, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled_user_ids: ids }),
+    })
+    return { status: response.status, body: await response.json() as unknown }
+  }, { path: adminApi + '/' + key, ids })
+  expect(result).toEqual({ status: 200, body: expect.objectContaining({ key, enabled_user_ids: ids }) })
+}
+
+export async function assignToggle(browser: Browser, origin: string, key: string, ids: number[]) {
   const page = await browser.newPage()
   try {
     await startSession(page, origin, 'admin')
-    const result = await page.evaluate(async ({ path, ids }) => {
-      const response = await fetch(path, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabled_user_ids: ids }),
-      })
-      return { status: response.status, body: await response.json() as unknown }
-    }, { path: adminApi + '/' + flag, ids })
-    expect(result.status).toBe(200)
-    expect(result.body).toEqual(expect.objectContaining({ key: flag, enabled_user_ids: ids }))
+    await saveAssignments(page, key, ids)
   } finally {
     await page.close()
   }
+}
+
+export function assignAnalyzer(browser: Browser, origin: string, ids: number[]) {
+  return assignToggle(browser, origin, flag, ids)
 }

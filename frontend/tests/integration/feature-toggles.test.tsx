@@ -514,6 +514,7 @@ describe('Управление фичами в React', () => {
     const checkbox = alpha.getByRole<HTMLInputElement>('checkbox', { name: userA })
 
     // When
+    await tabTo(user, alpha.getByRole('searchbox'))
     for (const control of alpha.getAllByRole('checkbox')) {
       await tabTo(user, control)
       if (control === checkbox) await user.keyboard(' ')

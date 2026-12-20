@@ -3,16 +3,19 @@ import re
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
+from typing import Annotated
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from app import db
 from app.access.authentication import is_active_user
 from app.access.resources import accessible_stores, has_store_marketplace
+from app.config import settings
 from app.core.domain import MOSCOW_TIMEZONE
 from app.core.export_journal import diagnostic, product_diagnostics
+from app.core.feature_toggles import YANDEX_ECONOMICS_REACT_TOGGLE
 from app.core.logging_config import tagged_logger
 from app.core.stores import STORES
 from app.dto.identity import coerce_user
@@ -23,6 +26,7 @@ from app.dto.unit_economics_1c import (
     UnitEconomics1CProductSettings,
     UnitEconomics1CProductSettingsRequest,
     YandexBuyoutSettingsRequest,
+    YandexEconomicsPageQuery,
 )
 from app.economics.report_cache import reports_cache, user_key
 from app.economics.reporting import _unit_profit_category_rows, _unit_profit_report_totals
@@ -47,7 +51,9 @@ from app.repositories import unit_economics_yandex as yandex_repository
 from app.repositories.economics_coverage import wb_days
 from app.repositories.stock_history import get_products_with_stock_history
 from app.web.cabinet_settings import cabinet_settings_payload as _cabinet_settings_payload
+from app.web.dependencies import AsyncResourcesDependency, CurrentUserDependency
 from app.web.downloads import _download_headers
+from app.web.react_redirect import redirect_to_react
 from app.web.templating import fill_template, render_page
 
 router = APIRouter()
@@ -1533,33 +1539,39 @@ async def yandex_buyout_settings_save(
     return {"ok": True, "settings": payload.model_dump()}
 
 
-@router.get("/sales/unit-economics-1c/yandex-market", response_class=HTMLResponse)
-async def sales_unit_economics_1c_yandex(request: Request):
+type YandexEconomicsPageResponse = HTMLResponse | JSONResponse | RedirectResponse
+
+
+@router.get("/sales/unit-economics-1c/yandex-market", response_class=HTMLResponse, response_model=None)
+async def sales_unit_economics_1c_yandex(
+    request: Request,
+    resources: AsyncResourcesDependency,
+    current_user: CurrentUserDependency,
+    query: Annotated[YandexEconomicsPageQuery, Query()],
+) -> YandexEconomicsPageResponse:
     store_slugs = accessible_stores(request.state.user, unit_economics_yandex.MARKETPLACE)
     today = datetime.now(MOSCOW_TIMEZONE).date()
     last_complete_day = today - timedelta(days=1)
     period_days, period_start, period_end, custom_period, period_error = _unit_economics_period(
         request, last_complete_day
     )
-    if period_error and request.query_params.get("data") == "1":
-        return JSONResponse({"ok": False, "error": period_error}, status_code=400)
     period_from, period_to = period_start.isoformat(), period_end.isoformat()
-    if request.query_params.get("data") == "1":
-        detail_article = str(request.query_params.get("article") or "").strip()
-        detail_store = str(request.query_params.get("store") or "").strip().lower()
+    if query.data == "1":
+        if period_error:
+            return JSONResponse({"ok": False, "error": period_error}, status_code=400)
+        detail_article = query.article.strip()
+        detail_store = query.store.strip().lower()
         if detail_article and detail_store not in store_slugs:
             return JSONResponse({"ok": False, "error": "Нет доступа к магазину"}, status_code=403)
 
-        def load_products() -> list[dict]:
-            return unit_economics_yandex.load_products(
-                (detail_store,) if detail_article else store_slugs,
-                article=detail_article,
-                today=today,
-                date_from=period_start,
-                date_to=period_end,
-            )
-
-        products = await run_in_threadpool(load_products)
+        products = await run_in_threadpool(
+            unit_economics_yandex.load_products,
+            (detail_store,) if detail_article else store_slugs,
+            article=detail_article,
+            today=today,
+            date_from=period_start,
+            date_to=period_end,
+        )
         await run_in_threadpool(product_diagnostics, unit_economics_yandex.MARKETPLACE, products)
         if detail_article:
             if not products:
@@ -1576,6 +1588,12 @@ async def sales_unit_economics_1c_yandex(request: Request):
                 "last_complete_day": last_complete_day.isoformat(),
             }
         )
+
+    redirect = await redirect_to_react(
+        request, resources.database, current_user.id, settings.ui_origin, toggle=YANDEX_ECONOMICS_REACT_TOGGLE
+    )
+    if redirect is not None:
+        return redirect
 
     unit_config = {
         "userKey": str(request.state.user["id"]),
@@ -1607,10 +1625,12 @@ async def sales_unit_economics_1c_yandex(request: Request):
         unit_1c_notice="",
     )
     content += '<link rel="stylesheet" href="/static/economics/yandex/calculator.css?v=20261020-category-picker"><script src="/static/economics/yandex/fields.js?v=20260923-calculator-linked-prices"></script><script src="/static/economics/yandex/categories.js?v=20261020-category-picker"></script><script src="/static/economics/yandex/calculator.js?v=20261204-yandex-advertising"></script>'
-    return render_page(
-        "CheckStock — Юнит-экономика 1С — Яндекс Маркет",
-        "unit_1c_yandex",
-        content,
-        request.state.user,
-        content_class="content--unit-1c",
+    return HTMLResponse(
+        render_page(
+            "CheckStock — Юнит-экономика 1С — Яндекс Маркет",
+            "unit_1c_yandex",
+            content,
+            request.state.user,
+            content_class="content--unit-1c",
+        )
     )

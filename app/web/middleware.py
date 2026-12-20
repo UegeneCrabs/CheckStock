@@ -14,7 +14,6 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.access import auth
 from app.config import settings
 from app.core.constants import (
-    FEATURE_TOGGLES,
     OZON_ANALYTICS,
     UI_AUTH,
     UI_ECONOMICS,
@@ -23,6 +22,7 @@ from app.core.constants import (
     UiAuthError,
     WebErrorCode,
 )
+from app.core.feature_toggles import FEATURE_TOGGLES
 from app.core.logging_config import new_request_id, request_id_context, tagged_logger
 from app.dto.identity import SessionToken
 from app.dto.ui import UiSessionError

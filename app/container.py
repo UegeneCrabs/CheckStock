@@ -39,17 +39,16 @@ from app.application.yandex_analytics import YandexAnalyticsService
 from app.application.yandex_price_history import YandexPriceHistoryService
 from app.config import settings
 from app.core.constants import (
-    FEATURE_TOGGLES,
     OZON_PRICE_CHANGES,
     OZON_PRICES,
     OZON_PROMOTIONS,
     TIME,
-    FeatureToggleDefinition,
     Marketplace,
     OzonPriceSource,
     OzonPromotionStatus,
 )
 from app.core.domain import MOSCOW_TIMEZONE
+from app.core.feature_toggles import FEATURE_TOGGLES, FeatureToggleDefinition
 from app.core.stores import STORES
 from app.dto.google_stock_report import (
     StockTable,

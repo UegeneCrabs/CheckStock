@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useSession } from '../auth/session'
 import { canManageFeatureToggles } from './access'
@@ -23,8 +23,16 @@ interface AssignmentFormProps {
 
 function AssignmentForm({ toggle, users, scope, handleAccessError }: AssignmentFormProps) {
   const [selected, setSelected] = useState(toggle.enabled_user_ids)
+  const [search, setSearch] = useState('')
   const [status, setStatus] = useState<SaveStatus>('idle')
+  const searchId = useId()
+  const searchInput = useRef<HTMLInputElement>(null)
   const saving = useRef(false)
+  const selectedIds = new Set(selected)
+  const selectedUsers = users.filter((user) => selectedIds.has(user.id))
+  const query = search.trim().toLocaleLowerCase('ru')
+  const matchingUsers = users.filter((user) =>
+    `${user.full_name} (${user.login}) ID ${user.id}`.toLocaleLowerCase('ru').includes(query))
 
   function choose(userId: number, enabled: boolean) {
     setSelected((previous) => enabled ? [...previous, userId] : previous.filter((id) => id !== userId))
@@ -54,21 +62,65 @@ function AssignmentForm({ toggle, users, scope, handleAccessError }: AssignmentF
         <legend>{toggle.name}</legend>
         <p>{toggle.description}</p>
         <p className="feature-toggle-section">{toggle.page}</p>
-        <ul className="feature-toggle-users">
-          {users.map((user) => (
-            <li key={user.id}>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={selected.includes(user.id)}
-                  onChange={(event) => choose(user.id, event.target.checked)}
-                />
-                <span>{user.full_name} ({user.login})</span>
-              </label>
-              {!user.is_active && <span className="feature-toggle-section">Неактивен</span>}
-            </li>
-          ))}
-        </ul>
+        <div className="feature-toggle-picker">
+          <div className="feature-toggle-picker-panel">
+            <label htmlFor={searchId}>Поиск пользователей</label>
+            <input
+              ref={searchInput}
+              id={searchId}
+              type="search"
+              placeholder="Имя, логин или ID"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.preventDefault()
+              }}
+            />
+            {matchingUsers.length ? (
+              <ul className="feature-toggle-users" aria-label="Результаты поиска">
+                {matchingUsers.map((user) => (
+                  <li key={user.id}>
+                    <label className="feature-toggle-user-choice">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.has(user.id)}
+                        aria-describedby={`${searchId}-user-${user.id}`}
+                        onChange={(event) => choose(user.id, event.target.checked)}
+                      />
+                      <span>{user.full_name} ({user.login})</span>
+                    </label>
+                    <UserDetails user={user} id={`${searchId}-user-${user.id}`} />
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="feature-toggle-section">{query ? 'Пользователи не найдены' : 'Нет пользователей'}</p>}
+          </div>
+          <div className="feature-toggle-picker-panel">
+            <h2>Выбрано для теста ({selectedUsers.length})</h2>
+            {selectedUsers.length ? (
+              <ul className="feature-toggle-users" aria-label="Выбранные пользователи">
+                {selectedUsers.map((user) => (
+                  <li key={user.id}>
+                    <span>{user.full_name} ({user.login})</span>
+                    <UserDetails user={user} />
+                    <button
+                      type="button"
+                      className="feature-toggle-remove"
+                      aria-label={`Убрать из теста ${user.full_name} (${user.login}), ID ${user.id}`}
+                      onClick={(event) => {
+                        const row = event.currentTarget.closest('li')
+                        const adjacentRow = row?.nextElementSibling ?? row?.previousElementSibling
+                        const nextControl = adjacentRow?.querySelector('button') ?? searchInput.current
+                        nextControl?.focus()
+                        choose(user.id, false)
+                      }}
+                    >Убрать</button>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="feature-toggle-section">Пользователи пока не выбраны</p>}
+          </div>
+        </div>
         <div className="feature-toggle-action">
           <button className="btn-primary" type="submit" disabled={status === 'saving'}>Сохранить</button>
           {status === 'saving' && <p role="status">Сохраняем…</p>}
@@ -77,6 +129,14 @@ function AssignmentForm({ toggle, users, scope, handleAccessError }: AssignmentF
         </div>
       </fieldset>
     </form>
+  )
+}
+
+function UserDetails({ user, id }: { user: FeatureToggleUser; id?: string }) {
+  return (
+    <span id={id} className="feature-toggle-user-details feature-toggle-section">
+      ID {user.id}{!user.is_active && ' · Неактивен'}
+    </span>
   )
 }
 
