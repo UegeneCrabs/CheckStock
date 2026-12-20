@@ -5,9 +5,48 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import NamedTuple
 
 SCRIPT = Path(__file__).resolve().with_name("check_type_policy.py")
 type_diagnostics = runpy.run_path(str(SCRIPT))["type_diagnostics"]
+
+
+HTTP_FIXTURE = (
+    "from fastapi import APIRouter, Query, Request\n"
+    "from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse\n"
+    "from pydantic import BaseModel\n"
+    "\n"
+    "router = APIRouter()\n"
+    "\n"
+    "class Product(BaseModel):\n"
+    "    article: str\n"
+    "\n"
+    "class ProductQuery(BaseModel):\n"
+    '    article: str = ""\n'
+    "\n"
+)
+HTTP_ROUTES = "app/routes.py"
+HTTP_GIT_FIXTURE = HTTP_FIXTURE + "from fastapi import Response\n\n"
+HTTP_LOAD = (
+    '@router.get("/item", response_model=None)\n'
+    "def load(request: Request) -> Product | Response:\n"
+    '    article = request.query_params.get("article", "A")\n'
+    "    return Product(article=article)\n"
+)
+HTTP_NEIGHBOR = (
+    '@router.get("/neighbor", response_model=None)\n'
+    "def neighbor(request: Request) -> Product | Response:\n"
+    '    article = request.query_params.get("article", "N")\n'
+    "    return Product(article=article)\n"
+)
+
+
+class HttpCase(NamedTuple):
+    name: str
+    source: str
+    expected: tuple[tuple[str, str], ...] = ()
+    module: tuple[str, str] | None = None
+    remove_query_model: tuple[tuple[str, str], ...] = ()
 
 
 class TypeDiagnosticsTests(unittest.TestCase):
@@ -1249,3 +1288,857 @@ class TypePolicyCliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("app/broken.py:", result.stderr)
         self.assertIn("app/sample.py:1:1: TP001 missing return type for function 'f'", result.stdout)
+
+    def assert_http_audit(
+        self,
+        result: subprocess.CompletedProcess[str],
+        source: str,
+        *expected: tuple[str, str],
+        path: str = HTTP_ROUTES,
+        files: int = 1,
+        broken: str | None = None,
+    ) -> None:
+        # A caret marks the expected column within a source fragment unique to this fixture.
+        diagnostics = []
+        for code, marker in expected:
+            before, after = marker.split("^")
+            self.assertEqual(source.count(before + after), 1, marker)
+            offset = source.index(before + after) + len(before)
+            line = source.count("\n", 0, offset) + 1
+            column = offset - source.rfind("\n", 0, offset)
+            diagnostics.append((line, column, code))
+        self.assertEqual(
+            result.returncode, 2 if broken else int(bool(expected)), result.stdout + result.stderr
+        )
+        if broken:
+            self.assertTrue(result.stderr.startswith(f"{broken}: "), result.stderr)
+            self.assertEqual(len(result.stderr.splitlines()), 1)
+        else:
+            self.assertEqual(result.stderr, "")
+        *lines, summary = result.stdout.splitlines()
+        self.assertEqual(summary, f"{len(expected)} type policy violations in {files} Python files.")
+        self.assertEqual(len(lines), len(expected))
+        for line, (row, column, code) in zip(lines, sorted(diagnostics), strict=True):
+            self.assertTrue(line.startswith(f"{path}:{row}:{column}: {code} "), line)
+
+    def test_http_policy(self) -> None:
+        """Тест-кейс: Диагностики HTTP-обработчиков.
+
+        Ожидается, что каждый маршрут получит указанные в его кейсе диагностики.
+        """
+        # Given
+        cases = (
+            # Тест-кейс: Прямая аннотация базовым Response
+            # allureid: fe6764f6-a64b-423a-8bca-670ec7a61742
+            HttpCase(
+                "response_annotation",
+                "from fastapi import Response\n"
+                "\n"
+                '@router.get("/item")\n'
+                "def load() -> Response:\n"
+                "    return JSONResponse({})\n",
+                (("TP003", "-> ^Response"),),
+            ),
+            # Тест-кейс: Базовый Response под импортированным именем
+            # allureid: 6f3a1c76-a044-4b7a-ab65-c26fe106e0e1
+            HttpCase(
+                "response_import",
+                "from starlette.responses import Response as RawResponse\n"
+                "\n"
+                '@router.get("/item")\n'
+                "async def load() -> RawResponse:\n"
+                "    return JSONResponse({})\n",
+                (("TP003", "-> ^RawResponse"),),
+            ),
+            # Тест-кейс: Базовый Response в прямом объединении
+            # allureid: 1b916ba5-e885-4bcf-979d-8ead1fb4e8a3
+            HttpCase(
+                "response_union",
+                "from fastapi import Response\n"
+                "\n"
+                '@router.get("/item", response_model=None)\n'
+                "def load() -> Product | Response:\n"
+                '    return Product(article="A")\n',
+                (("TP003", "-> ^Product | Response"), ("TP005", "-> ^Product | Response")),
+            ),
+            # Тест-кейс: Базовый Response в локальном объявлении type
+            # allureid: 121c5f9c-895d-45af-9de6-d13a8a2560ef
+            HttpCase(
+                "response_type_alias",
+                "from fastapi import Response\n"
+                "\n"
+                "type Result = Product | Response\n"
+                "\n"
+                '@router.get("/item", response_model=None)\n'
+                "def load() -> Result:\n"
+                '    return Product(article="A")\n',
+                (("TP003", "-> ^Result"),),
+            ),
+            # Тест-кейс: Базовый Response в межмодульном псевдониме
+            # allureid: c5d82216-9d8b-43ab-85bc-c14a16a44fd9
+            HttpCase(
+                "response_imported_type_alias",
+                "from app.outputs import Product, Result as RouteResult\n"
+                "\n"
+                '@router.get("/item", response_model=None)\n'
+                "def load() -> RouteResult:\n"
+                '    return Product(article="A")\n',
+                (("TP003", "-> ^RouteResult"),),
+                module=(
+                    "app/outputs.py",
+                    "import starlette.responses as transport\n"
+                    "\n"
+                    "from pydantic import BaseModel\n"
+                    "\n"
+                    "class Product(BaseModel):\n"
+                    "    article: str\n"
+                    "\n"
+                    "type Result = Product | transport.Response\n",
+                ),
+            ),
+            # Тест-кейс: Прямой возврат экземпляра базового Response
+            # allureid: f0db04df-ef34-4e86-b997-7436abb5ae28
+            HttpCase(
+                "response_constructor",
+                "from fastapi import Response as RawResponse\n"
+                "\n"
+                '@router.get("/item")\n'
+                "def load() -> JSONResponse:\n"
+                '    return RawResponse(content="{}")\n',
+                (("TP003", "return ^RawResponse("),),
+            ),
+            # Тест-кейс: Конкретный HTTP-ответ и входной Response
+            # allureid: 828f2fd9-7e6b-4192-b824-b4dd657190a8
+            HttpCase(
+                "response_parameter",
+                "from fastapi import Response\n"
+                "\n"
+                '@router.get("/item")\n'
+                "def load(response: Response) -> JSONResponse:\n"
+                "    response.status_code = 201\n"
+                '    return JSONResponse({"ok": True}, status_code=201)\n',
+            ),
+            # Тест-кейс: Ограничение проверки возврата прямым вызовом
+            # allureid: 1cb16edb-1d5e-472c-af88-0206e841df56
+            HttpCase(
+                "response_helper",
+                "from fastapi import Response as RawResponse\n"
+                "\n"
+                "def make_result() -> RawResponse:\n"
+                '    return RawResponse(content="{}")\n'
+                "\n"
+                '@router.get("/item")\n'
+                "def load() -> JSONResponse:\n"
+                "    return make_result()\n",
+            ),
+            # Тест-кейс: Чтение query_params у параметра Request
+            # allureid: 63b518e5-4632-4706-a60c-0559df1e2a04
+            HttpCase(
+                "request_query_params",
+                '@router.get("/item")\n'
+                "def load(http_request: Request) -> Product:\n"
+                '    return Product(article=http_request.query_params.get("article", ""))\n',
+                (("TP004", "^def load"),),
+            ),
+            # Тест-кейс: Отдельное поле Query вместе с Request
+            # allureid: aeabe8aa-9152-4e68-a171-e884a879b650
+            HttpCase(
+                "request_query_default",
+                '@router.get("/item")\n'
+                "async def load(request: Request, article: str = Query(...)) -> Product:\n"
+                "    return Product(article=article)\n",
+                (("TP004", "^async def load"),),
+            ),
+            # Тест-кейс: Именованная модель query в Annotated
+            # allureid: 072ce17b-79fb-4ff9-9960-74976f9c7bb4
+            HttpCase(
+                "query_model",
+                "from typing import Annotated\n"
+                "\n"
+                '@router.get("/item")\n'
+                "def load(request: Request, filters: Annotated[ProductQuery, Query()]) -> Product:\n"
+                '    article = request.query_params.get("article") or filters.article\n'
+                "    return Product(article=article)\n",
+                remove_query_model=(
+                    (", filters: Annotated[ProductQuery, Query()]", ""),
+                    ("filters.article", '""'),
+                ),
+            ),
+            # Тест-кейс: Импорт Request, Annotated и Query под псевдонимами
+            # allureid: ca42e2d6-a86d-4dd8-b8ca-3fbbb55a01a7
+            HttpCase(
+                "query_model_aliased",
+                "from fastapi import Query as UrlQuery, Request as WebRequest\n"
+                "from typing import Annotated as WithMetadata\n"
+                "\n"
+                '@router.get("/item")\n'
+                "def load(\n"
+                "    request: WebRequest,\n"
+                '    filters: WithMetadata[ProductQuery, UrlQuery(description="Фильтры")],\n'
+                "    article: str = UrlQuery(...),\n"
+                ") -> Product:\n"
+                "    return Product(article=article or filters.article)\n",
+                remove_query_model=(
+                    ('    filters: WithMetadata[ProductQuery, UrlQuery(description="Фильтры")],\n', ""),
+                    ("article or filters.article", "article"),
+                ),
+            ),
+            # Тест-кейс: Скалярный Annotated с Query
+            # allureid: e3a0c644-6f13-46a7-978b-0fb5e1bd4370
+            HttpCase(
+                "query_scalar_annotation",
+                "from typing import Annotated\n"
+                "\n"
+                '@router.get("/item")\n'
+                "def load(request: Request, article: Annotated[int, Query()]) -> Product:\n"
+                "    return Product(article=str(article))\n",
+                (("TP004", "^def load"),),
+            ),
+            # Тест-кейс: Метаданные с одноимённой функцией Query
+            # allureid: ac75fa35-10d1-4f38-b5be-1d969675bd51
+            HttpCase(
+                "query_foreign_metadata",
+                "from typing import Annotated\n"
+                "from app.metadata import Query\n"
+                "\n"
+                '@router.get("/item")\n'
+                "def load(request: Request, filters: Annotated[ProductQuery, Query()]) -> Product:\n"
+                '    return Product(article=request.query_params.get("article") or filters.article)\n',
+                (("TP004", "^def load"),),
+                module=(
+                    "app/metadata.py",
+                    'def Query() -> str: return "marker"\n',
+                ),
+            ),
+            # Тест-кейс: Перенос исходной строки запроса в редирект
+            # allureid: 3ddeacff-a42e-435b-8277-096f1ca5ff1a
+            HttpCase(
+                "request_redirect",
+                '@router.get("/old")\n'
+                "def move(request: Request) -> RedirectResponse:\n"
+                '    return RedirectResponse("/new?" + request.url.query)\n',
+            ),
+            # Тест-кейс: Получение пользователя и заголовка через Request
+            # allureid: fa503d2c-4b52-4a00-a572-dcc4664e7d47
+            HttpCase(
+                "request_state_and_headers",
+                '@router.get("/me")\n'
+                "def profile(request: Request) -> Product:\n"
+                "    user = request.state.user\n"
+                '    trace_id = request.headers.get("x-trace-id")\n'
+                "    return Product(article=trace_id or user.name)\n",
+            ),
+            # Тест-кейс: Параметр пути и типизированное JSON-тело
+            # allureid: bc7a6830-9a77-4017-8926-ccc4e26a6e26
+            HttpCase(
+                "request_path_and_body",
+                '@router.post("/items/{item_id}")\n'
+                "def save(request: Request, item_id: int, payload: Product) -> Product:\n"
+                "    return payload\n",
+            ),
+            # Тест-кейс: Отдельный Query в обработчике без Request
+            # allureid: 8f0ccc07-5517-40c5-a51d-2026550a918d
+            HttpCase(
+                "query_without_request",
+                '@router.get("/item")\n'
+                "def load(article: str = Query(...)) -> Product:\n"
+                "    return Product(article=article)\n",
+            ),
+            # Тест-кейс: Чтение query_params во вспомогательной функции
+            # allureid: 2cb25f20-aa08-414b-a619-4e854443505c
+            HttpCase(
+                "query_helper",
+                "def read_article(request: Request) -> str:\n"
+                '    return request.query_params.get("article", "")\n'
+                "\n"
+                '@router.get("/item")\n'
+                "def load(request: Request) -> Product:\n"
+                "    return Product(article=read_article(request))\n",
+            ),
+            # Тест-кейс: Чтение query_params во вложенной функции
+            # allureid: cdd777ea-a01f-4cac-86f7-e792cd05150c
+            HttpCase(
+                "query_nested",
+                '@router.get("/item")\n'
+                "def load(request: Request) -> Product:\n"
+                "    def read_article(request: Request) -> str:\n"
+                '        return request.query_params.get("article", "")\n'
+                "    return Product(article=read_article(request))\n",
+            ),
+            # Тест-кейс: Одноимённый атрибут у другого параметра
+            # allureid: aadb8ea8-c67f-4a6f-b975-80c8c0214b8b
+            HttpCase(
+                "query_other_object",
+                "class Payload(BaseModel):\n"
+                "    query_params: str\n"
+                "\n"
+                '@router.post("/items")\n'
+                "def load(request: Request, data: Payload) -> Product:\n"
+                "    return Product(article=data.query_params)\n",
+            ),
+            # Тест-кейс: Прямое объединение через вертикальную черту
+            # allureid: 9faca7f4-08bb-4cea-a9a7-12ef227a41a4
+            HttpCase(
+                "union_operator",
+                '@router.get("/item", response_model=None)\n'
+                "def load() -> Product | HTMLResponse:\n"
+                '    return Product(article="A")\n',
+                (("TP005", "-> ^Product | HTMLResponse"),),
+            ),
+            # Тест-кейс: Прямое объединение через Union
+            # allureid: 025bb27f-33a9-4797-a64e-fb498afaa73c
+            HttpCase(
+                "union_annotation",
+                "from typing import Union\n"
+                "\n"
+                '@router.get("/item", response_model=None)\n'
+                "def load() -> Union[Product, HTMLResponse]:\n"
+                '    return Product(article="A")\n',
+                (("TP005", "-> ^Union[Product"),),
+            ),
+            # Тест-кейс: Прямое объединение через Optional
+            # allureid: b510cb69-5c71-4ce9-af48-0fffd33087a9
+            HttpCase(
+                "optional_annotation",
+                "from typing import Optional\n"
+                "\n"
+                '@router.get("/item")\n'
+                "def load() -> Optional[Product]:\n"
+                "    return None\n",
+                (("TP005", "-> ^Optional[Product]"),),
+            ),
+            # Тест-кейс: Объединение в обычном присваивании
+            # allureid: fdd5535f-c0c5-46b5-ad17-7eab468a7284
+            HttpCase(
+                "union_assignment",
+                "Result = Product | HTMLResponse\n"
+                "\n"
+                '@router.get("/item", response_model=None)\n'
+                "def load() -> Result:\n"
+                '    return Product(article="A")\n',
+                (("TP005", "-> ^Result"),),
+            ),
+            # Тест-кейс: Объединение через typing.TypeAlias
+            # allureid: 238f42a4-9763-4dad-a919-1b8c746135d2
+            HttpCase(
+                "union_typealias",
+                "from typing import TypeAlias as Alias, Union\n"
+                "\n"
+                "Result: Alias = Union[Product, HTMLResponse]\n"
+                "\n"
+                '@router.get("/item", response_model=None)\n'
+                "def load() -> Result:\n"
+                '    return Product(article="A")\n',
+                (("TP005", "-> ^Result"),),
+            ),
+            # Тест-кейс: Именованный результат с DTO, HTML и редиректом
+            # allureid: ae40c8d3-9c99-4392-a5d7-88cd8c21fcb9
+            HttpCase(
+                "yandex_mixed_result",
+                "from typing import Annotated\n"
+                "\n"
+                "class YandexQuery(BaseModel):\n"
+                '    data: str = ""\n'
+                '    article: str = ""\n'
+                '    store: str = ""\n'
+                "\n"
+                "class YandexProductsResponse(BaseModel):\n"
+                "    products: list[Product]\n"
+                "\n"
+                "class YandexProductResponse(BaseModel):\n"
+                "    product: Product\n"
+                "\n"
+                "class YandexEconomicsError(BaseModel):\n"
+                "    error: str\n"
+                "\n"
+                "type YandexEconomicsResult = (\n"
+                "    YandexProductsResponse | YandexProductResponse | YandexEconomicsError\n"
+                "    | HTMLResponse | RedirectResponse\n"
+                ")\n"
+                "\n"
+                '@router.get("/sales/unit-economics-1c/yandex-market", response_model=None)\n'
+                "async def yandex(\n"
+                "    request: Request,\n"
+                "    query: Annotated[YandexQuery, Query()],\n"
+                ") -> YandexEconomicsResult:\n"
+                '    if request.url.path.endswith("/"):\n'
+                '        return RedirectResponse("/sales/unit-economics-1c/yandex-market")\n'
+                '    if query.data != "1":\n'
+                '        return HTMLResponse("<main>Юнит-экономика</main>")\n'
+                "    if query.article and not query.store:\n"
+                '        return YandexEconomicsError(error="Укажите магазин")\n'
+                "    if query.article:\n"
+                "        return YandexProductResponse(product=Product(article=query.article))\n"
+                "    return YandexProductsResponse(products=[])\n",
+            ),
+            # Тест-кейс: Импорт псевдонима, объявленного оператором type
+            # allureid: 764de55b-5bc9-401e-b716-4fb572deca92
+            HttpCase(
+                "union_imported_type",
+                "from app.outputs import Product, Result as RouteResult\n"
+                "\n"
+                '@router.get("/item", response_model=None)\n'
+                "def load() -> RouteResult:\n"
+                '    return Product(article="A")\n',
+                module=(
+                    "app/outputs.py",
+                    "from fastapi.responses import JSONResponse\n"
+                    "from pydantic import BaseModel\n"
+                    "\n"
+                    "class Product(BaseModel):\n"
+                    "    article: str\n"
+                    "\n"
+                    "type Result = Product | JSONResponse\n",
+                ),
+            ),
+            # Тест-кейс: Прямой возврат именованного DTO
+            # allureid: ae1cd417-cb2b-43c2-99d3-b35175c39d10
+            HttpCase(
+                "single_dto",
+                '@router.get("/item")\ndef load() -> Product:\n    return Product(article="A")\n',
+            ),
+            # Тест-кейс: Вложенное объединение в контейнере
+            # allureid: de02fe13-7ffe-4334-8de8-ae14dc45a419
+            HttpCase(
+                "union_inside_container",
+                '@router.get("/items")\n'
+                "def load() -> list[Product | None]:\n"
+                '    return [Product(article="A"), None]\n',
+            ),
+            # Тест-кейс: Запрещённый тип внутри объявления type
+            # allureid: 5b12cfc5-4413-48d5-a783-de9647d44343
+            HttpCase(
+                "forbidden_type_inside_alias",
+                "type Result = Product | dict[str, int]\n"
+                "\n"
+                '@router.get("/item", response_model=None)\n'
+                "def load() -> Result:\n"
+                '    return Product(article="A")\n',
+                (("TP002", "-> ^Result"),),
+            ),
+            # Тест-кейс: HTTP-декоратор FastAPI.api_route
+            # allureid: 94b2d994-cf86-4a93-8e16-bcb96a0a21eb
+            HttpCase(
+                "fastapi_api_route",
+                "from fastapi import FastAPI as WebApp, Response\n"
+                "\n"
+                "api = WebApp()\n"
+                "\n"
+                '@api.api_route("/item", methods=["GET", "POST"])\n'
+                "async def load() -> Response:\n"
+                "    return JSONResponse({})\n",
+                (("TP003", "-> ^Response"),),
+            ),
+            # Тест-кейс: HTTP-декоратор импортированного APIRouter
+            # allureid: 8e856b45-fcd4-45ed-90ef-3a142e0f6ef9
+            HttpCase(
+                "imported_router",
+                "from app.routes_registry import stock_router as http_router\n"
+                "\n"
+                '@http_router.post("/item", response_model=None)\n'
+                "def create() -> Product | JSONResponse:\n"
+                '    return Product(article="A")\n',
+                (("TP005", "-> ^Product | JSONResponse"),),
+                module=(
+                    "app/routes_registry.py",
+                    'from fastapi import APIRouter as Router\n\nstock_router = Router(prefix="/stock")\n',
+                ),
+            ),
+            # Тест-кейс: Зависимость, подключённая через Depends
+            # allureid: 5dfdaf16-9b39-4621-918c-e96e7ebbc524
+            HttpCase(
+                "depends",
+                "from typing import Annotated\n"
+                "from fastapi import Depends, Response\n"
+                "\n"
+                "def dependency(request: Request, marker) -> Product | Response:\n"
+                '    request.query_params.get("article")\n'
+                '    return Response(content="ok")\n'
+                "\n"
+                '@router.get("/item")\n'
+                "def load(product: Annotated[Product, Depends(dependency)]) -> Product:\n"
+                "    return product\n",
+                (("TP001", ", ^marker)"),),
+            ),
+            # Тест-кейс: Middleware FastAPI с прежней проверкой сигнатур
+            # allureid: f7e1eec8-c401-40c6-8b55-c409a4bb653e
+            HttpCase(
+                "middleware",
+                "from typing import Any\n"
+                "from fastapi import FastAPI, Response\n"
+                "\n"
+                "api = FastAPI()\n"
+                "\n"
+                '@api.middleware("http")\n'
+                "async def middleware(request: Request, call_next: Any) -> Response | JSONResponse:\n"
+                '    request.query_params.get("article")\n'
+                "    return await call_next(request)\n",
+                (("TP002", "call_next: ^Any"),),
+            ),
+            # Тест-кейс: WebSocket на распознанном APIRouter
+            # allureid: 1a412205-24e1-483d-a68d-12a569686b8d
+            HttpCase(
+                "websocket",
+                "from fastapi import Response, WebSocket\n"
+                "\n"
+                '@router.websocket("/ws")\n'
+                "async def socket_handler(socket: WebSocket, marker) -> Response | JSONResponse:\n"
+                '    return Response(content="closed")\n',
+                (("TP001", ", ^marker)"),),
+            ),
+            # Тест-кейс: Обычная функция с признаками HTTP-нарушений
+            # allureid: f5420b94-0bfb-4385-95f4-06694a96cacc
+            HttpCase(
+                "plain_function",
+                "from typing import Any\n"
+                "from fastapi import Response\n"
+                "\n"
+                "def helper(request: Request, value: Any, flag) -> Product | Response:\n"
+                '    request.query_params.get("article")\n'
+                '    return Response(content="ok")\n',
+                (("TP002", "value: ^Any"), ("TP001", ", ^flag)")),
+            ),
+            # Тест-кейс: Одноимённый декоратор get стороннего объекта
+            # allureid: cafabe43-576a-4331-8e18-a43124ec68cf
+            HttpCase(
+                "foreign_router",
+                "from app.registry import Registry\n"
+                "from fastapi import Response\n"
+                "\n"
+                "registry = Registry()\n"
+                "\n"
+                '@registry.get("/item")\n'
+                "def load(request: Request) -> Product | Response:\n"
+                '    return Response(content=request.query_params.get("article", ""))\n',
+                module=(
+                    "app/registry.py",
+                    "class Registry:\n"
+                    "    def get(self, name: str):\n"
+                    "        def register(handler):\n"
+                    "            return handler\n"
+                    "        return register\n",
+                ),
+            ),
+        )
+        for case in cases:
+            with self.subTest(case=case.name):
+                source = HTTP_FIXTURE + case.source
+                if case.module is not None:
+                    self.write(*case.module)
+                self.write(HTTP_ROUTES, source)
+                # When
+                result = self.check_policy(HTTP_ROUTES)
+                # Then
+                self.assert_http_audit(result, source, *case.expected)
+                if case.remove_query_model:
+                    # Given
+                    for old, new in case.remove_query_model:
+                        self.assertIn(old, source)
+                        source = source.replace(old, new)
+                    self.write(HTTP_ROUTES, source)
+                    # When
+                    result = self.check_policy(HTTP_ROUTES)
+                    # Then
+                    self.assert_http_audit(result, source, ("TP004", "^def load"))
+
+    def assert_http_route_violations(
+        self,
+        result: subprocess.CompletedProcess[str],
+        source: str,
+        *routes: str,
+        path: str = HTTP_ROUTES,
+        files: int = 1,
+        broken: str | None = None,
+    ) -> None:
+        expected = []
+        for route in routes:
+            signature = next(line for line in source.splitlines() if line.startswith(f"def {route}("))
+            prefix, _, annotation = signature.partition(" -> ")
+            location = prefix + " -> ^" + annotation
+            expected.extend((("TP004", f"^def {route}("), ("TP003", location), ("TP005", location)))
+        self.assert_http_audit(result, source, *expected, path=path, files=files, broken=broken)
+
+    # Тест-кейс: Правка только тела HTTP-обработчика
+    # allureid: 1dc50ec3-4df8-40d5-91f2-43c351e06df4
+    def test_http_changed_route_body(self) -> None:
+        """Тест-кейс: Правка только тела HTTP-обработчика.
+
+        Ожидается результат проверки выбранного снимка согласно кейсу.
+        """
+        # Given
+        source = HTTP_GIT_FIXTURE + HTTP_LOAD + "\n" + HTTP_NEIGHBOR
+        self.commit_sample(source, HTTP_ROUTES)
+        staged = source.replace('"A"', '"B"')
+        self.stage_sample(staged, HTTP_ROUTES)
+        # When
+        result = self.check_policy("--changed-functions", HTTP_ROUTES)
+        # Then
+        self.assert_http_route_violations(result, staged, "load")
+
+    # Тест-кейс: Правка только сигнатуры HTTP-обработчика
+    # allureid: 9d6397b7-1eb8-4355-a26f-1bbf405d378a
+    def test_http_changed_route_signature(self) -> None:
+        """Тест-кейс: Правка только сигнатуры HTTP-обработчика.
+
+        Ожидается результат проверки выбранного снимка согласно кейсу.
+        """
+        # Given
+        source = HTTP_GIT_FIXTURE + HTTP_LOAD + "\n" + HTTP_NEIGHBOR
+        self.commit_sample(source.replace("-> Product | Response", "-> Product", 1), HTTP_ROUTES)
+        self.stage_sample(source, HTTP_ROUTES)
+        # When
+        result = self.check_policy("--changed-functions", HTTP_ROUTES)
+        # Then
+        self.assert_http_route_violations(result, source, "load")
+
+    # Тест-кейс: Правка только HTTP-декоратора
+    # allureid: 82a3c81a-0e5d-4430-bad7-c1370b22599d
+    def test_http_changed_route_decorator(self) -> None:
+        """Тест-кейс: Правка только HTTP-декоратора.
+
+        Ожидается результат проверки выбранного снимка согласно кейсу.
+        """
+        # Given
+        source = HTTP_GIT_FIXTURE + HTTP_LOAD + "\n" + HTTP_NEIGHBOR
+        self.commit_sample(source, HTTP_ROUTES)
+        staged = source.replace('@router.get("/item"', '@router.post("/item"')
+        self.stage_sample(staged, HTTP_ROUTES)
+        # When
+        result = self.check_policy("--changed-functions", HTTP_ROUTES)
+        # Then
+        self.assert_http_route_violations(result, staged, "load")
+
+    # Тест-кейс: Новый HTTP-обработчик в существующем файле
+    # allureid: 2dcb840a-8971-4cbb-ab50-a769219f06a5
+    def test_http_new_route(self) -> None:
+        """Тест-кейс: Новый HTTP-обработчик в существующем файле.
+
+        Ожидается результат проверки выбранного снимка согласно кейсу.
+        """
+        # Given
+        self.commit_sample(HTTP_GIT_FIXTURE + HTTP_NEIGHBOR, HTTP_ROUTES)
+        source = HTTP_GIT_FIXTURE + HTTP_LOAD + "\n" + HTTP_NEIGHBOR
+        self.stage_sample(source, HTTP_ROUTES)
+        # When
+        result = self.check_policy("--changed-functions", HTTP_ROUTES)
+        # Then
+        self.assert_http_route_violations(result, source, "load")
+
+    # Тест-кейс: Удаление строки из сохранившегося маршрута
+    # allureid: 938151e6-25e3-4de4-bbee-7e50b639cff1
+    def test_http_deleted_route_body_line(self) -> None:
+        """Тест-кейс: Удаление строки из сохранившегося маршрута.
+
+        Ожидается результат проверки выбранного снимка согласно кейсу.
+        """
+        # Given
+        source = HTTP_GIT_FIXTURE + HTTP_LOAD + "\n" + HTTP_NEIGHBOR
+        self.commit_sample(
+            source.replace("    return Product", "    unused = 1\n    return Product", 1), HTTP_ROUTES
+        )
+        self.stage_sample(source, HTTP_ROUTES)
+        # When
+        result = self.check_policy("--changed-functions", HTTP_ROUTES)
+        # Then
+        self.assert_http_route_violations(result, source, "load")
+
+    # Тест-кейс: Правка только вложенной функции
+    # allureid: e0ef4b14-4bc3-4785-9ff2-969aa87749d2
+    def test_http_changed_route_nested_function(self) -> None:
+        """Тест-кейс: Правка только вложенной функции.
+
+        Ожидается результат проверки выбранного снимка согласно кейсу.
+        """
+        # Given
+        source = (HTTP_GIT_FIXTURE + HTTP_LOAD).replace(
+            "    article =", '    def label(): return "A"\n    article ='
+        )
+        self.commit_sample(source, HTTP_ROUTES)
+        staged = source.replace('return "A"', 'return "B"')
+        self.stage_sample(staged, HTTP_ROUTES)
+        # When
+        result = self.check_policy("--changed-functions", HTTP_ROUTES)
+        # Then
+        self.assert_http_audit(result, staged, ("TP001", "    ^def label"))
+        self.assertIn("TP001 missing return type for function 'label'", result.stdout)
+
+    # Тест-кейс: Полное удаление HTTP-обработчика
+    # allureid: 49c5e30b-5f7a-4be5-92de-2efdd98f4f2c
+    def test_http_deleted_route(self) -> None:
+        """Тест-кейс: Полное удаление HTTP-обработчика.
+
+        Ожидается результат проверки выбранного снимка согласно кейсу.
+        """
+        # Given
+        self.commit_sample(HTTP_GIT_FIXTURE + HTTP_LOAD + "\n" + HTTP_NEIGHBOR, HTTP_ROUTES)
+        staged = HTTP_GIT_FIXTURE + HTTP_NEIGHBOR
+        self.stage_sample(staged, HTTP_ROUTES)
+        # When
+        changed = self.check_policy("--changed-functions", HTTP_ROUTES)
+        indexed = self.check_policy("--index", HTTP_ROUTES)
+        # Then
+        self.assert_clean(changed, 1)
+        self.assert_http_route_violations(indexed, staged, "neighbor")
+
+    # Тест-кейс: Перенос Python-файла без правок
+    # allureid: d6b931f4-f7a1-4656-8b75-4cea87f11fe0
+    def test_http_renamed_route_file(self) -> None:
+        """Тест-кейс: Перенос Python-файла без правок.
+
+        Ожидается результат проверки выбранного снимка согласно кейсу.
+        """
+        # Given
+        source = HTTP_GIT_FIXTURE + HTTP_LOAD
+        self.commit_sample(source, HTTP_ROUTES)
+        self.git("mv", HTTP_ROUTES, "app/moved.py")
+        # When
+        changed = self.check_policy("--changed-functions", "app")
+        indexed = self.check_policy("--index", "app")
+        # Then
+        self.assert_clean(changed, 0)
+        self.assert_http_route_violations(indexed, source, "load", path="app/moved.py")
+
+    # Тест-кейс: Незастейдженная правка HTTP-обработчика
+    # allureid: de368762-c57c-4be6-8934-c12edc2bdf97
+    def test_http_unstaged_route(self) -> None:
+        """Тест-кейс: Незастейдженная правка HTTP-обработчика.
+
+        Ожидается результат проверки выбранного снимка согласно кейсу.
+        """
+        # Given
+        source = HTTP_GIT_FIXTURE + HTTP_LOAD
+        clean = source.replace(" -> Product | Response:", " -> Product:").replace(
+            '    article = request.query_params.get("article", "A")\n    return Product(article=article)',
+            '    return Product(article="A")',
+        )
+        self.commit_sample(clean, HTTP_ROUTES)
+        self.write(HTTP_ROUTES, source)
+        # When
+        changed = self.check_policy("--changed-functions", HTTP_ROUTES)
+        indexed = self.check_policy("--index", HTTP_ROUTES)
+        disk = self.check_policy(HTTP_ROUTES)
+        # Then
+        self.assert_clean(changed, 0)
+        self.assert_clean(indexed, 1)
+        self.assert_http_route_violations(disk, source, "load")
+
+    # Тест-кейс: Частичный индекс функции, импортов и псевдонима
+    # allureid: 2d362991-b0e2-40e6-ac16-0fb4d5e3cc91
+    def test_http_partially_staged_route(self) -> None:
+        """Тест-кейс: Частичный индекс функции, импортов и псевдонима.
+
+        Ожидается результат проверки выбранного снимка согласно кейсу.
+        """
+        # Given
+        self.write("app/contracts.py", "from fastapi import Response\nResult = str | Response")
+        source = (
+            HTTP_FIXTURE
+            + "from app.contracts import Result\n\n"
+            + HTTP_LOAD.replace("-> Product | Response", "-> Result")
+        )
+        self.commit_sample(source, HTTP_ROUTES)
+        staged = source.replace('"A"', '"B"')
+        self.stage_sample(staged, HTTP_ROUTES)
+        self.write("app/contracts.py", "Result = str")
+        self.write(
+            HTTP_ROUTES,
+            HTTP_FIXTURE
+            + "from fastapi.responses import JSONResponse as Result\n\n"
+            + '@router.get("/item", response_model=None)\n'
+            + 'def load(request: Request) -> Result:\n    return Result({"ok": True})',
+        )
+        # When
+        changed = self.check_policy("--changed-functions", HTTP_ROUTES)
+        indexed = self.check_policy("--index", HTTP_ROUTES)
+        disk = self.check_policy(HTTP_ROUTES)
+        # Then
+        self.assert_http_route_violations(changed, staged, "load")
+        self.assert_http_route_violations(indexed, staged, "load")
+        self.assert_clean(disk, 1)
+
+    # Тест-кейс: Правка только определения псевдонима
+    # allureid: bfa4f9f3-aaf3-4cd9-b5c2-7992b5fb3caa
+    def test_http_changed_route_alias_only(self) -> None:
+        """Тест-кейс: Правка только определения псевдонима.
+
+        Ожидается результат проверки выбранного снимка согласно кейсу.
+        """
+        # Given
+        contracts = (
+            "from fastapi import Response\n"
+            "from fastapi.responses import HTMLResponse, JSONResponse\n"
+            "type Result = HTMLResponse | JSONResponse"
+        )
+        self.write("app/contracts.py", contracts)
+        source = (
+            HTTP_FIXTURE + "from app.contracts import Result\n\n"
+            '@router.get("/item", response_model=None)\ndef load() -> Result:\n    return JSONResponse({})'
+        )
+        self.commit_sample(source, HTTP_ROUTES)
+        self.stage_sample(contracts.replace("| JSONResponse", "| Response"), "app/contracts.py")
+        # When
+        changed = self.check_policy("--changed-functions", "app")
+        indexed = self.check_policy("--index", "app")
+        # Then
+        self.assert_clean(changed, 1)
+        self.assert_http_audit(indexed, source, ("TP003", "-> ^Result"), files=2)
+
+    # Тест-кейс: Правка только импорта результата
+    # allureid: 0bc2f452-27a8-49f3-a1a6-81314fed002d
+    def test_http_changed_route_import_only(self) -> None:
+        """Тест-кейс: Правка только импорта результата.
+
+        Ожидается результат проверки выбранного снимка согласно кейсу.
+        """
+        # Given
+        source = (
+            HTTP_FIXTURE + "from fastapi import Response as Result\n\n"
+            '@router.get("/item")\ndef load() -> Result:\n    return JSONResponse({})'
+        )
+        self.commit_sample(
+            source.replace("fastapi import Response as", "fastapi.responses import JSONResponse as"),
+            HTTP_ROUTES,
+        )
+        self.stage_sample(source, HTTP_ROUTES)
+        # When
+        changed = self.check_policy("--changed-functions", HTTP_ROUTES)
+        indexed = self.check_policy("--index", HTTP_ROUTES)
+        # Then
+        self.assert_clean(changed, 1)
+        self.assert_http_audit(indexed, source, ("TP003", "-> ^Result"))
+
+    # Тест-кейс: Неразбираемый исходный снимок HEAD
+    # allureid: c1fe7aaa-4c4d-4db5-81e8-687ac4b9ec23
+    def test_http_syntax_error_in_route_head(self) -> None:
+        """Тест-кейс: Неразбираемый исходный снимок HEAD.
+
+        Ожидается результат проверки выбранного снимка согласно кейсу.
+        """
+        # Given
+        self.commit_sample("def broken(", HTTP_ROUTES)
+        source = HTTP_GIT_FIXTURE + HTTP_LOAD + "\n" + HTTP_NEIGHBOR
+        self.stage_sample(source, HTTP_ROUTES)
+        # When
+        result = self.check_policy("--changed-functions", HTTP_ROUTES)
+        # Then
+        self.assert_http_route_violations(result, source, "load", "neighbor")
+
+    # Тест-кейс: Неразбираемый файл в индексе при наличии HTTP-нарушений
+    # allureid: 288efc08-2ed8-4f4d-b7c8-5332d9da40c4
+    def test_http_syntax_error_with_http_violations(self) -> None:
+        """Тест-кейс: Неразбираемый файл в индексе при наличии HTTP-нарушений.
+
+        Ожидается результат проверки выбранного снимка согласно кейсу.
+        """
+        # Given
+        self.write("app/broken.py", "def valid() -> None: pass")
+        source = HTTP_GIT_FIXTURE + HTTP_LOAD
+        self.commit_sample(source, HTTP_ROUTES)
+        staged = source.replace('"A"', '"B"')
+        self.stage_sample(staged, HTTP_ROUTES)
+        self.stage_sample("def broken(", "app/broken.py")
+        self.write("app/broken.py", "def valid() -> None: pass")
+        # When
+        result = self.check_policy("--changed-functions", "app")
+        # Then
+        self.assert_http_route_violations(result, staged, "load", files=2, broken="app/broken.py")

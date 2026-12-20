@@ -4,7 +4,7 @@ import importlib.util
 import os
 import subprocess
 import sys
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from difflib import SequenceMatcher
 from io import BytesIO
 from pathlib import Path
@@ -36,6 +36,46 @@ TYPE_ALIASES = {"TypeAlias", "typing.TypeAlias", "typing_extensions.TypeAlias"}
 TYPE_VARS = {"TypeVar", "typing.TypeVar", "typing_extensions.TypeVar"}
 LITERALS = {"Literal", "typing.Literal", "typing_extensions.Literal"}
 ANNOTATED = {"Annotated", "typing.Annotated", "typing_extensions.Annotated"}
+UNIONS = {"typing.Union", "typing.Optional", "typing_extensions.Union", "typing_extensions.Optional"}
+HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "trace", "route", "api_route"}
+ROUTER_TYPES = {
+    "fastapi.APIRouter",
+    "fastapi.routing.APIRouter",
+    "fastapi.FastAPI",
+    "fastapi.applications.FastAPI",
+}
+RESPONSE_TYPES = {"fastapi.Response", "fastapi.responses.Response", "starlette.responses.Response"}
+REQUEST_TYPES = {"fastapi.Request", "fastapi.requests.Request", "starlette.requests.Request"}
+QUERY_TYPES = {"fastapi.Query", "fastapi.param_functions.Query", "fastapi.params.Query"}
+BUILTIN_QUERY_TYPES = {
+    "bool",
+    "bytearray",
+    "bytes",
+    "complex",
+    "dict",
+    "float",
+    "frozenset",
+    "int",
+    "list",
+    "memoryview",
+    "object",
+    "range",
+    "set",
+    "str",
+    "tuple",
+}
+NON_MODEL_QUERY_TYPES = (
+    REQUEST_TYPES
+    | FORBIDDEN_TYPES.keys()
+    | {
+        "datetime.date",
+        "datetime.datetime",
+        "datetime.time",
+        "datetime.timedelta",
+        "decimal.Decimal",
+        "uuid.UUID",
+    }
+)
 DEFAULT_PATHS = (Path("app"), Path("scripts"), Path("run.py"), Path(".githooks/check_type_policy.py"))
 
 type Function = ast.FunctionDef | ast.AsyncFunctionDef
@@ -60,7 +100,7 @@ class AnnotationScope:
         self.package = package
         self.parent = parent
         self.bindings: dict[str, str | tuple[ast.expr, ...]] = {}
-        self.alias_scopes: dict[str, AnnotationScope] = {}
+        self.alias_scopes: dict[ast.expr, AnnotationScope] = {}
 
     def owner(self, name: str) -> "AnnotationScope":
         if name in self.bindings or self.parent is None:
@@ -72,6 +112,10 @@ class AnnotationScope:
             binding = self.owner(node.id).bindings.get(node.id, node.id)
             return binding if isinstance(binding, str) else node.id
         if isinstance(node, ast.Attribute):
+            if isinstance(node.value, ast.Name) and isinstance(
+                self.owner(node.value.id).bindings.get(node.value.id), tuple
+            ):
+                return ""
             base = self.qualified_name(node.value)
             return f"{base}.{node.attr}" if base else ""
         return ""
@@ -110,12 +154,15 @@ class AnnotationScope:
                 scope = AnnotationScope(self.package, self)
                 scope.add_type_parameters(statement.type_params)
                 self.bindings[statement.name.id] = (statement.value,)
-                self.alias_scopes[statement.name.id] = scope
+                self.alias_scopes[statement.value] = scope
             elif isinstance(statement, ast.AnnAssign):
                 if (
                     isinstance(statement.target, ast.Name)
                     and statement.value is not None
-                    and self.qualified_name(unquote(statement.annotation)) in TYPE_ALIASES
+                    and (
+                        isinstance(statement.value, ast.Call)
+                        or self.qualified_name(unquote(statement.annotation)) in TYPE_ALIASES
+                    )
                 ):
                     self.bindings[statement.target.id] = (statement.value,)
             elif isinstance(statement, ast.Assign):
@@ -125,7 +172,9 @@ class AnnotationScope:
                         *value.args[1:],
                         *(keyword.value for keyword in value.keywords if keyword.arg in {"bound", "default"}),
                     )
-                elif isinstance(value, ast.Name | ast.Attribute | ast.Subscript | ast.BinOp | ast.Constant):
+                elif isinstance(
+                    value, ast.Name | ast.Attribute | ast.Subscript | ast.BinOp | ast.Constant | ast.Call
+                ):
                     definitions = (value,)
                 else:
                     definitions = ()
@@ -177,34 +226,60 @@ class AnnotationPolicy:
     def __init__(self, snapshot: Snapshot) -> None:
         self.snapshot = snapshot
 
-    def subscript_origin(self, node: ast.AST, scope: AnnotationScope) -> str:
+    def imported_binding(self, qualified: str) -> tuple[AnnotationScope, str] | None:
+        module, separator, name = qualified.rpartition(".")
+        if separator:
+            scope = self.snapshot.module_scope(module)
+            if scope is not None and name in scope.bindings:
+                return scope, name
+        return None
+
+    def resolve_reference(
+        self,
+        node: ast.AST,
+        scope: AnnotationScope,
+        *,
+        stop_at_type_alias: bool = False,
+    ) -> tuple[ast.AST, AnnotationScope] | None:
         visited: set[tuple[AnnotationScope, str]] = set()
         while True:
             node = unquote(node)
-            if isinstance(node, ast.Name) and node.id in scope.owner(node.id).bindings:
-                scope, name = scope.owner(node.id), node.id
-                key = (scope, name)
-                if key in visited:
-                    return ""
-                visited.add(key)
-                binding = scope.bindings[name]
-                if not isinstance(binding, str):
-                    if len(binding) != 1 or not isinstance(binding[0], ast.Name | ast.Attribute):
-                        return ""
-                    scope, node = scope.alias_scopes.get(name, scope), binding[0]
+            if isinstance(node, ast.Name):
+                owner = scope.owner(node.id)
+                binding = owner.bindings.get(node.id)
+                if binding is not None:
+                    key = (owner, node.id)
+                    if key in visited:
+                        return None
+                    visited.add(key)
+                if isinstance(binding, tuple):
+                    if len(binding) != 1:
+                        return node, owner
+                    expression = binding[0]
+                    alias_scope = owner.alias_scopes.get(expression)
+                    if stop_at_type_alias and alias_scope is not None:
+                        return node, owner
+                    node, scope = expression, alias_scope or owner
                     continue
-                qualified = binding
-            else:
-                qualified = scope.qualified_name(node)
-            if qualified in LITERALS or qualified in ANNOTATED or "." not in qualified:
-                return qualified
-            module, _, name = qualified.rpartition(".")
-            imported = self.snapshot.module_scope(module)
-            if imported is None or name not in imported.bindings:
-                return qualified
-            scope, node = imported, ast.Name(id=name)
+            qualified = scope.qualified_name(node)
+            if qualified in LITERALS or qualified in ANNOTATED:
+                return node, scope
+            imported = self.imported_binding(qualified)
+            if imported is None:
+                return node, scope
+            scope, name = imported
+            node = ast.Name(id=name)
 
-    def forbidden_types(
+    def reference_origin(self, node: ast.AST, scope: AnnotationScope) -> str:
+        resolved = self.resolve_reference(node, scope)
+        if resolved is None:
+            return ""
+        node, scope = resolved
+        if isinstance(node, ast.Name) and isinstance(scope.owner(node.id).bindings.get(node.id), tuple):
+            return ""
+        return scope.qualified_name(node)
+
+    def type_names(
         self,
         node: ast.AST,
         scope: AnnotationScope,
@@ -216,20 +291,20 @@ class AnnotationPolicy:
         elif isinstance(node, ast.Name | ast.Attribute):
             yield from self.resolve_name(scope.qualified_name(node), visited)
         elif isinstance(node, ast.Subscript):
-            name = self.subscript_origin(node.value, scope)
+            name = self.reference_origin(node.value, scope)
             if name in LITERALS:
                 return
-            yield from self.forbidden_types(node.value, scope, visited)
+            yield from self.type_names(node.value, scope, visited)
             if name in ANNOTATED and isinstance(node.slice, ast.Tuple):
                 if node.slice.elts:
-                    yield from self.forbidden_types(node.slice.elts[0], scope, visited)
+                    yield from self.type_names(node.slice.elts[0], scope, visited)
             else:
-                yield from self.forbidden_types(node.slice, scope, visited)
+                yield from self.type_names(node.slice, scope, visited)
         elif isinstance(node, ast.Tuple | ast.List) or (
             isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr)
         ):
             for child in ast.iter_child_nodes(node):
-                yield from self.forbidden_types(child, scope, visited)
+                yield from self.type_names(child, scope, visited)
 
     def resolve_binding(
         self,
@@ -246,20 +321,18 @@ class AnnotationPolicy:
             yield from self.resolve_name(binding, visited)
         else:
             for expression in binding:
-                yield from self.forbidden_types(expression, scope.alias_scopes.get(name, scope), visited)
+                yield from self.type_names(expression, scope.alias_scopes.get(expression, scope), visited)
 
     def resolve_name(
         self,
         name: str,
         visited: frozenset[tuple[AnnotationScope, str]],
     ) -> Iterator[str]:
-        if name in FORBIDDEN_TYPES:
-            yield FORBIDDEN_TYPES[name]
-        elif "." in name:
-            module, _, attribute = name.rpartition(".")
-            scope = self.snapshot.module_scope(module)
-            if scope is not None and attribute in scope.bindings:
-                yield from self.resolve_binding(attribute, scope, visited)
+        if name in FORBIDDEN_TYPES or name in RESPONSE_TYPES:
+            yield name
+        elif (imported := self.imported_binding(name)) is not None:
+            scope, attribute = imported
+            yield from self.resolve_binding(attribute, scope, visited)
 
     def diagnostics(
         self,
@@ -287,8 +360,151 @@ class AnnotationPolicy:
         else:
             annotations.append(node.returns)
         for annotation in annotations:
-            for name in sorted(set(self.forbidden_types(annotation, scope))):
+            forbidden = {
+                FORBIDDEN_TYPES[name]
+                for name in self.type_names(annotation, scope)
+                if name in FORBIDDEN_TYPES
+            }
+            for name in sorted(forbidden):
                 yield annotation.lineno, annotation.col_offset, f"TP002 forbidden type '{name}'"
+
+    def is_http_route(self, node: Function, scope: AnnotationScope) -> bool:
+        for decorator in node.decorator_list:
+            if not isinstance(decorator, ast.Call) or not isinstance(decorator.func, ast.Attribute):
+                continue
+            if decorator.func.attr not in HTTP_METHODS:
+                continue
+            resolved = self.resolve_reference(decorator.func.value, scope)
+            if resolved is not None:
+                receiver, owner = resolved
+                if (
+                    isinstance(receiver, ast.Call)
+                    and self.reference_origin(receiver.func, owner) in ROUTER_TYPES
+                ):
+                    return True
+        return False
+
+    def uses_unnamed_union(self, annotation: ast.expr, scope: AnnotationScope) -> bool:
+        resolved = self.resolve_reference(annotation, scope, stop_at_type_alias=True)
+        if resolved is None:
+            return False
+        node, owner = resolved
+        if isinstance(node, ast.BinOp):
+            return isinstance(node.op, ast.BitOr)
+        return isinstance(node, ast.Subscript) and self.reference_origin(node.value, owner) in UNIONS
+
+    def annotated_parts(self, annotation: ast.expr, scope: AnnotationScope) -> Sequence[ast.expr]:
+        node = unquote(annotation)
+        if (
+            isinstance(node, ast.Subscript)
+            and isinstance(node.slice, ast.Tuple)
+            and self.reference_origin(node.value, scope) in ANNOTATED
+        ):
+            return node.slice.elts
+        return ()
+
+    def is_query(self, value: ast.expr | None, scope: AnnotationScope) -> bool:
+        return isinstance(value, ast.Call) and self.reference_origin(value.func, scope) in QUERY_TYPES
+
+    def is_named_query_type(self, annotation: ast.expr, scope: AnnotationScope) -> bool:
+        resolved = self.resolve_reference(annotation, scope)
+        if resolved is None:
+            return False
+        node, owner = resolved
+        if not isinstance(node, ast.Name | ast.Attribute):
+            return False
+        name = owner.qualified_name(node)
+        # FastAPI validates the fields of the named type. Here only obvious non-model types are excluded.
+        if isinstance(node, ast.Name) and isinstance(owner.owner(node.id).bindings.get(node.id), tuple):
+            return True
+        return (
+            bool(name)
+            and name not in NON_MODEL_QUERY_TYPES
+            and name.removeprefix("builtins.") not in BUILTIN_QUERY_TYPES
+        )
+
+    def needs_query_model(
+        self,
+        node: Function,
+        scope: AnnotationScope,
+        parameters: Sequence[ast.arg],
+        body: Sequence[ast.AST],
+    ) -> bool:
+        request_names = set()
+        declares_query = False
+        for parameter in parameters:
+            annotation = parameter.annotation
+            if annotation is None:
+                continue
+            parts = self.annotated_parts(annotation, scope)
+            request_type = parts[0] if parts else annotation
+            if self.reference_origin(request_type, scope) in REQUEST_TYPES:
+                request_names.add(parameter.arg)
+            if any(self.is_query(metadata, scope) for metadata in parts[1:]):
+                if self.is_named_query_type(parts[0], scope):
+                    return False
+                declares_query = True
+        if not request_names:
+            return False
+        defaults = (*node.args.defaults, *node.args.kw_defaults)
+        return (
+            declares_query
+            or any(self.is_query(default, scope) for default in defaults)
+            or any(
+                isinstance(child, ast.Attribute)
+                and child.attr == "query_params"
+                and isinstance(child.ctx, ast.Load)
+                and isinstance(child.value, ast.Name)
+                and child.value.id in request_names
+                for child in body
+            )
+        )
+
+    def http_diagnostics(self, node: Function, scope: AnnotationScope) -> Iterator[Diagnostic]:
+        if not self.is_http_route(node, scope):
+            return
+        if node.returns is not None:
+            annotation = node.returns
+            if any(name in RESPONSE_TYPES for name in self.type_names(annotation, scope)):
+                yield annotation.lineno, annotation.col_offset, "TP003 use a concrete HTTP response type"
+            if self.uses_unnamed_union(annotation, scope):
+                yield (
+                    annotation.lineno,
+                    annotation.col_offset,
+                    "TP005 declare the return union with the type statement",
+                )
+
+        body = tuple(function_body(node.body))
+        args = node.args
+        parameters = tuple(
+            parameter
+            for parameter in (*args.posonlyargs, *args.args, args.vararg, *args.kwonlyargs, args.kwarg)
+            if parameter is not None
+        )
+        if self.needs_query_model(node, scope, parameters, body):
+            yield node.lineno, node.col_offset, "TP004 use a named query model with Annotated and Query()"
+
+        body_scope = AnnotationScope(scope.package, scope)
+        body_scope.bindings.update((parameter.arg, ()) for parameter in parameters)
+        body_scope.collect(node.body)
+        for child in body:
+            if (
+                isinstance(child, ast.Return)
+                and isinstance(child.value, ast.Call)
+                and self.reference_origin(child.value.func, body_scope) in RESPONSE_TYPES
+            ):
+                yield (
+                    child.value.lineno,
+                    child.value.col_offset,
+                    "TP003 construct a concrete HTTP response type",
+                )
+
+
+def function_body(statements: Iterable[ast.AST]) -> Iterator[ast.AST]:
+    for statement in statements:
+        if not isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Lambda):
+            yield statement
+            yield from function_body(ast.iter_child_nodes(statement))
 
 
 def scan_functions(
@@ -308,6 +524,7 @@ def scan_functions(
                 for decorator in node.decorator_list
             )
             yield from policy.diagnostics(node, inner, method=method)
+            yield from policy.http_diagnostics(node, inner)
         inner.collect(node.body)
         for statement in node.body:
             yield from scan_functions(statement, inner, policy, selected)
