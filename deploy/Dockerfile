@@ -1,9 +1,10 @@
 FROM node:24-bookworm-slim AS frontend
 
-WORKDIR /build
+WORKDIR /build/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
+COPY static/analytics/analyzer-model.js static/analytics/analyzer.css /build/static/analytics/
 RUN npm run lint && npm run build
 
 FROM python:3.13-slim
@@ -27,7 +28,7 @@ RUN python -m pip install --upgrade pip \
 COPY app ./app
 COPY scripts ./scripts
 COPY static ./static
-COPY --from=frontend /build/dist ./static/checkstock-ui
+COPY --from=frontend /build/frontend/dist ./static/checkstock-ui
 COPY templates ./templates
 
 RUN mkdir -p /app/data/ozon-advertising /app/data/yandex-storefront /app/data/wb-storefront /app/data/backups/database /app/data/logs /app/secrets /app/agent-credentials \
