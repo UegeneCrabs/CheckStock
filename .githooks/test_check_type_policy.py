@@ -50,6 +50,226 @@ class HttpCase(NamedTuple):
 
 
 class TypeDiagnosticsTests(unittest.TestCase):
+    # Тест-кейс: Наследование от встроенного словаря
+    def test_dict_inheritance_diagnostics(self) -> None:
+        """Тест-кейс: Наследование от встроенного словаря.
+
+        Ожидается TP007 на каждом объявлении, которое наследуется от dict.
+        """
+        # Given
+        source = (
+            "import builtins as b\n"
+            "import typing as t\n"
+            "from builtins import dict as Dictionary\n"
+            "Alias = Dictionary[str, int]\n"
+            "class Direct(dict): pass\n"
+            "class Qualified(b.dict): pass\n"
+            "class Parameterized(dict[str, int]): pass\n"
+            "class Typing(t.Dict[str, int]): pass\n"
+            "class Mixin: pass\n"
+            "class Multiple(Mixin, Alias): pass\n"
+            "class Indirect(Multiple): pass\n"
+        )
+        # When
+        result = list(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(
+            result,
+            [(line, 0, "TP007 classes must not inherit from 'dict'") for line in (5, 6, 7, 8, 10, 11)],
+        )
+
+    # Тест-кейс: Допустимое использование словарей и других баз
+    def test_dict_inheritance_allows_dictionary_values_and_other_bases(self) -> None:
+        """Тест-кейс: Допустимое использование словарей и других баз.
+
+        Ожидается отсутствие диагностики для классов без словарной базы.
+        """
+        # Given
+        source = (
+            "from collections.abc import Mapping\n"
+            "from dataclasses import dataclass\n"
+            "from pydantic import BaseModel\n"
+            "from typing import TypedDict\n"
+            "class Box[T]: pass\n"
+            "Alias = Box[dict]\n"
+            "class Child(Alias): pass\n"
+            "class Row(Mapping[str, int]): pass\n"
+            "class Compact(TypedDict):\n"
+            "    count: int\n"
+            "@dataclass\n"
+            "class Record:\n"
+            "    values: dict[str, int]\n"
+            "class Payload(BaseModel):\n"
+            "    values: dict[str, int]\n"
+            "def outer() -> None:\n"
+            "    values = dict(x=1)\n"
+            "    class dict: pass\n"
+            "    class Custom(dict): pass\n"
+        )
+        # When
+        result = list(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(result, [])
+
+    # Тест-кейс: Отбор изменённых объявлений классов
+    def test_dict_inheritance_selection_checks_declarations(self) -> None:
+        """Тест-кейс: Отбор изменённых объявлений классов.
+
+        Ожидается TP007 для новых и изменённых заголовков с запрещённой базой.
+        """
+        # Given
+        previous = (
+            "class Mixin: pass\n"
+            "class Renamed(dict): pass\n"
+            "class Inline(dict): tag = 1\n"
+            "class Multiline(\n"
+            "    dict,\n"
+            "    Mixin,\n"
+            "):\n"
+            "    pass\n"
+        )
+        source = (
+            previous.replace("Renamed", "Updated").replace("tag = 1", "tag = 2").replace("    Mixin,\n", "")
+            + "class Added(dict): pass\n"
+        )
+        # When
+        result = list(type_diagnostics(Path("sample.py"), source.encode(), previous=previous.encode()))
+        # Then
+        self.assertEqual(
+            result,
+            [(line, 0, "TP007 classes must not inherit from 'dict'") for line in (2, 4, 8)],
+        )
+
+    # Тест-кейс: Строковые и непараметризованные коллекции в сигнатуре
+    # allureid: 34ee6633-9e42-4d71-9fe0-4173c44fe2f2
+    def test_untyped_collections(self) -> None:
+        """Тест-кейс: Строковые и непараметризованные коллекции в сигнатуре.
+
+        Ожидается TP006 для входных и выходных аннотаций, включая вложенные типы.
+        """
+        # Given
+        source = (
+            "from collections.abc import Sequence as Seq\n"
+            "from typing import Annotated, Optional, Tuple\n"
+            "type Text = str\n"
+            "type Stores = Tuple[Text, ...]\n"
+            'def read(x: "Stores") -> list[Seq[Optional[Text]]]: ...\n'
+            'def other(x: Annotated[frozenset[str], "tag"], y: set) -> tuple[str, int]: ...\n'
+            "def bare(x: Seq) -> list[tuple]: ...\n"
+        )
+        # When
+        result = list(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(
+            result,
+            [
+                (5, 12, "TP006 use a named element type in 'tuple' instead of 'str'"),
+                (5, 25, "TP006 use a named element type in 'Sequence' instead of 'str'"),
+                (6, 13, "TP006 use a named element type in 'frozenset' instead of 'str'"),
+                (6, 50, "TP006 specify element types for 'set'"),
+                (6, 58, "TP006 use a named element type in 'tuple' instead of 'str'"),
+                (7, 12, "TP006 specify element types for 'Sequence'"),
+                (7, 20, "TP006 specify element types for 'tuple'"),
+            ],
+        )
+
+    # Тест-кейс: Предметные типы и типизированные коллекции в сигнатуре
+    # allureid: 7b50fa52-161c-42e1-9033-f924e8db5841
+    def test_typed_collections(self) -> None:
+        """Тест-кейс: Предметные типы и типизированные коллекции в сигнатуре.
+
+        Ожидается отсутствие ошибок для NewType, Literal, обычного текста и числовых коллекций.
+        """
+        # Given
+        source = (
+            "from collections.abc import Sequence\n"
+            "from typing import Annotated, Literal, NewType\n"
+            "StoreSlug = NewType('StoreSlug', str)\n"
+            "class Box[T]: pass\n"
+            'def read(stores: tuple[StoreSlug, ...], note: str) -> Sequence[Literal["str"]]: ...\n'
+            "def typed(x: list[Box[str]], y: Annotated[list[int], list[str]]) -> tuple[()]: ...\n"
+            "def local() -> None:\n"
+            "    names: list[str] = []\n"
+        )
+        # When
+        result = list(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(result, [])
+
+    # Тест-кейс: Строковые элементы обобщённого псевдонима коллекции
+    # allureid: c3ca989f-da60-4892-a973-df1ce2f0f58e
+    def test_generic_collection_alias(self) -> None:
+        """Тест-кейс: Строковые элементы обобщённого псевдонима коллекции.
+
+        Ожидается TP006 после подстановки строки, включая вложенный псевдоним.
+        """
+        # Given
+        source = (
+            "type Items[T] = tuple[T, ...]\n"
+            "type Recursive[T] = list[T | Recursive[T]]\n"
+            "def read(x: Items[str], y: Items[Items[str]]) -> Items[int]: ...\n"
+            "def recursive(x: Recursive[str]) -> Recursive[int]: ...\n"
+            "type Bounded[T: dict] = tuple[T, ...]\n"
+            "def bounded(x: Bounded[int]) -> None: ...\n"
+        )
+        # When
+        result = list(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(
+            result,
+            [
+                (3, 12, "TP006 use a named element type in 'tuple' instead of 'str'"),
+                (3, 27, "TP006 use a named element type in 'tuple' instead of 'str'"),
+                (4, 17, "TP006 use a named element type in 'list' instead of 'str'"),
+                (6, 15, "TP002 forbidden type 'dict'"),
+            ],
+        )
+
+    # Тест-кейс: Аналоги словаря в сигнатуре
+    # allureid: 9dd6a318-d520-4ac6-9b78-0afd4a61a75f
+    def test_mapping_variants(self) -> None:
+        """Тест-кейс: Аналоги словаря в сигнатуре.
+
+        Ожидается TP002 для map, словарных реализаций и TypedDict.
+        """
+        # Given
+        source = (
+            "from builtins import map as Map\n"
+            "from collections import ChainMap, Counter, UserDict\n"
+            "from types import MappingProxyType\n"
+            "from typing import DefaultDict, OrderedDict, TypedDict as TD\n"
+            "class Payload(TD):\n"
+            "    slug: str\n"
+            "class Child(Payload): pass\n"
+            "Record = TD('Record', {'slug': str})\n"
+            "def f(\n"
+            "    a: dict[str, ...], b: Map, c: ChainMap[str, int], d: Counter[str],\n"
+            "    e: UserDict[str, int], f: MappingProxyType[str, int],\n"
+            "    g: DefaultDict[str, int], h: OrderedDict[str, int],\n"
+            ") -> list[Child | Record]: ...\n"
+        )
+        # When
+        result = list(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        forbidden = [message for _, _, message in result]
+        self.assertEqual(
+            forbidden,
+            [
+                f"TP002 forbidden type '{name}'"
+                for name in (
+                    "dict",
+                    "map",
+                    "ChainMap",
+                    "Counter",
+                    "UserDict",
+                    "MappingProxyType",
+                    "defaultdict",
+                    "OrderedDict",
+                    "TypedDict",
+                )
+            ],
+        )
+
     # Тест-кейс: Тип результата при полностью аннотированных параметрах
     # allureid: 069b595c-3b5f-42af-bafd-0133f92f76af
     def test_valid_parameters(self) -> None:
@@ -689,6 +909,57 @@ class TypePolicyCliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, "\n".join(lines[:4] + lines[-3:]))
         self.assertEqual(result.stdout, f"0 type policy violations in {count} Python files.\n")
 
+    # Тест-кейс: Наследование от словаря в выбранном снимке
+    def test_dict_inheritance_resolves_the_selected_git_snapshot(self) -> None:
+        """Тест-кейс: Наследование от словаря в выбранном снимке.
+
+        Ожидается код 1 только при запрещённом наследовании в проверяемом снимке.
+        """
+        # Given
+        source = "from app.types import Parent\nclass Payload(\n    object,\n):\n    pass"
+        self.write("app/types.py", "Alias = dict[str, int]\nclass Parent(Alias): pass")
+        self.commit_sample(source, "app/consumer.py")
+        self.stage_sample(source.replace("    object,", "    Parent,"), "app/consumer.py")
+        self.write("app/types.py", "class Parent: pass")
+        # When
+        flags = ("app/consumer.py",)
+        worktree = self.check_policy(*flags)
+        changed_worktree = self.check_policy("--changed-functions", "--worktree", *flags)
+        index = self.check_policy("--index", *flags)
+        changed_index = self.check_policy("--changed-functions", *flags)
+        self.write("app/types.py", "class Parent(dict): pass")
+        updated_worktree = self.check_policy("--changed-functions", "--worktree", *flags)
+        # Then
+        self.assert_clean(worktree, 1)
+        self.assert_clean(changed_worktree, 1)
+        for result in (index, changed_index, updated_worktree):
+            self.assert_diagnostics(
+                result,
+                "app/consumer.py:2:1: TP007 classes must not inherit from 'dict'",
+            )
+
+    # Тест-кейс: Изменение псевдонима при неизменном заголовке
+    def test_dict_inheritance_audits_unchanged_headers_after_an_alias_edit(self) -> None:
+        """Тест-кейс: Изменение псевдонима при неизменном заголовке.
+
+        Ожидается TP007 при полном аудите и чистый результат проверки изменений.
+        """
+        # Given
+        source = "Base = tuple\nclass Payload(Base): pass"
+        self.commit_sample(source)
+        self.stage_sample(source.replace("tuple", "dict"))
+        # When
+        worktree = self.check_policy()
+        index = self.check_policy("--index")
+        changed_index = self.check_policy("--changed-functions")
+        # Then
+        for result in (worktree, index):
+            self.assert_diagnostics(
+                result,
+                "app/sample.py:2:1: TP007 classes must not inherit from 'dict'",
+            )
+        self.assert_clean(changed_index, 1)
+
     # Тест-кейс: Рабочее дерево после исправлений
     # allureid: 5d81db22-8fa8-4877-a35b-8bbb067bd62e
     def test_working_tree(self) -> None:
@@ -989,12 +1260,16 @@ class TypePolicyCliTests(unittest.TestCase):
         )
         self.commit_sample(source, "app/consumer.py")
         self.stage_sample(source.replace("return row", "return None"), "app/consumer.py")
-        self.write("app/types.py", "Row = tuple[str, int]")
+        self.write("app/types.py", "Row = tuple[str, ...]")
         # When
         disk = self.check_policy()
         indexed = [self.check_policy(flag) for flag in ("--index", "--changed-functions")]
         # Then
-        self.assert_clean(disk, 3)
+        self.assert_diagnostics(
+            disk,
+            "app/consumer.py:3:15: TP006 use a named element type in 'tuple' instead of 'str'",
+            "app/consumer.py:3:30: TP006 use a named element type in 'tuple' instead of 'str'",
+        )
         for result in indexed:
             self.assert_diagnostics(
                 result,
@@ -1457,12 +1732,21 @@ class TypePolicyCliTests(unittest.TestCase):
                 "\n"
                 '@router.get("/item")\n'
                 "def load(request: Request, filters: Annotated[ProductQuery, Query()]) -> Product:\n"
-                '    article = request.query_params.get("article") or filters.article\n'
-                "    return Product(article=article)\n",
+                "    return Product(article=filters.article)\n",
                 remove_query_model=(
                     (", filters: Annotated[ProductQuery, Query()]", ""),
-                    ("filters.article", '""'),
+                    ("filters.article", 'request.query_params.get("article", "")'),
                 ),
+            ),
+            # Тест-кейс: Чтение query_params при наличии именованной модели
+            # allureid: cc95734c-85b1-43c1-940f-9576202fbff8
+            HttpCase(
+                "raw_query_with_model",
+                "from typing import Annotated\n"
+                '@router.get("/item")\n'
+                "def load(request: Request, filters: Annotated[ProductQuery, Query()]) -> Product:\n"
+                '    return Product(article=request.query_params.get("article", filters.article))\n',
+                (("TP004", "^def load"),),
             ),
             # Тест-кейс: Импорт Request, Annotated и Query под псевдонимами
             # allureid: ca42e2d6-a86d-4dd8-b8ca-3fbbb55a01a7
@@ -1499,11 +1783,13 @@ class TypePolicyCliTests(unittest.TestCase):
             HttpCase(
                 "query_foreign_metadata",
                 "from typing import Annotated\n"
+                "from fastapi import Query as FastApiQuery\n"
                 "from app.metadata import Query\n"
                 "\n"
                 '@router.get("/item")\n'
-                "def load(request: Request, filters: Annotated[ProductQuery, Query()]) -> Product:\n"
-                '    return Product(article=request.query_params.get("article") or filters.article)\n',
+                "def load(request: Request, filters: Annotated[ProductQuery, Query()],\n"
+                "         article: str = FastApiQuery(...)) -> Product:\n"
+                "    return Product(article=article or filters.article)\n",
                 (("TP004", "^def load"),),
                 module=(
                     "app/metadata.py",
@@ -1554,6 +1840,7 @@ class TypePolicyCliTests(unittest.TestCase):
                 '@router.get("/item")\n'
                 "def load(request: Request) -> Product:\n"
                 "    return Product(article=read_article(request))\n",
+                (("TP004", "^def read_article"),),
             ),
             # Тест-кейс: Чтение query_params во вложенной функции
             # allureid: cdd777ea-a01f-4cac-86f7-e792cd05150c
@@ -1564,6 +1851,18 @@ class TypePolicyCliTests(unittest.TestCase):
                 "    def read_article(request: Request) -> str:\n"
                 '        return request.query_params.get("article", "")\n'
                 "    return Product(article=read_article(request))\n",
+                (("TP004", "    ^def read_article"),),
+            ),
+            # Тест-кейс: Передача типизированных полей модели обычной функции
+            # allureid: ccb64e54-a1c9-4608-a46a-33bcdf90e089
+            HttpCase(
+                "typed_query_helper",
+                "from typing import Annotated\n"
+                "def read_article(article: str) -> Product:\n"
+                "    return Product(article=article)\n"
+                '@router.get("/item")\n'
+                "def load(request: Request, filters: Annotated[ProductQuery, Query()]) -> Product:\n"
+                "    return read_article(filters.article)\n",
             ),
             # Тест-кейс: Одноимённый атрибут у другого параметра
             # allureid: aadb8ea8-c67f-4a6f-b975-80c8c0214b8b
@@ -1758,7 +2057,7 @@ class TypePolicyCliTests(unittest.TestCase):
                 '@router.get("/item")\n'
                 "def load(product: Annotated[Product, Depends(dependency)]) -> Product:\n"
                 "    return product\n",
-                (("TP001", ", ^marker)"),),
+                (("TP004", "^def dependency"), ("TP001", ", ^marker)")),
             ),
             # Тест-кейс: Middleware FastAPI с прежней проверкой сигнатур
             # allureid: f7e1eec8-c401-40c6-8b55-c409a4bb653e
@@ -1773,7 +2072,7 @@ class TypePolicyCliTests(unittest.TestCase):
                 "async def middleware(request: Request, call_next: Any) -> Response | JSONResponse:\n"
                 '    request.query_params.get("article")\n'
                 "    return await call_next(request)\n",
-                (("TP002", "call_next: ^Any"),),
+                (("TP004", "^async def middleware"), ("TP002", "call_next: ^Any")),
             ),
             # Тест-кейс: WebSocket на распознанном APIRouter
             # allureid: 1a412205-24e1-483d-a68d-12a569686b8d
@@ -1796,7 +2095,7 @@ class TypePolicyCliTests(unittest.TestCase):
                 "def helper(request: Request, value: Any, flag) -> Product | Response:\n"
                 '    request.query_params.get("article")\n'
                 '    return Response(content="ok")\n',
-                (("TP002", "value: ^Any"), ("TP001", ", ^flag)")),
+                (("TP004", "^def helper"), ("TP002", "value: ^Any"), ("TP001", ", ^flag)")),
             ),
             # Тест-кейс: Одноимённый декоратор get стороннего объекта
             # allureid: cafabe43-576a-4331-8e18-a43124ec68cf
@@ -1810,6 +2109,7 @@ class TypePolicyCliTests(unittest.TestCase):
                 '@registry.get("/item")\n'
                 "def load(request: Request) -> Product | Response:\n"
                 '    return Response(content=request.query_params.get("article", ""))\n',
+                (("TP004", "^def load"),),
                 module=(
                     "app/registry.py",
                     "class Registry:\n"
@@ -1840,6 +2140,39 @@ class TypePolicyCliTests(unittest.TestCase):
                     result = self.check_policy(HTTP_ROUTES)
                     # Then
                     self.assert_http_audit(result, source, ("TP004", "^def load"))
+
+    # Тест-кейс: Выбор изменённого хелпера с чтением query_params
+    # allureid: f206e09a-bac5-4dc1-aa54-fc6d998f2b4e
+    def test_changed_request_query_helper(self) -> None:
+        """Тест-кейс: Выбор изменённого хелпера с чтением query_params.
+
+        Ожидается TP004 только у изменённой функции в каждом выбранном снимке.
+        """
+        # Given
+        source = (
+            "from datetime import date\n"
+            "from starlette.requests import Request as WebRequest\n"
+            "\n"
+            "def unit_economics_period(request: WebRequest, last_complete_day: date) -> int:\n"
+            "    return 7\n"
+            "\n"
+            "def read_legacy(request: WebRequest) -> str:\n"
+            '    return request.query_params.get("article", "")\n'
+        )
+        self.commit_sample(source, HTTP_ROUTES)
+        changed_source = source.replace(
+            "return 7", 'return int(request.query_params.get("period_days", "7"))'
+        )
+        self.write(HTTP_ROUTES, changed_source)
+        # When
+        before_staging = self.check_policy("--changed-functions", HTTP_ROUTES)
+        worktree = self.check_policy("--changed-functions", "--worktree", HTTP_ROUTES)
+        self.stage_sample(changed_source, HTTP_ROUTES)
+        staged = self.check_policy("--changed-functions", HTTP_ROUTES)
+        # Then
+        self.assert_clean(before_staging, 0)
+        self.assert_http_audit(worktree, changed_source, ("TP004", "^def unit_economics_period"))
+        self.assert_http_audit(staged, changed_source, ("TP004", "^def unit_economics_period"))
 
     def assert_http_route_violations(
         self,

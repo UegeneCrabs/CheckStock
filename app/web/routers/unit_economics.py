@@ -18,16 +18,18 @@ from app.core.export_journal import diagnostic, product_diagnostics
 from app.core.feature_toggles import YANDEX_ECONOMICS_REACT_TOGGLE
 from app.core.logging_config import tagged_logger
 from app.core.stores import STORES
-from app.dto.identity import coerce_user
+from app.dto.identity import User, coerce_user
 from app.dto.unit_economics_1c import (
     UnitEconomics1CCabinetSettingsWebRequest,
     UnitEconomics1CCalculatorVerification,
     UnitEconomics1CPriceChangeRequest,
     UnitEconomics1CProductSettings,
     UnitEconomics1CProductSettingsRequest,
+    UnitEconomicsPageQuery,
+    WbEconomicsPageQuery,
     YandexBuyoutSettingsRequest,
-    YandexEconomicsPageQuery,
 )
+from app.economics.period import UNIT_ECONOMICS_MAX_PERIOD_DAYS, parse_economics_period
 from app.economics.report_cache import reports_cache, user_key
 from app.economics.reporting import _unit_profit_category_rows, _unit_profit_report_totals
 from app.economics.sources import purchase_prices as unit_economics_1c_source
@@ -70,81 +72,41 @@ UNIT_ECONOMICS_COLUMN_GROUPS = (
     "tag",
     "stock",
 )
-UNIT_ECONOMICS_PERIOD_DAYS = (7, 14, 30)
-UNIT_ECONOMICS_MAX_PERIOD_DAYS = 366
 UNIT_PROFIT_MARGIN_SNAPSHOT_MIN_COVERAGE = 0.7
 
 
-def _unit_economics_period(request: Request, last_complete_day: date):
-    try:
-        requested_period_days = int(request.query_params.get("period_days") or 7)
-    except (TypeError, ValueError):
-        requested_period_days = 7
-    period_days = requested_period_days if requested_period_days in UNIT_ECONOMICS_PERIOD_DAYS else 7
-    closed_period_to = last_complete_day
-    closed_period_from = closed_period_to - timedelta(days=period_days - 1)
-    requested_date_from = str(request.query_params.get("date_from") or "").strip()
-    requested_date_to = str(request.query_params.get("date_to") or "").strip()
-    custom_period = bool(requested_date_from or requested_date_to)
-    period_error = None
-    if custom_period:
-        if not requested_date_from or not requested_date_to:
-            period_error = "Укажите обе даты периода"
-        else:
-            try:
-                custom_from = date.fromisoformat(requested_date_from)
-                custom_to = date.fromisoformat(requested_date_to)
-            except ValueError:
-                period_error = "Некорректный формат дат периода"
-            else:
-                custom_days = (custom_to - custom_from).days + 1
-                if custom_from > custom_to:
-                    period_error = "Дата начала периода не может быть позже даты окончания"
-                elif custom_to > last_complete_day:
-                    period_error = "Период может заканчиваться не позднее вчерашнего дня"
-                elif custom_days > UNIT_ECONOMICS_MAX_PERIOD_DAYS:
-                    period_error = f"Период не может превышать {UNIT_ECONOMICS_MAX_PERIOD_DAYS} дней"
-                else:
-                    closed_period_from = custom_from
-                    closed_period_to = custom_to
-                    period_days = custom_days
-    return period_days, closed_period_from, closed_period_to, custom_period, period_error
+type WbEconomicsPageResponse = HTMLResponse | JSONResponse
 
 
-@router.get("/sales/unit-economics-1c", response_class=HTMLResponse)
-async def sales_unit_economics_1c(request: Request):
-    accessible_store_slugs = accessible_stores(request.state.user, "WB")
-    data_request = request.query_params.get("data") == "1"
+@router.get(
+    "/sales/unit-economics-1c",
+    response_class=HTMLResponse,
+    response_model=None,
+    name="sales_unit_economics_1c",
+)
+async def wb_economics_page(
+    user: CurrentUserDependency, query: Annotated[WbEconomicsPageQuery, Query()]
+) -> WbEconomicsPageResponse:
+    return await sales_unit_economics_1c(query, user=user)
+
+
+async def sales_unit_economics_1c(query: WbEconomicsPageQuery, *, user: User) -> WbEconomicsPageResponse:
+    accessible_store_slugs = accessible_stores(user, "WB")
+    data_request = query.data == "1"
     request_today = datetime.now(MOSCOW_TIMEZONE).date()
     last_complete_day = request_today - timedelta(days=1)
-    period_days, closed_period_from, closed_period_to, custom_period, period_error = _unit_economics_period(
-        request, last_complete_day
-    )
-    if period_error and data_request:
-        return JSONResponse({"ok": False, "error": period_error}, status_code=400)
-    if period_error:
-        custom_period = False
-    detail_store = str(request.query_params.get("store") or "").strip().lower() if data_request else ""
-    detail_article = str(request.query_params.get("article") or "").strip() if data_request else ""
+    period = parse_economics_period(last_complete_day, query.period_days, query.date_from, query.date_to)
+    if period.error and data_request:
+        return JSONResponse({"ok": False, "error": period.error}, status_code=400)
+    detail_store = query.store.strip().lower() if data_request else ""
+    detail_article = query.article.strip() if data_request else ""
     if detail_article and detail_store not in accessible_store_slugs:
         return JSONResponse({"ok": False, "error": "Нет доступа к магазину"}, status_code=403)
     store_slugs = (detail_store,) if detail_article else accessible_store_slugs
     include_history = bool(detail_article)
 
-    def load_products():
-        return load_wb_calculator_products(
-            store_slugs,
-            request_today,
-            period_days,
-            closed_period_from,
-            closed_period_to,
-            include_history,
-            detail_store,
-            detail_article,
-        )
-
     if data_request:
-        if request.query_params.get("commissions") == "1":
+        if query.commissions == "1":
             commissions = await run_in_threadpool(db.list_unit_economics_1c_wb_commissions)
             return JSONResponse(
                 {
@@ -158,7 +120,17 @@ async def sales_unit_economics_1c(request: Request):
                     ],
                 }
             )
-        products, price_warnings = await run_in_threadpool(load_products)
+        products, price_warnings = await run_in_threadpool(
+            load_wb_calculator_products,
+            store_slugs,
+            request_today,
+            period.days,
+            period.start,
+            period.end,
+            include_history,
+            detail_store,
+            detail_article,
+        )
         await run_in_threadpool(product_diagnostics, "WB", products)
         for warning in price_warnings:
             diagnostic(
@@ -176,16 +148,16 @@ async def sales_unit_economics_1c(request: Request):
                 "ok": True,
                 "products": [_unit_economics_1c_product_summary(item) for item in products],
                 "warnings": price_warnings,
-                "period_days": period_days,
-                "period_from": closed_period_from.isoformat(),
-                "period_to": closed_period_to.isoformat(),
-                "period_mode": "custom" if custom_period else "preset",
+                "period_days": period.days,
+                "period_from": period.start.isoformat(),
+                "period_to": period.end.isoformat(),
+                "period_mode": period.mode,
                 "last_complete_day": last_complete_day.isoformat(),
             }
         )
 
     unit_config = {
-        "userKey": str(request.state.user["id"]),
+        "userKey": str(user.id),
         "stores": [
             {
                 "slug": slug,
@@ -205,7 +177,7 @@ async def sales_unit_economics_1c(request: Request):
         "maxPeriodDays": UNIT_ECONOMICS_MAX_PERIOD_DAYS,
         "subjectCommissions": [],
         "commissionsEndpoint": "/sales/unit-economics-1c?data=1&commissions=1",
-        "canEdit": is_active_user(request.state.user),
+        "canEdit": is_active_user(user),
     }
     content = fill_template(
         "economics/shared/dashboard.html",
@@ -215,12 +187,14 @@ async def sales_unit_economics_1c(request: Request):
         loading_description="Таблица появится сразу после подготовки расчётов.",
         unit_1c_notice="",
     )
-    return render_page(
-        "CheckStock — Юнит-экономика 1С — Wildberries",
-        "unit_1c_wb",
-        content,
-        request.state.user,
-        content_class="content--unit-1c",
+    return HTMLResponse(
+        render_page(
+            "CheckStock — Юнит-экономика 1С — Wildberries",
+            "unit_1c_wb",
+            content,
+            user,
+            content_class="content--unit-1c",
+        )
     )
 
 
@@ -1547,16 +1521,17 @@ async def sales_unit_economics_1c_yandex(
     request: Request,
     resources: AsyncResourcesDependency,
     current_user: CurrentUserDependency,
-    query: Annotated[YandexEconomicsPageQuery, Query()],
+    query: Annotated[UnitEconomicsPageQuery, Query()],
 ) -> YandexEconomicsPageResponse:
     store_slugs = accessible_stores(request.state.user, unit_economics_yandex.MARKETPLACE)
     today = datetime.now(MOSCOW_TIMEZONE).date()
     last_complete_day = today - timedelta(days=1)
-    period_days, period_start, period_end, custom_period, period_error = _unit_economics_period(
-        request, last_complete_day
-    )
+    period = parse_economics_period(last_complete_day, query.period_days, query.date_from, query.date_to)
+    period_days, period_start, period_end = period.days, period.start, period.end
+    custom_period, period_error = period.mode == "custom", period.error
     period_from, period_to = period_start.isoformat(), period_end.isoformat()
     if query.data == "1":
+        # TODO: удалить JSON-ветку после перевода оставшихся потребителей на API v2.
         if period_error:
             return JSONResponse({"ok": False, "error": period_error}, status_code=400)
         detail_article = query.article.strip()
@@ -1572,15 +1547,16 @@ async def sales_unit_economics_1c_yandex(
             date_from=period_start,
             date_to=period_end,
         )
-        await run_in_threadpool(product_diagnostics, unit_economics_yandex.MARKETPLACE, products)
+        payloads = [product.model_dump(exclude_unset=True) for product in products]
+        await run_in_threadpool(product_diagnostics, unit_economics_yandex.MARKETPLACE, payloads)
         if detail_article:
-            if not products:
+            if not payloads:
                 return JSONResponse({"ok": False, "error": "Товар не найден"}, status_code=404)
-            return JSONResponse({"ok": True, "product": products[0]})
+            return JSONResponse({"ok": True, "product": payloads[0]})
         return JSONResponse(
             {
                 "ok": True,
-                "products": products,
+                "products": payloads,
                 "period_days": period_days,
                 "period_from": period_from,
                 "period_to": period_to,

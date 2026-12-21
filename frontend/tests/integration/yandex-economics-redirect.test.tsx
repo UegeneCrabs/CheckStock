@@ -1,8 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { StrictMode } from 'react'
 import { Link, MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import App from '../../src/App'
 import { useSession } from '../../src/auth/session'
+import { a, aName, b, bName, calculated, calculationPath, network, products, stock } from '../fixtures/yandex-economics'
 
 const page = '/sales/unit-economics-1c/yandex-market'
 const query = '?period_days=14&date_from=2026-10-01&date_to=2026-10-03&tag=a%2Bb&tag=&tag=c'
@@ -10,6 +12,7 @@ const hash = '#details'
 const target = page + query + hash
 const legacy = 'https://legacy.example.test'
 const legacyTarget = legacy + page + query + '&ui=legacy' + hash
+const dataApi = '/static/checkstock-ui/api/v2' + page
 const personalApi = '/static/checkstock-ui/api/ui/feature-toggles'
 const flag = 'redirect_yandex_economics_to_react'
 const heading = { name: 'Яндекс Маркет', exact: true }
@@ -38,10 +41,12 @@ function flagResponse(enabled: boolean, key = flag) {
   return Response.json({ toggles: [{ key, enabled }] })
 }
 
-function stubNetwork(session: () => Response | Promise<Response>, flags: () => Response | Promise<Response>) {
+function stubNetwork(session: () => Response | Promise<Response>, flags: () => Response | Promise<Response>, data?: (path: string) => Promise<Response>) {
   const fetchMock = vi.fn(async (path: string) => {
     if (path === '/api/auth/session') return session()
     if (path === personalApi) return flags()
+    if (path.startsWith(dataApi) && data) return data(path)
+    if (path === '/static/checkstock-ui/api/ui/context') return Response.json({ stores: [] })
     throw new Error('Unexpected request ' + path)
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -88,14 +93,22 @@ afterEach(() => {
 })
 
 // allureid: fca777c8-a5f2-4fae-b700-959461028e12
-it('показывает демонстрационную таблицу ЯМ после подтверждения сессии и включённого флага', async () => {
+it('запрашивает три коллекции параллельно после сессии и флага', async () => {
   // Given
   const session = pendingResponse()
   const flags = pendingResponse()
-  const requests = stubNetwork(() => session.response, () => flags.response)
+  const catalog = pendingResponse()
+  const stock = pendingResponse()
+  const calculations = pendingResponse()
+  const data = new Map([
+    [dataApi, catalog.response], [dataApi + '/stock', stock.response],
+    [dataApi + '/calculations', calculations.response],
+  ])
+  const requests = stubNetwork(() => session.response, () => flags.response,
+    path => data.get(path.split('?')[0])!)
 
   // When
-  open()
+  render(<StrictMode><MemoryRouter initialEntries={[target]}><App /><NavigationProbe /></MemoryRouter></StrictMode>)
 
   // Then
   expectWaiting()
@@ -112,9 +125,17 @@ it('показывает демонстрационную таблицу ЯМ п
   await flags.finish(flagResponse(true))
 
   // Then
-  expect(await screen.findByRole('table')).toBeTruthy()
+  await waitFor(() => expect(requests.mock.calls.map(([path]) => path.split('?')[0])
+    .filter(path => path.startsWith(dataApi)).sort()).toEqual([...data.keys()].sort()))
+  expect(screen.queryByText('Итого · 1')).toBeNull()
+  await catalog.finish(Response.json({ ok: true, products: [{ article: 'REAL-SKU', store_slug: 'alpha', name: 'Фонарь' }] }))
+  await stock.finish(Response.json({ ok: true, stock: [{ article: 'REAL-SKU', store_slug: 'alpha', sellable: 0 }] }))
+  expect(screen.queryByText('REAL-SKU')).toBeNull()
+  await calculations.finish(Response.json({ ok: true, calculations: [{ article: 'REAL-SKU', store_slug: 'alpha' }],
+    period_days: 3, period_mode: 'custom', period_from: '2026-10-01', period_to: '2026-10-03' }))
+  expect(await screen.findByText('REAL-SKU')).toBeTruthy()
   expect(screen.getByRole('searchbox', { name: 'Поиск по всем столбцам таблицы' })).toBeTruthy()
-  expect(screen.getByText('Итого · 3')).toBeTruthy()
+  expect(screen.getByText('Итого · 1')).toBeTruthy()
   expect(screen.getByRole('navigation', { name: 'Страницы' })).toBeTruthy()
   expect(screen.queryByText(placeholder)).toBeNull()
   expect(document.title).toBe('CheckStock — Юнит-экономика 1С — Яндекс Маркет')
@@ -202,4 +223,67 @@ it('оставляет соседний отчёт ЯМ в React при выкл
   expect(await screen.findByRole('heading', { name: 'ЯМ · Юниточная прибыль' })).toBeTruthy()
   expect(screen.getByLabelText('Текущий адрес').textContent).toBe(report)
   expect(replace).not.toHaveBeenCalled()
+})
+
+// allureid: 34b8ce44-2c78-4dc4-aea6-9976c4749e05
+it('после 401 перепроверяет сессию и возвращает исходный адрес после входа', async () => {
+  // Given
+  let expired = false
+  let signedInAgain = false
+  const requests = network((url, options) => {
+    if (url.pathname === '/api/auth/login' && options?.method === 'POST') {
+      signedInAgain = true
+      return profile(2)
+    }
+    if (url.pathname === '/api/auth/session') {
+      return expired && !signedInAgain ? new Response(null, { status: 401 }) : profile(2)
+    }
+    if (url.pathname === personalApi) return flagResponse(true)
+    if (url.pathname === calculationPath && !signedInAgain) {
+      expired = true
+      return Response.json({ ok: false, error: 'Требуется вход' }, { status: 401 })
+    }
+  })
+
+  // When
+  open()
+  await screen.findByRole('heading', { name: 'Вход в РАКЕТУ' })
+  expect(screen.getByLabelText('Текущий адрес').textContent).toBe('/login')
+  fireEvent.change(screen.getByLabelText('Логин'), { target: { value: 'account' } })
+  fireEvent.change(screen.getByLabelText('Пароль'), { target: { value: 'password' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Войти' }))
+
+  // Then
+  expect(await screen.findByText(aName)).toBeTruthy()
+  expect(screen.getByLabelText('Текущий адрес').textContent).toBe(target)
+  expect(requests.mock.calls.filter(([path]) => path === '/api/auth/session').length).toBeGreaterThanOrEqual(2)
+  expect(requests.mock.calls.filter(([path]) => path === '/api/auth/login')).toHaveLength(1)
+})
+
+// allureid: e79d8fe6-4b10-4704-bfb1-ff5f89a16ff6
+it('изолирует каталог, расчёт и поздние ответы предыдущего аккаунта', async () => {
+  // Given
+  let userId = 2
+  const stale = pendingResponse()
+  const requests = network(url => {
+    if (url.pathname === '/api/auth/session') return profile(userId)
+    if (url.pathname === personalApi) return flagResponse(true)
+    if (url.pathname === calculationPath) return userId === 2 ? stale.response : calculated([b], url.searchParams)
+    if (userId === 3 && url.pathname === dataApi) return Response.json({ ok: true, products: products.filter(row => row.store_slug === 't') })
+    if (userId === 3 && url.pathname === dataApi + '/stock') return Response.json({ ok: true, stock: stock.filter(row => row.store_slug === 't') })
+  })
+  open()
+  await waitFor(() => expect(requests.mock.calls.some(([path]) => path.startsWith(calculationPath))).toBe(true))
+
+  // When
+  userId = 3
+  await act(async () => window.dispatchEvent(new Event('focus')))
+  expect(await screen.findByText(bName)).toBeTruthy()
+  await stale.finish(calculated([a]))
+
+  // Then
+  expect(screen.getByText(bName)).toBeTruthy()
+  expect(screen.queryByText(aName)).toBeNull()
+  expect(screen.getByText('Итого · 1')).toBeTruthy()
+  expect(requests.mock.calls.find(([path]) => path.startsWith(calculationPath))?.[1]?.signal?.aborted).toBe(true)
 })

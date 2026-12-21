@@ -108,7 +108,7 @@
 - [Нулевые и неизвестные остатки Ozon в экономике](f05-economics-completeness.md#ozon)
 - [Приостановка товаров Ozon с нулевым остатком](f05-economics-completeness.md#приостановка-товаров-ozon-с-нулевым-остатком)
 - [Дневные снимки экономики WB, Ozon и ЯМ](daily-economics-calendar.md)
-- [Юнит-экономика Яндекс Маркета](unit-economics-yandex.md)
+- [Юнит-экономика Яндекс Маркета](unit-economics-yandex.md) и [API v2 таблицы и карточки](unit-economics-yandex.md#api-v2-таблицы-и-карточки)
 - [Общие комментарии в юнит-экономике WB, Яндекс Маркета и Ozon](unit-economics-comments.md)
 - [Настройки калькулятора Яндекс Маркета](yandex-calculator-settings.md)
 - [Категории и комиссии Яндекс Маркета](yandex-category-commissions.md)

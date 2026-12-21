@@ -1,4 +1,5 @@
 import argparse
+import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -13,13 +14,43 @@ from sqlalchemy import insert
 
 from app.config import settings
 from app.dto.identity import CreateUserCommand, PasswordHashRequest, UserActiveChange
+from app.dto.inbound_supplies import InboundItem, InboundSupply
 from app.dto.stores import Store
 from app.infrastructure.async_database import AsyncDatabase, table_for
 from app.infrastructure.async_resources import AsyncResources
 from app.infrastructure.database import database_for_path
-from app.infrastructure.orm import MarketplaceStockRecord, OrmBase, StockItemRecord
-from app.repositories import core
+from app.infrastructure.orm import (
+    InboundSupplySnapshotRecord,
+    MarketplaceStockRecord,
+    OrmBase,
+    StockItemRecord,
+    UnitEconomicsYandexSourceValueRecord,
+    YandexStorefrontPriceRecord,
+)
+from app.repositories import core, unit_economics_yandex
 from app.repositories import schema as schema
+
+
+def seed_yandex_economics() -> None:
+    store, article = "rimili", "ym-e2e-sku"
+    now = datetime.now(UTC).isoformat()
+    sold_day, zero_day = "2026-10-01", "2026-10-02"
+    unit_economics_yandex.save_daily(
+        store,
+        "orders",
+        [{"article": article, "day": sold_day, "orders_count": 2, "orders_amount": 1800}],
+        sold_day,
+        sold_day,
+        now,
+    )
+    unit_economics_yandex.save_daily(store, "orders", [], zero_day, zero_day, now)
+    unit_economics_yandex.save_advertising_day(
+        store,
+        [{"article": article, "day": sold_day, "spend": 24, "impressions": 50, "clicks": 3}],
+        sold_day,
+        now,
+    )
+    unit_economics_yandex.save_advertising_day(store, [], zero_day, now)
 
 
 def main() -> None:
@@ -72,6 +103,62 @@ def main() -> None:
             connection.execute(
                 insert(table_for(MarketplaceStockRecord)).values(**sku, scheme="fbo", quantity=5)
             )
+            connection.execute(
+                insert(table_for(UnitEconomicsYandexSourceValueRecord)).values(
+                    store_slug=sku["store_slug"],
+                    article=sku["article"],
+                    purchase_price=120,
+                    fulfillment_cost=25,
+                    goal_day=0,
+                    source_sheet_id=1,
+                    source_sheet_title="Тест ЯМ",
+                    source_row=1,
+                    synced_at=datetime.now(UTC).isoformat(),
+                )
+            )
+            connection.execute(
+                insert(table_for(YandexStorefrontPriceRecord)).values(
+                    store_slug=sku["store_slug"],
+                    article=sku["article"],
+                    seller_price=1000,
+                    buyer_price=850,
+                    spp_percent=10,
+                    status="ok",
+                    target_json="{}",
+                    checked_at="2026-10-01T09:00:00Z",
+                    price_checked_at="2026-10-01T09:00:00Z",
+                )
+            )
+            supplies = (
+                InboundSupply(
+                    key="e2e-1",
+                    supply_id="e2e-1",
+                    status="VALIDATED",
+                    status_label="Согласовано",
+                    stage="planned",
+                    items=(InboundItem(article=sku["article"], quantity=5),),
+                ),
+                InboundSupply(
+                    key="e2e-2",
+                    supply_id="e2e-2",
+                    status="VALIDATED",
+                    status_label="Согласовано",
+                    stage="planned",
+                    unavailable=True,
+                    items=(InboundItem(article=sku["article"], quantity=3),),
+                ),
+            )
+            connection.execute(
+                insert(table_for(InboundSupplySnapshotRecord)).values(
+                    store_slug=sku["store_slug"],
+                    marketplace=sku["marketplace"],
+                    status="partial",
+                    last_success=datetime.now(UTC).isoformat(),
+                    payload_json=json.dumps(
+                        [item.model_dump(mode="json", exclude_computed_fields=True) for item in supplies]
+                    ),
+                )
+            )
         app_container = assembly.ApplicationContainer(lambda: path)
         password_hash = app_container.passwords.hash(
             PasswordHashRequest.model_validate({"password": "feature-test-password"})
@@ -119,6 +206,7 @@ def main() -> None:
                     clear=True,
                 ),
             ):
+                seed_yandex_economics()
                 uvicorn.run(app, host="127.0.0.1", port=options.port)
         finally:
             database.dispose()

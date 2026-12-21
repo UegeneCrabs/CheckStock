@@ -38,29 +38,14 @@
     left: 0;
 }
 
-.yandex-economics .ue1c-product-name:disabled {
-    cursor: default;
-    color: var(--ue-text);
-    text-decoration: none;
-}
-
 .yandex-economics .ue1c-drawer {
     top: var(--app-header-height);
     z-index: 190;
     height: calc(100dvh - var(--app-header-height));
 }
 
-.yandex-economics .ue1c-modal-backdrop {
-    z-index: 200;
-}
-
 .yandex-economics .ue1c-drawer-meta span {
     display: inline-block;
-}
-
-.yandex-economics .ue1c-chart-daily-sales {
-    --ue1c-chart-days: 3;
-    text-align: center;
 }
 
 .yandex-economics .ue1c-close:focus-visible {
@@ -93,4 +78,24 @@
         left: 0;
         width: min(270px, calc(100vw - 20px));
     }
+}
+
+.yandex-economics .ue1c-chart-line.is-orders,
+.yandex-economics .ue1c-chart-point.is-orders {
+    stroke: #358bea;
+}
+
+.yandex-economics .ue1c-chart-line.is-buyouts,
+.yandex-economics .ue1c-chart-point.is-buyouts {
+    stroke: #8b5ec7;
+}
+
+.yandex-economics .ue1c-chart-point {
+    stroke: currentColor;
+    fill: var(--ue-text);
+    stroke-width: 2;
+}
+
+.yandex-economics .ue1c-chart-point:focus-visible {
+    outline: 2px solid currentColor;
 }

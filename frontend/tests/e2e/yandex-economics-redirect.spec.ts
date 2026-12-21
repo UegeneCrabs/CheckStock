@@ -3,6 +3,9 @@ import type { Browser, Locator, Page, Response } from '@playwright/test'
 import { assignToggle, legacy, login, personalApi, saveAssignments, startSession, stock, yandexFlag } from './redirect-fixtures'
 
 const economics = '/sales/unit-economics-1c/yandex-market'
+const api = '/static/checkstock-ui/api/v2' + economics
+const sku = 'ym-e2e-sku'
+const item = 'Тестовый товар ЯМ'
 const query = '?period_days=14&date_from=2026-10-01&date_to=2026-10-03&tag=a%2Bb&tag=&tag=c'
 const hash = '#details'
 const adminPath = '/admin/feature-toggles'
@@ -37,8 +40,8 @@ async function openEconomicsMenu(page: Page) {
 
 async function expectReact(page: Page, target: string) {
   await expect(page).toHaveURL(target)
-  await expect(page.getByRole('table').getByText('DEMO-YM-01', { exact: true })).toBeVisible()
-  await expect(page.getByText('Итого · 3', { exact: true })).toBeVisible()
+  await expect(page.getByRole('table').getByText(sku, { exact: true })).toBeVisible()
+  await expect(page.getByText('Итого · 1', { exact: true })).toBeVisible()
   await expect(page.getByRole('navigation', { name: 'Страницы', exact: true })).toBeVisible()
   await expect(page.getByText(placeholder, { exact: true })).toHaveCount(0)
 }
@@ -180,9 +183,9 @@ test('прямой переход FastAPI сохраняет период, query
   await page.reload()
   await expectReact(page, ui + target)
   expect(await page.getByRole('table').getByRole('row').allTextContents()).toEqual(rows)
-  await page.goto(ui + economics)
-  await expectReact(page, ui + economics)
-  expect(await page.getByRole('table').getByRole('row').allTextContents()).toEqual(rows)
+  await expect(page.getByRole('combobox', { name: 'Период экономики' })).toHaveValue('custom')
+  await expectCustomPeriod(page)
+  await expect(page.getByRole('columnheader', { name: 'Экономика 2026-10-01 — 2026-10-03' })).toBeVisible()
 })
 
 // allureid: 7baff9be-fd79-4f1a-974c-e1d3a4282c8e
@@ -197,10 +200,17 @@ test('меню React открывает таблицу ЯМ для A с одно
 
   // Then
   await expectReact(page, ui + economics)
+  const response = page.waitForResponse(value => {
+    const url = new URL(value.url())
+    return url.pathname === api + '/calculations' && url.searchParams.get('article') === sku
+  })
+  await page.getByRole('button', { name: item }).click()
+  expect((await response).status()).toBe(200)
+  await expect(page.getByRole('heading', { name: 'Расчёт чистой прибыли' })).toBeVisible()
 })
 
 // allureid: c186807a-1c05-4034-9826-a1faa3d28623
-test('осмотр вёрстки ЯМ не запрашивает предметные данные и не сохраняет настройки', async ({ browser, baseURL, page }) => {
+test('таблица и карточка ЯМ используют проксированные GET без записи', async ({ browser, baseURL, page }) => {
   // Given
   const ui = baseURL!
   const target = ui + economics + query + hash
@@ -220,39 +230,30 @@ test('осмотр вёрстки ЯМ не запрашивает предме�
   await page.goto(target)
   await expectReact(page, target)
   const table = page.getByRole('table')
-  const initialRows = await table.getByRole('row').allTextContents()
-  const period = page.getByRole('combobox', { name: 'Период экономики' })
-  const columns = page.getByRole('button', { name: 'Колонки' })
-  await period.selectOption('custom')
-  await page.getByLabel('Начало периода', { exact: true }).fill('01.10.2026')
-  await page.getByLabel('Конец периода', { exact: true }).fill('03.10.2026')
-  await columns.click()
+  await page.getByRole('combobox', { name: 'Период экономики' }).selectOption('30')
+  await expect(page.getByRole('columnheader', { name: 'Экономика за 30 дней' })).toBeVisible()
   await expect(table.getByRole('textbox', { name: /комментарий/i }).first()).toBeDisabled()
-  await table.getByRole('button', { name: /Демонстрационный товар ЯМ с длинным названием/ }).click()
+  await table.getByRole('button', { name: item }).click()
   await expect(page.getByRole('button', { name: /сохранить цену/i })).toBeDisabled()
   await page.getByRole('tab', { name: 'Параметры 1С' }).click()
   await expect(page.getByText('Параметры расчёта')).toBeVisible()
-  await page.getByRole('tab', { name: 'Экономика', exact: true }).click()
   await page.keyboard.press('Escape')
 
   // Then
-  await expect(page).toHaveURL(target)
-  expect(await table.getByRole('row').allTextContents()).toEqual(initialRows)
-  await page.reload()
-  await expectReact(page, target)
-  await expect(period).toHaveValue('7')
-  await expect(columns).toHaveAttribute('aria-expanded', 'false')
-  await expect(page.getByRole('tab', { name: 'Экономика', exact: true })).toHaveCount(0)
-  expect(await table.getByRole('row').allTextContents()).toEqual(initialRows)
+  await expect(page).toHaveURL(ui + economics + '?period_days=30&tag=a%2Bb&tag=&tag=c' + hash)
   expect(await readStorage()).toEqual(storage)
+  const subject = requests.filter(({ url }) => url.pathname.startsWith(api))
+  expect(subject.map(({ url, method }) => [method, url.pathname])).toEqual([
+    ['GET', api], ['GET', api + '/stock'], ['GET', api + '/calculations'],
+    ['GET', api + '/calculations'], ['GET', api + '/calculations'],
+  ])
+  expect(subject.at(-1)?.url.searchParams.get('article')).toBe(sku)
+  expect(subject.at(-1)?.url.searchParams.get('store')).toBe('rimili')
+  expect(subject.at(-1)?.url.searchParams.get('period_days')).toBe('30')
+  const reads = ['/api/auth/session', personalApi, '/static/checkstock-ui/api/ui/context', api, api + '/stock', api + '/calculations']
   for (const { method, url, type } of requests) {
     expect(method, url.href).toBe('GET')
-    if (type === 'document') expect(url.href).toBe(target.split('#')[0])
-    else if (type === 'fetch' || type === 'xhr') {
-      expect(['/api/auth/session', personalApi], url.href).toContain(url.pathname)
-    } else {
-      expect(url.pathname).not.toMatch(/\/(?:api\/|sales\/unit-economics-1c\/)/)
-    }
+    if (type === 'fetch' || type === 'xhr') expect(reads, url.href).toContain(url.pathname)
   }
 })
 
@@ -316,6 +317,7 @@ test('после входа A в React восстанавливается адр
   // Then
   await expectPersonalFlag(await personal, true)
   await expectReact(page, ui + target)
+  await expectCustomPeriod(page)
 })
 
 // allureid: 1d7a15d5-3608-43f9-9279-5080455911ed

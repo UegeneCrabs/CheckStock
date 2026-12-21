@@ -7,12 +7,19 @@ from app.core.constants import WB_ANALYZER
 from app.dto.common import DtoModel
 
 
-class YandexEconomicsPageQuery(DtoModel):
+class UnitEconomicsPageQuery(DtoModel):
     model_config = ConfigDict(extra="ignore", str_strip_whitespace=False)
 
     data: str = ""
     store: str = ""
     article: str = ""
+    period_days: str | None = None
+    date_from: str | None = None
+    date_to: str | None = None
+
+
+class WbEconomicsPageQuery(UnitEconomicsPageQuery):
+    commissions: str = ""
 
 
 TargetRoiCode = Literal["A", "B", "C", "D", "F", "NEW", "U"]

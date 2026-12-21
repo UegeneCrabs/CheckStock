@@ -1,0 +1,84 @@
+@startuml
+title Юнит-экономика Яндекс Маркета
+caption GET /sales/unit-economics-1c/yandex-market?data=1&period_days=7
+
+left to right direction
+skinparam defaultFontName "Segoe UI"
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam ArrowColor #456074
+skinparam rectangleBackgroundColor #FFFFFF
+skinparam rectangleBorderColor #768897
+
+package "Каталог" as catalog #EAF2FA {
+  rectangle "stock_items\nТовар: артикул, название, SKU, фото" as items
+  rectangle "catalog_barcodes\nДополнительные штрихкоды" as barcodes
+  rectangle "catalog_article_aliases\nПрежние артикулы" as aliases
+
+  barcodes --> items : stock_item_id → id
+  aliases ..> items : target_article → article\nв том же магазине и на той же площадке
+}
+
+package "Остатки и поставки" as inventory #EAF5EF {
+  rectangle "mp_stock\nФизический остаток FBS и FBY" as mp_stock
+  rectangle "mp_warehouse_stock\nДоступно к продаже по складам" as warehouse_stock
+  rectangle "ff_stock\nОстаток на складах фулфилмента" as ff_stock
+  rectangle "inbound_supply_snapshots\nПоставки в пути\nУвязка по артикулу, SKU или штрихкоду" as inbound
+
+  warehouse_stock ..> mp_stock : сверка остатка\nпо товару и схеме
+}
+
+package "Заказы, реклама и выкуп" as activity #FFF5E5 {
+  rectangle "unit_economics_yandex_daily_metrics\nЗаказы, отмены и реклама по дням" as metrics
+  rectangle "unit_economics_yandex_loaded_days\nПризнак полной загрузки дня" as loaded_days
+  rectangle "sales_order_lines\nСтроки заказов для восполнения пробелов" as orders
+  rectangle "sales_sync_state\nГлубина успешной загрузки заказов" as sales_sync
+  rectangle "unit_economics_yandex_snapshots\nРейтинг, выкуп и резервные снимки\nАрхив исключает товары из каталога" as snapshots
+  rectangle "unit_economics_1c_cabinet_settings\nПериод и процент выкупа по умолчанию" as buyout
+
+  loaded_days ..> metrics : магазин + источник + день
+  sales_sync ..> orders : покрытие по магазину и площадке
+  orders ..> metrics : резерв по артикулу и дню
+  snapshots ..> metrics : резерв заказов и рекламы
+  buyout ..> snapshots : период снимка выкупа
+}
+
+package "Цены и расчёт экономики" as economics #F2EEFA {
+  rectangle "yandex_storefront_prices\nЦены продавца, покупателя и Пэй" as prices
+  rectangle "unit_economics_yandex_source_values\nЗакупка, ФФ, цели и теги из 1С" as source_values
+  rectangle "unit_economics_yandex_product_statuses\nПризнак новинки" as statuses
+  rectangle "yandex_economics_sources\nТарифы, категории и сохранённые параметры" as sources
+  rectangle "yandex_economics_settings\nНастройки кабинета и товара" as settings
+  rectangle "yandex_economics_daily\nДневные снимки маржи и ROI ЯМ" as market_daily
+  rectangle "economics_daily\nДневная запись с уточнёнными параметрами" as daily
+
+  daily ..> market_daily : приоритет для текущего дня\nмагазин + артикул + день
+  settings ..> sources : параметры объединяются при расчёте
+}
+
+package "Авторизация" as authorization #F0F2F4 {
+  rectangle "sessions\nСессия и срок действия" as sessions
+  rectangle "users\nПользователь и статус учётной записи" as users
+
+  sessions --> users : user_id → id
+}
+
+rectangle "Ответ API: products[]\nСопоставление по магазину и артикулу\nПлощадка в общих таблицах — YANDEX MARKET" as result #EAF2FA
+
+items -[hidden]right-> result
+mp_stock -[hidden]right-> result
+metrics -[hidden]right-> result
+sources -[hidden]right-> result
+users -[hidden]right-> result
+
+catalog ..> result : карточка товара
+inventory ..> result : остатки и поставки
+activity ..> result : оборот, реклама и выкуп
+economics ..> result : цены, новизна, маржа и ROI
+authorization ..> result : доступ к запросу
+
+legend bottom
+  Сплошная стрелка — внешний ключ.
+  Пунктирная стрелка — сопоставление или использование данных в коде.
+endlegend
+@enduml

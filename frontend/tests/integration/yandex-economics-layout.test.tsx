@@ -1,198 +1,164 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
-import YandexEconomics from '../../src/yandex-economics/YandexEconomics'
-
-const name = 'Демонстрационный товар ЯМ с длинным названием для проверки переноса текста в закреплённой ячейке'
-const loading = 'Загружаем данные Яндекс Маркета…'
-const empty = 'Ничего не найдено. Измените поиск или фильтр.'
-const error = 'Не удалось загрузить данные Яндекс Маркета'
-const start = 'Начало периода'
-const end = 'Конец периода'
+import { aName, article, bName, base, calculated, calculations, calculationPath, cell, inboundName, missingName, network, open, pending } from '../fixtures/yandex-economics'
 
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
 })
 
-function row(text: string) {
-  return within(screen.getByRole('row', { name: new RegExp(text) }))
-}
-
 // allureid: ad8ed480-803e-46d7-a0bb-712dcd76dc7e
-it('различает новинку, отрицательную маржу, ноль, пропуск и частичное значение', () => {
-  // Given, When
-  render(<YandexEconomics />)
+it('объединяет строки по полному ключу и различает ноль, пропуск и частичное значение', async () => {
+  // Given
+  const waiting = pending()
+  network(url => url.pathname === calculationPath ? waiting.response : undefined)
+
+  // When
+  open()
 
   // Then
-  const table = within(screen.getByRole('table'))
-  for (const group of [
-    'Товар', 'Новинка', 'Комментарии', 'Текущая экономика', 'Экономика за 7 дней', 'Реклама за 7 дней', 'Тег', 'Остатки',
-  ]) {
-    expect(table.getByRole('columnheader', { name: group, exact: true })).toBeTruthy()
-  }
-  const columns = table.getByRole('row', { name: /Доставлено, шт\./ })
-  const subheaders = within(columns).getAllByRole('columnheader')
-  const stockIndex = (label: string) => subheaders.indexOf(within(columns).getByRole('columnheader', { name: label })) + 3
-  const getStock = (sku: string, label: string) =>
-    (screen.getByRole('row', { name: new RegExp(sku) }) as HTMLTableRowElement).cells[stockIndex(label)]?.textContent
-  expect(row('DEMO-YM-01').getByText(name)).toBeTruthy()
-  expect(row('DEMO-YM-01').getByText('Новинка')).toBeTruthy()
-  expect(row('DEMO-YM-01').getByRole('cell', { name: /[-−]125[,.]50\s*₽/ })).toBeTruthy()
-  expect(getStock('DEMO-YM-02', 'Доступно к продаже')).toBe('0')
-  expect(getStock('DEMO-YM-03', 'Доступно к продаже')).toBe('—')
-  expect(getStock('DEMO-YM-03', 'В пути на склады FBO')).toBe('≥ 5')
-  expect(getStock('Итого · 3', 'В пути на склады FBO')).toBe('≥ 5')
-  expect(table.getAllByRole('row', { name: /DEMO-YM-/ })).toHaveLength(3)
+  expect(screen.getByRole('status').textContent).toContain('Загружаем данные Яндекс Маркета…')
+  expect(screen.queryByText(aName)).toBeNull()
+  await waiting.finish(calculated(calculations))
+  expect(await screen.findByText(aName)).toBeTruthy()
+  const row = within(screen.getByRole('row', { name: /Маяк/ }))
+  expect(row.getByText('Новинка')).toBeTruthy()
+  expect(row.getByText(/870,00\s₽/)).toBeTruthy()
+  expect(row.getByRole('cell', { name: /-125[,.]50\s*₽/ })).toBeTruthy()
+  expect(cell(bName, 'Доступно к продаже')).toBe('0')
+  expect(cell(inboundName, 'Доступно к продаже')).toBe('—')
+  expect(cell(inboundName, 'В пути на склады FBO')).toBe('≥ 5')
+  expect(cell('Итого · 3', 'В пути на склады FBO')).toBe('≥ 5')
+  expect(screen.queryByText(missingName)).toBeNull()
   expect(within(screen.getByRole('combobox', { name: 'Магазин' })).getAllByRole('option').map(o => o.textContent))
-    .toEqual(['Все магазины', 'Демонстрационный кабинет ЯМ А', 'Демонстрационный кабинет ЯМ Б'])
-  expect(screen.getByRole('navigation', { name: 'Страницы' })).toBeTruthy()
-  expect(screen.queryByRole('tablist')).toBeNull()
+    .toEqual(['Все магазины', 'Кабинет S', 'Кабинет T', 'Пустой кабинет U'])
 })
 
 // allureid: 25c2c8c0-8db8-41d7-b7b0-80eb0138f543
 it('раскрывает диапазон дат и настройки колонок', async () => {
   // Given
+  network()
   const user = userEvent.setup()
-  render(<YandexEconomics />)
+  open()
   const period = screen.getByRole('combobox', { name: 'Период экономики' })
   const columns = screen.getByRole('button', { name: 'Колонки' })
 
   // When
   await user.selectOptions(period, 'custom')
-  fireEvent.change(screen.getByLabelText(start), { target: { value: '01.10.2026' } })
-  fireEvent.change(screen.getByLabelText(end), { target: { value: '03.10.2026' } })
+  fireEvent.change(screen.getByLabelText('Начало периода'), { target: { value: '01.10.2026' } })
+  fireEvent.change(screen.getByLabelText('Конец периода'), { target: { value: '03.10.2026' } })
   await user.click(columns)
 
   // Then
-  expect(screen.getByLabelText(start)).toHaveProperty('value', '01.10.2026')
-  expect(screen.getByLabelText(end)).toHaveProperty('value', '03.10.2026')
-  expect(screen.getByText('Порядок и видимость')).toBeTruthy()
-  expect(screen.getByRole('checkbox', { name: 'Остатки' })).toBeTruthy()
-
-  // When
+  expect(screen.getByLabelText('Начало периода')).toHaveProperty('value', '01.10.2026')
+  expect(screen.getByLabelText('Конец периода')).toHaveProperty('value', '03.10.2026')
+  expect(screen.getByRole('checkbox', { name: 'Остатки' })).toHaveProperty('disabled', true)
   await user.selectOptions(period, '7')
   columns.focus()
   await user.keyboard('{Enter}')
-
-  // Then
-  expect(screen.queryByRole('textbox', { name: start })).toBeNull()
-  expect(screen.queryByRole('region', { name: 'Порядок и видимость' })).toBeNull()
+  expect(screen.queryByRole('textbox', { name: 'Начало периода' })).toBeNull()
   expect(columns.getAttribute('aria-expanded')).toBe('false')
-  await user.keyboard(' ')
-  expect(columns.getAttribute('aria-expanded')).toBe('true')
 })
 
 // allureid: b263cb2e-e8c8-431f-8553-8aa4b6652bf0
-it('открывает карточку, переключает вкладки и возвращает фокус после Escape', async () => {
+it('открывает любой товар по составному ключу и возвращает фокус после Escape', async () => {
   // Given
+  const requests = network()
   const user = userEvent.setup()
-  render(<YandexEconomics />)
-  const open = screen.getByRole('button', { name })
+  open()
+  const first = await screen.findByRole('button', { name: aName })
 
   // When
-  await user.click(open)
-
-  // Then
-  expect(screen.getByRole('heading', { name })).toBeTruthy()
-  expect(screen.getByText('Расчёт чистой прибыли')).toBeTruthy()
-  expect(within(screen.getByRole('combobox', { name: 'Модель работы' })).getAllByRole('option').map(o => o.textContent))
-    .toEqual(['FBY', 'FBS'])
-  expect(screen.getByRole('img', { name: /Динамика/ })).toBeTruthy()
-  expect(screen.getByText('Общий ДРР')).toBeTruthy()
-  expect(screen.getByText('История по дням')).toBeTruthy()
-
-  // When
-  await user.click(screen.getByRole('tab', { name: 'Параметры 1С' }))
-
-  // Then
-  expect(screen.getByText('Параметры расчёта')).toBeTruthy()
-  expect(screen.getByRole('tab', { selected: true, name: 'Параметры 1С' })).toBeTruthy()
-  await user.click(screen.getByRole('button', { name: 'Закрыть', exact: true }))
-  expect(document.activeElement).toBe(open)
-
-  // When
+  first.focus()
   await user.keyboard('{Enter}')
+
+  // Then
+  expect(await screen.findByRole('heading', { name: 'Расчёт чистой прибыли' })).toBeTruthy()
+  const addressed = new URL(requests.mock.calls.at(-1)![0], 'https://ui.example.test')
+  expect(addressed.searchParams.get('article')).toBe(article)
+  expect(addressed.searchParams.get('store')).toBe('s')
+  expect(addressed.searchParams.get('period_days')).toBe('7')
   screen.getByRole('tab', { name: 'Экономика' }).focus()
   await user.keyboard('{ArrowRight}')
-
-  // Then
-  expect(screen.getByRole('tab', { selected: true, name: 'Параметры 1С' })).toBe(document.activeElement)
-  await user.keyboard('{ArrowLeft}')
-  expect(screen.getByRole('tab', { selected: true, name: 'Экономика' })).toBe(document.activeElement)
+  expect(screen.getByRole('tab', { name: 'Параметры 1С', selected: true })).toBe(document.activeElement)
+  expect(screen.getByText('Параметры расчёта')).toBeTruthy()
   await user.keyboard('{Escape}')
   expect(screen.queryByRole('tablist')).toBeNull()
-  expect(document.activeElement).toBe(open)
-  await user.keyboard('{Enter}')
-  expect(screen.getByRole('tab', { selected: true, name: 'Экономика' })).toBeTruthy()
+  expect(document.activeElement).toBe(first)
+  const other = screen.getByRole('button', { name: inboundName })
+  await user.click(other)
+  expect(await screen.findByRole('heading', { name: inboundName })).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: 'Закрыть', exact: true }))
+  expect(document.activeElement).toBe(other)
 })
 
 // allureid: f4bb8e23-047c-49f5-90d9-4b8671ac8290
-it('показывает индикатор и статус загрузки каталога ЯМ', () => {
-  // Given, When
-  render(<YandexEconomics listing={{ status: 'loading' }} />)
+it('показывает статус загрузки при незавершённом чтении каталога', async () => {
+  // Given
+  const response = pending()
+  network(url => url.pathname === base ? response.response : undefined)
+
+  // When
+  await act(async () => open())
 
   // Then
   const status = within(screen.getByRole('status'))
-  expect(status.getByText(loading)).toBeTruthy()
-  expect(status.getByText('Загружаем товары из каталога.')).toBeTruthy()
-  expect(screen.queryByText('DEMO-YM-01')).toBeNull()
-  expect(screen.queryByText(empty)).toBeNull()
+  expect(status.getByText('Загружаем данные Яндекс Маркета…')).toBeTruthy()
+  expect(screen.queryByText(aName)).toBeNull()
   expect(screen.queryByRole('alert')).toBeNull()
 })
 
 // allureid: d881aca2-a567-4d18-842c-82ae20788e2f
-it('показывает пустой результат отдельно от загрузки и ошибки', () => {
-  // Given, When
-  render(<YandexEconomics listing={{ status: 'empty' }} />)
+it('показывает отдельное пустое состояние при заполненном каталоге и складе', async () => {
+  // Given
+  network(url => url.pathname === calculationPath ? calculated([]) : undefined)
+
+  // When
+  open()
 
   // Then
-  expect(screen.getByText(empty)).toBeTruthy()
+  expect(await screen.findByText('Ничего не найдено. Измените поиск или фильтр.')).toBeTruthy()
   expect(screen.getByText('Показано 0 товаров')).toBeTruthy()
-  expect(screen.queryByText('DEMO-YM-01')).toBeNull()
+  expect(screen.queryByText(aName)).toBeNull()
   expect(screen.queryByRole('status')).toBeNull()
   expect(screen.queryByRole('alert')).toBeNull()
 })
 
 // allureid: 019fcdb8-e929-47f6-92a8-b4e6bda0df6d
-it('показывает ошибку загрузки с причиной и кнопкой повторения', () => {
-  // Given, When
-  const message = 'Тестовая ошибка загрузки каталога'
-  render(<YandexEconomics listing={{ status: 'error', message }} />)
+it('показывает ошибку загрузки и восстанавливает данные при повторе', async () => {
+  // Given
+  let fail = true
+  network(url => url.pathname === base && fail
+    ? Response.json({ ok: false, error: 'Тестовая ошибка загрузки каталога' }, { status: 500 }) : undefined)
+
+  // When
+  open()
+  const alert = within(await screen.findByRole('alert'))
 
   // Then
-  const alert = within(screen.getByRole('alert'))
-  expect(alert.getByText(error)).toBeTruthy()
-  expect(alert.getByText(message)).toBeTruthy()
-  expect(alert.getByRole('button', { name: 'Повторить' })).toBeTruthy()
-  expect(screen.queryByText('DEMO-YM-01')).toBeNull()
-  expect(screen.queryByText(empty)).toBeNull()
-  expect(screen.queryByRole('status')).toBeNull()
+  expect(alert.getByText('Тестовая ошибка загрузки каталога')).toBeTruthy()
+  expect(screen.queryByText(aName)).toBeNull()
+  fail = false
+  fireEvent.click(alert.getByRole('button', { name: 'Повторить' }))
+  expect(await screen.findByText(aName)).toBeTruthy()
+  expect(screen.queryByRole('alert')).toBeNull()
 })
 
 // allureid: 2c5f987a-db0a-4ff5-90e1-cd921ea50b57
-it('показывает подтверждение цены без возможности отправки', async () => {
+it('держит сохранение цены выключенным в карточке с реальными параметрами', async () => {
   // Given
-  const fetch = vi.fn()
-  vi.stubGlobal('fetch', fetch)
+  const fetch = network()
   const user = userEvent.setup()
+  open()
 
   // When
-  render(<YandexEconomics initialPriceConfirmation />)
+  await user.click(await screen.findByRole('button', { name: aName }))
 
   // Then
-  const dialog = within(screen.getByRole('dialog', { name: 'Подтвердите изменение цены' }))
-  expect(dialog.getByText(/Демонстрационный кабинет ЯМ А · DEMO-YM-01/)).toBeTruthy()
-  expect(dialog.getByText(/Цена продавца:\s*1\s100 ₽/)).toBeTruthy()
-  expect(dialog.getByText('Цена без СПП')).toBeTruthy()
-  expect(dialog.getByText('1 000 ₽')).toBeTruthy()
-  expect(dialog.getByText('→ 1 100 ₽')).toBeTruthy()
-  expect(dialog.getByText(/общая цена.*FBY и FBS/)).toBeTruthy()
-  expect(dialog.getByRole('button', { name: 'Закрыть подтверждение' })).toBeTruthy()
-  const send = dialog.getByRole('button', { name: 'Подтвердить и отправить' })
-  expect(send).toHaveProperty('disabled', true)
-  await user.click(send)
-  await user.click(dialog.getByRole('button', { name: 'Отмена' }))
-  expect(screen.queryByRole('dialog', { name: 'Подтвердите изменение цены' })).toBeNull()
-  expect(fetch).not.toHaveBeenCalled()
+  const save = await screen.findByRole('button', { name: 'Сохранить цену' })
+  expect(save).toHaveProperty('disabled', true)
+  const count = fetch.mock.calls.length
+  await user.click(save)
+  expect(fetch.mock.calls).toHaveLength(count)
 })

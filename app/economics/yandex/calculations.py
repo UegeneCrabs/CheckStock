@@ -5,7 +5,10 @@ from datetime import date, datetime, timedelta
 
 from app import db
 from app.core.domain import MOSCOW_TIMEZONE
-from app.core.stores import STORES
+from app.core.stores import STORES, StoreSlug
+from app.dto.common import DtoModel
+from app.dto.yandex_unit_economics import YandexLoadedProduct, YandexPhysicalStock
+from app.economics.report_sources import ReportSources
 from app.economics.wb import calculations as unit_economics_1c
 from app.exports import stock_sheet_inbound
 from app.repositories import unit_economics_yandex as repository
@@ -21,6 +24,47 @@ from app.yandex.advertising_metrics import BREAKDOWN_SOURCE, AdvertisingBasis, o
 from app.yandex.order_basis import net_count
 
 MARKETPLACE = "YANDEX MARKET"
+
+
+class StockQuantities(DtoModel):
+    fbs_stock: int | None = None
+    fbo_stock: int | None = None
+    ff_available: int | None = None
+    fbs_sellable: int | None = None
+    fbo_sellable: int | None = None
+
+
+def physical_stock(
+    article: str, row: StockQuantities, inbound: stock_sheet_inbound.InboundExport
+) -> YandexPhysicalStock:
+    fbs = max(row.fbs_stock or 0, 0)
+    fbo = max(row.fbo_stock or 0, 0)
+    fulfillment = max(row.ff_available or 0, 0)
+    fbs_sellable, fbo_sellable = row.fbs_sellable, row.fbo_sellable
+    sellable = fbs_sellable + fbo_sellable if fbs_sellable is not None and fbo_sellable is not None else None
+    inbound_quantity = inbound.quantities.get(article)
+    inbound_partial = inbound_quantity is None
+    if inbound_partial:
+        inbound_quantity = inbound.confirmed_quantities.get(article) or None
+    message = "Утверждённые заявки и ещё не принятые товары в отправленных поставках."
+    if not inbound.available:
+        message = "Нет полного свежего снимка поставок: количество в пути не подтверждено."
+    elif inbound_partial:
+        message = (
+            f"Не менее {inbound_quantity} шт. По части поставок количество ещё не принятых товаров неизвестно."
+            if inbound_quantity is not None
+            else "Количество ещё не принятых товаров в поставках не подтверждено."
+        )
+    return YandexPhysicalStock(
+        fbs=fbs,
+        fbo=fbo,
+        fulfillment=fulfillment,
+        total=fbs + fbo + fulfillment,
+        sellable=sellable,
+        inbound=inbound_quantity,
+        inbound_partial=inbound_partial,
+        inbound_message=message,
+    )
 
 
 def catalog_product(
@@ -135,28 +179,8 @@ def _covers(snapshot: dict, start: date, end: date) -> bool:
     )
 
 
-def _orders_cover(snapshot: dict, sync_states: list[dict], start: date, end: date) -> bool:
-    """Check complete history using the cached window and successful local order loads."""
-    periods = []
-    if snapshot.get("data") is not None:
-        periods.append(
-            (date.fromisoformat(snapshot["period_from"]), date.fromisoformat(snapshot["period_to"]))
-        )
-    for state in sync_states:
-        days = int(state.get("lookback_days") or 0)
-        if state.get("last_success_at") and days > 0:
-            last_day = date.fromisoformat(str(state["last_success_at"])[:10])
-            periods.append((last_day - timedelta(days=days - 1), last_day))
-    covered_to = start - timedelta(days=1)
-    for period_from, period_to in sorted(periods):
-        if period_from > covered_to + timedelta(days=1):
-            break
-        covered_to = max(covered_to, period_to)
-    return covered_to >= end
-
-
 def load_products(
-    store_slugs: tuple[str, ...],
+    store_slugs: tuple[StoreSlug, ...],
     *,
     article: str = "",
     today: date | None = None,
@@ -165,8 +189,9 @@ def load_products(
     include_economics: bool = True,
     include_inactive: bool = False,
     allow_current_day: bool = False,
-    sources=None,
-) -> list[dict]:
+    include_period_orders: bool = False,
+    sources: ReportSources | None = None,
+) -> list[YandexLoadedProduct]:
     read = sources.read if sources is not None else lambda loader, *args: loader(*args)
     today = today or datetime.now(MOSCOW_TIMEZONE).date()
     end = date_to or today - timedelta(days=1)
@@ -177,7 +202,8 @@ def load_products(
     stock_start = today - timedelta(days=unit_economics_1c.STOCK_COVERAGE_PERIOD_DAYS - 1)
     history_start = min(start, stock_start)
     products = []
-    for slug in store_slugs:
+    for store_slug in store_slugs:
+        slug = str(store_slug)
         active = read(yandex_assortment.active_articles, slug)
         catalog = [row for row in read(db.get_catalog_items, slug, MARKETPLACE) if row["article"] in active]
         inbound = stock_sheet_inbound.load(slug, MARKETPLACE, catalog)
@@ -210,6 +236,16 @@ def load_products(
             slug, history_start.isoformat(), (today + timedelta(days=1)).isoformat()
         )
         sync_states = db.get_sales_sync_states(MARKETPLACE, slug)
+        loaded_windows = []
+        if orders_snapshot.get("data") is not None:
+            first = date.fromisoformat(orders_snapshot["period_from"]).toordinal()
+            last = date.fromisoformat(orders_snapshot["period_to"]).toordinal()
+            loaded_windows.append(range(first, last + 1))
+        for state in sync_states:
+            days = int(state.get("lookback_days") or 0)
+            if state.get("last_success_at") and days > 0:
+                last = date.fromisoformat(str(state["last_success_at"])[:10]).toordinal()
+                loaded_windows.append(range(last - days + 1, last + 1))
         cached = {
             (row["article"], row["day"]): row
             for row in legacy_orders
@@ -228,11 +264,11 @@ def load_products(
         )
         cached.update({(row["article"], row["day"]): row for row in daily_orders})
         orders = list(cached.values())
-        loaded_orders |= {
-            day
-            for day in repository.days_between(history_start.isoformat(), today.isoformat())
-            if _orders_cover(orders_snapshot, sync_states, date.fromisoformat(day), date.fromisoformat(day))
-        }
+        coverage_days = set(repository.days_between(start.isoformat(), end.isoformat()))
+        coverage_days.update(repository.days_between(stock_start.isoformat(), today.isoformat()))
+        for day in coverage_days - loaded_orders:
+            if any(date.fromisoformat(day).toordinal() in window for window in loaded_windows):
+                loaded_orders.add(day)
         stock_coverage = _coverage(loaded_orders, stock_start, today)
         turnover_coverage = _coverage(loaded_orders, start, end)
         by_article = defaultdict(list)
@@ -282,41 +318,14 @@ def load_products(
             if article and sku != article:
                 continue
             source_stock = stocks.get(sku) or {}
-            fbs = max(int(source_stock.get("fbs_stock") or 0), 0)
-            fbo = max(int(source_stock.get("fbo_stock") or 0), 0)
-            fbs_sellable = source_stock.get("fbs_sellable")
-            fbo_sellable = source_stock.get("fbo_sellable")
-            sellable = (
-                fbs_sellable + fbo_sellable if fbs_sellable is not None and fbo_sellable is not None else None
-            )
-            ff = max(int(source_stock.get("ff_available") or 0), 0)
-            total = fbs + fbo + ff
+            quantities = StockQuantities.model_validate(source_stock, extra="ignore")
+            physical = physical_stock(sku, quantities, inbound)
             rows = by_article[sku]
             stock_orders = sum(net_count(row) for row in rows if row["day"] >= stock_start.isoformat())
-            inbound_quantity = inbound.quantities.get(sku)
-            inbound_partial = inbound_quantity is None
-            if inbound_partial:
-                inbound_quantity = inbound.confirmed_quantities.get(sku) or None
-            inbound_message = "Утверждённые заявки и ещё не принятые товары в отправленных поставках."
-            if not inbound.available:
-                inbound_message = "Нет полного свежего снимка поставок: количество в пути не подтверждено."
-            elif inbound_partial:
-                inbound_message = (
-                    f"Не менее {inbound_quantity} шт. По части поставок количество ещё не принятых товаров неизвестно."
-                    if inbound_quantity is not None
-                    else "Количество ещё не принятых товаров в поставках не подтверждено."
-                )
             stock = {
-                "total": total,
-                "sellable": sellable,
-                "fbs": fbs,
-                "fbo": fbo,
-                "fulfillment": ff,
-                "inbound": inbound_quantity,
-                "inbound_partial": inbound_partial,
-                "inbound_message": inbound_message,
+                **physical.model_dump(),
                 "days": unit_economics_1c.calculate_stock_coverage_days(
-                    total, stock_orders, period_days=stock_coverage["days"]
+                    physical.total, stock_orders, period_days=stock_coverage["days"]
                 )
                 if stock_coverage["days"]
                 else None,
@@ -355,6 +364,10 @@ def load_products(
                 "roi": None,
                 **period,
             }
+            if include_period_orders:
+                economics["orders"] = (
+                    sum(net_count(row) for row in closed_rows) if turnover_coverage["days"] else None
+                )
             ad = {
                 **dict.fromkeys(("drr", "spend", "ctr", "cpc")),
                 **period,
@@ -434,19 +447,18 @@ def load_products(
                     errors.append(f"Не все дни {label} загружены: {', '.join(coverage['missing_dates'])}")
             if not drr_coverage["complete"]:
                 errors.append("Нет разбивки рекламы за дни: " + ", ".join(drr_coverage["missing_dates"]))
-            if inbound_partial:
-                errors.append(inbound_message)
+            if physical.inbound_partial:
+                errors.append(physical.inbound_message)
             if not stock_coverage["complete"]:
                 errors.append(
                     "Не все дни заказов для запаса загружены: " + ", ".join(stock_coverage["missing_dates"])
                 )
             products[-1]["data_errors"] = errors
-    if not include_economics:
-        return products
+    if include_economics:
+        from app.yandex.economics import attach
 
-    from app.yandex.economics import attach
-
-    return attach(products, start, end, today)
+        products = attach(products, start, end, today)
+    return [YandexLoadedProduct.model_validate(product) for product in products]
 
 
 def has_activity(stock: dict, turnover: float | None) -> bool:

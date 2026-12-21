@@ -14,7 +14,7 @@ else
 fi
 
 printf '%s\n' 'pre-commit: checking changed Python functions in the Git index.'
-"$python" -B .githooks/check_type_policy.py --changed-functions
+"$python" -B .githooks/check_type_policy.py --changed-functions --worktree
 
 if ! command -v node >/dev/null 2>&1; then
     printf '%s\n' 'pre-commit: Node.js is required for the existing client tests.' >&2

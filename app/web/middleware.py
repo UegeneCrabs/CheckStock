@@ -17,6 +17,7 @@ from app.core.constants import (
     OZON_ANALYTICS,
     UI_AUTH,
     UI_ECONOMICS,
+    YANDEX_ECONOMICS_API,
     HTTPMethod,
     HTTPStatus,
     UiAuthError,
@@ -62,6 +63,7 @@ class AuthenticationMiddleware:
         via_ui_proxy = path.startswith(f"{UI_ECONOMICS.proxy_prefix}/api/")
         if via_ui_proxy:
             path = path.removeprefix(UI_ECONOMICS.proxy_prefix)
+        is_yandex_economics_v2 = YANDEX_ECONOMICS_API.contains(path)
         is_ui_economics = path in (
             UI_ECONOMICS.context_path,
             UI_ECONOMICS.comments_path,
@@ -77,7 +79,15 @@ class AuthenticationMiddleware:
             path.startswith(admin_prefix) and bool(assignment_key) and "/" not in assignment_key
         )
         allowed_ui_path = ui_host and (
-            is_ui_economics or is_ui_toggle or (via_ui_proxy and _is_ui_ozon_analyzer(path, request.method))
+            is_ui_economics
+            or is_ui_toggle
+            or (
+                via_ui_proxy
+                and (
+                    _is_ui_ozon_analyzer(path, request.method)
+                    or (is_yandex_economics_v2 and request.method == HTTPMethod.GET)
+                )
+            )
         )
         if (via_ui_proxy and not allowed_ui_path) or (toggle_path and not (ui_host and is_ui_toggle)):
             await JSONResponse(
@@ -168,11 +178,15 @@ class AuthenticationMiddleware:
                 or request.headers.get("x-requested-with") == "fetch"
             )
             denied: Response
-            if use_ui_session or wants_json or request.method != "GET":
+            if use_ui_session or is_yandex_economics_v2 or wants_json or request.method != "GET":
                 denied = JSONResponse(
                     {"ok": False, "error": "Требуется вход в систему"},
                     status_code=401,
-                    headers={"Cache-Control": "no-store"} if use_ui_session else None,
+                    headers={"Cache-Control": "private, no-store"}
+                    if is_yandex_economics_v2
+                    else {"Cache-Control": "no-store"}
+                    if use_ui_session
+                    else None,
                 )
             else:
                 denied = RedirectResponse("/login", status_code=303)
@@ -180,14 +194,18 @@ class AuthenticationMiddleware:
             return
         if via_ui_proxy:
             scope = {**scope, "path": path}
-        private = use_ui_session or path.startswith(
-            (
-                "/analytics/",
-                "/api/analytics/",
-                "/sales/unit-economics-1c",
-                "/api/unit-economics-1c",
-                "/admin/integrations",
-                "/api/admin/integrations",
+        private = (
+            use_ui_session
+            or is_yandex_economics_v2
+            or path.startswith(
+                (
+                    "/analytics/",
+                    "/api/analytics/",
+                    "/sales/unit-economics-1c",
+                    "/api/unit-economics-1c",
+                    "/admin/integrations",
+                    "/api/admin/integrations",
+                )
             )
         )
         await forward("private, no-store" if private else None)
