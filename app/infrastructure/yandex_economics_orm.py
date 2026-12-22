@@ -45,6 +45,7 @@ for table_name, keys, fields in (
     Table(table_name, OrmBase.metadata, *(Column(key, String, primary_key=True) for key in keys), *fields)
 
 
+yandex_economics_settings = OrmBase.metadata.tables["yandex_economics_settings"]
 yandex_economics_sources = OrmBase.metadata.tables["yandex_economics_sources"]
 yandex_economics_daily = OrmBase.metadata.tables["yandex_economics_daily"]
 Index(

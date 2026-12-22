@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.constants import AGENT_WB_RATING
+from app.dto.common import DtoModel
 
 
 class ReportQuery(BaseModel):
@@ -87,3 +88,22 @@ class ReportQuery(BaseModel):
     @classmethod
     def normalize_store(cls, value: str | None) -> str | None:
         return value.strip().lower() if value is not None else None
+
+
+class ReportResponse(DtoModel):
+    model_config = ConfigDict(extra="ignore", str_strip_whitespace=False)
+
+    store: str | None
+    marketplace: str
+    currency: str = "RUB"
+    timezone: str
+    generated_at: str
+    date_from: date | None = None
+    date_to: date | None = None
+    rows: list[dict[str, object]]
+    total_rows: int
+    next_offset: int | None
+    totals: dict[str, object]
+    sources: list[dict[str, object]] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    context: dict[str, object] = Field(default_factory=dict)

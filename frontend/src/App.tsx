@@ -83,11 +83,11 @@ function Layout({ profile }: { profile: SessionProfile }) {
 function PageContent({ page, profile, routeReady }: {
   page: Page; profile: SessionProfile | null; routeReady: boolean
 }) {
-  const { pathname, key } = useLocation()
-  if (page.path === yandexEconomicsPath && pathname === yandexEconomicsPath) {
+  const { pathname } = useLocation()
+  if (page.path === yandexEconomicsPath && pathname === yandexEconomicsPath && profile) {
     return (
       <FeatureToggleRoute
-        key={key} path={page.path} toggle={yandexReactToggle}
+        key={profile.id} path={page.path} toggle={yandexReactToggle}
         routeReady={routeReady} loadingLabel="Загружаем юнит-экономику Яндекс Маркета"
       >
         <YandexEconomics />

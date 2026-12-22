@@ -13,7 +13,7 @@
 
 - [Обязательные правила нового и изменяемого кода Ozon и затронутой общей инфраструктуры](../.agents/skills/checkstock-backend/SKILL.md#обязательные-правила-разработки-ozon)
 - [Краткие контрактные сценарии «условия и вход → ожидаемый выход», постоянные кейсы и правила автотестов](../.agents/skills/checkstock-testing/SKILL.md)
-- [Git pre-commit: проверка типов в индексе Git и запуск тестов перед коммитом](../.githooks/README.md)
+- [Git-хуки · rebase перед push и проверки перед коммитом](../.githooks/README.md)
 - [Архитектура и структура](architecture.md)
 - [Интерфейс Ozon: действующие JSON-маршруты и границы переноса общих страниц](ozon-web-contracts.md)
 - [Склады и заказы Ozon в калькуляторе](ozon-calculator.md#склады-и-заказы)
@@ -108,7 +108,7 @@
 - [Нулевые и неизвестные остатки Ozon в экономике](f05-economics-completeness.md#ozon)
 - [Приостановка товаров Ozon с нулевым остатком](f05-economics-completeness.md#приостановка-товаров-ozon-с-нулевым-остатком)
 - [Дневные снимки экономики WB, Ozon и ЯМ](daily-economics-calendar.md)
-- [Юнит-экономика Яндекс Маркета](unit-economics-yandex.md)
+- [Юнит-экономика Яндекс Маркета](unit-economics-yandex.md) и [API v2 таблицы и карточки](unit-economics-yandex.md#api-v2-таблицы-и-карточки)
 - [Общие комментарии в юнит-экономике WB, Яндекс Маркета и Ozon](unit-economics-comments.md)
 - [Настройки калькулятора Яндекс Маркета](yandex-calculator-settings.md)
 - [Категории и комиссии Яндекс Маркета](yandex-category-commissions.md)

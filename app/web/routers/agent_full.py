@@ -4,7 +4,6 @@ import json
 import threading
 import time
 from dataclasses import asdict
-from datetime import date
 from typing import Annotated, Literal
 from urllib.parse import urlencode
 
@@ -12,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.datastructures import QueryParams
 
 from app import db
 from app.access.resources import has_store_marketplace, store_marketplace_pairs
@@ -26,8 +26,9 @@ from app.core.constants import AGENT_ANALYZER_PRO, AGENT_WB_RATING, AGENT_YANDEX
 from app.core.domain import MARKETPLACES, MOSCOW_TIMEZONE
 from app.core.logging_config import tagged_logger
 from app.core.stores import STORES
-from app.dto.agent_query import ReportQuery
-from app.dto.identity import SectionName
+from app.dto.agent_query import ReportQuery, ReportResponse
+from app.dto.identity import SectionName, User
+from app.dto.unit_economics_1c import WbEconomicsPageQuery
 from app.stock import supply_planning
 from app.web.routers.agent_analytics import Employee
 from app.web.routers.agent_product_analysis import AnalysisQuery
@@ -41,23 +42,6 @@ router = APIRouter()
 logger = tagged_logger(__name__, "web", "agent_full")
 SUPPLY_CACHE = {}
 SUPPLY_LOCK = threading.Lock()
-
-
-class ReportResponse(BaseModel):
-    store: str | None
-    marketplace: str
-    currency: str = "RUB"
-    timezone: str
-    generated_at: str
-    date_from: date | None = None
-    date_to: date | None = None
-    rows: list[dict]
-    total_rows: int
-    next_offset: int | None
-    totals: dict
-    sources: list[dict] = Field(default_factory=list)
-    warnings: list[str] = Field(default_factory=list)
-    context: dict = Field(default_factory=dict)
 
 
 class ArticleLookupQuery(BaseModel):
@@ -500,8 +484,11 @@ def planned(query):
         return data
 
 
-async def execute(name, request, user, query, *, paginate=True):
-    section = validate(name, query, request.query_params)
+async def execute(
+    name: str, request: Request, user: User, query: ReportQuery, *, paginate: bool = True
+) -> ReportResponse | JSONResponse:
+    supplied = QueryParams(request.scope.get("query_string", b"")).keys()
+    section = validate(name, query, supplied)
     if query.store is None:
         if not query.article:
             raise HTTPException(422, "Укажите store или точный article")
@@ -509,44 +496,53 @@ async def execute(name, request, user, query, *, paginate=True):
             user,
             ArticleLookupQuery(
                 article=query.article,
-                marketplace=query.marketplace
-                if SPECS[name][1] or "marketplace" in request.query_params
-                else None,
+                marketplace=query.marketplace if SPECS[name][1] or "marketplace" in supplied else None,
             ),
         )
         if lookup.status != "found":
-            return reports.envelope(
-                query,
-                {"rows": [], "total_rows": 0, "next_offset": None, "totals": {}},
-                lookup.warnings
-                + [
-                    "Уточните магазин из context.store_resolution.matches."
-                    if lookup.matches
-                    else "Артикул не найден в доступных локальных каталогах."
-                ],
-                [],
-            ) | {"context": {"store_resolution": lookup.model_dump()}}
+            return ReportResponse.model_validate(
+                reports.envelope(
+                    query,
+                    {
+                        "rows": [],
+                        "total_rows": 0,
+                        "next_offset": None,
+                        "totals": {},
+                        "context": {"store_resolution": lookup.model_dump()},
+                    },
+                    lookup.warnings
+                    + [
+                        "Уточните магазин из context.store_resolution.matches."
+                        if lookup.matches
+                        else "Артикул не найден в доступных локальных каталогах."
+                    ],
+                )
+            )
         match = lookup.matches[0]
         query = query.model_copy(update={"store": match.store, "marketplace": match.marketplace})
     guard(user, section, query)
     if name in RATING_SPECS:
         from app.agents.rating_reports import execute as execute_rating
 
-        return await execute_rating(name, request, query, paginate=paginate)
+        return ReportResponse.model_validate(await execute_rating(name, request, query, paginate=paginate))
     if name == AGENT_ANALYZER_PRO:
         from app.agents.analyzer_pro import execute as execute_analyzer
 
-        return await execute_analyzer(request, query, user, paginate=paginate)
+        return ReportResponse.model_validate(await execute_analyzer(request, query, user, paginate=paginate))
     if query.marketplace == "OZON":
         from app.agents.ozon_reports import execute as execute_ozon
 
         if not report_permitted(user, name, query.store, query.marketplace):
             raise HTTPException(403, "Нет доступа к данным отчёта")
-        return await execute_ozon(name, request, user, query, paginate=paginate)
+        return ReportResponse.model_validate(
+            await execute_ozon(name, request, user, query, paginate=paginate)
+        )
     if query.marketplace == yandex_reports.MARKETPLACE and name in yandex_reports.ECONOMIC:
         if not report_permitted(user, name, query.store, query.marketplace):
             raise HTTPException(403, "Нет доступа к данным отчёта")
-        return await yandex_reports.execute(name, query, user, paginate=paginate)
+        return ReportResponse.model_validate(
+            await yandex_reports.execute(name, query, user, paginate=paginate)
+        )
     if name in EXTRA_SPECS:
         from app.agents.extended_reports import execute_extra
 
@@ -568,16 +564,15 @@ async def execute(name, request, user, query, *, paginate=True):
     if name in {"current-economics", "product-tags", "product-newness", "product-reputation"}:
         from app.web.routers.unit_economics import sales_unit_economics_1c
 
-        params = {"data": "1", "store": query.store}
         if query.article:
             allowed = await run_in_threadpool(
                 reports.economic_filter, [{"article": query.article}], user, query.store
             )
             if not allowed:
                 raise HTTPException(404, "Товар не найден или недоступен")
-            params["article"] = query.article
-        scoped = Request({**request.scope, "query_string": urlencode(params).encode()})
-        response = await sales_unit_economics_1c(scoped)
+        response = await sales_unit_economics_1c(
+            WbEconomicsPageQuery(data="1", store=query.store or "", article=query.article or ""), user=user
+        )
         if response.status_code != 200:
             raise HTTPException(response.status_code, "Источник текущей экономики недоступен")
         data = json.loads(response.body)
@@ -675,6 +670,13 @@ async def execute(name, request, user, query, *, paginate=True):
         )
         if not allowed:
             raise HTTPException(404, "Товар не найден или недоступен")
+        response = await sales_unit_economics_1c(
+            WbEconomicsPageQuery(data="1", store=query.store or "", article=query.article or ""), user=user
+        )
+        if response.status_code != 200:
+            raise HTTPException(response.status_code, "Товар не найден или недоступен")
+        product = json.loads(response.body)["product"]
+        row = calculator(product)
         scoped = Request(
             {
                 **request.scope,
@@ -683,11 +685,6 @@ async def execute(name, request, user, query, *, paginate=True):
                 ).encode(),
             }
         )
-        response = await sales_unit_economics_1c(scoped)
-        if response.status_code != 200:
-            raise HTTPException(response.status_code, "Товар не найден или недоступен")
-        product = json.loads(response.body)["product"]
-        row = calculator(product)
         target = await target_price_data(scoped)
         candidates = target.get("rows", []) if isinstance(target, dict) else []
         target_row = next(
@@ -938,7 +935,7 @@ async def execute(name, request, user, query, *, paginate=True):
     sources = []
     if name in {"stocks", "stock-operations"}:
         sources = await run_in_threadpool(reports.status, query.store, query.marketplace, "stock")
-    return reports.envelope(query, payload, warnings, sources)
+    return ReportResponse.model_validate(reports.envelope(query, payload, warnings, sources))
 
 
 def endpoint(name):

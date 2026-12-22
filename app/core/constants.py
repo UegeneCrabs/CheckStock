@@ -2778,6 +2778,25 @@ class UiEconomicsConstants:
 UI_ECONOMICS: Final = UiEconomicsConstants()
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class YandexEconomicsApiPaths:
+    catalog: str = "/api/v2/sales/unit-economics-1c/yandex-market"
+
+    @property
+    def stock(self) -> str:
+        return f"{self.catalog}/stock"
+
+    @property
+    def calculations(self) -> str:
+        return f"{self.catalog}/calculations"
+
+    def contains(self, path: str) -> bool:
+        return path in (self.catalog, self.stock, self.calculations)
+
+
+YANDEX_ECONOMICS_API: Final = YandexEconomicsApiPaths()
+
+
 class UiAuthError(StrEnum):
     AUTH_REQUIRED = "auth_required"
     INVALID_CREDENTIALS = "invalid_credentials"

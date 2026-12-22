@@ -1,12 +1,18 @@
 """YM report rows from local daily records; reads never backfill history."""
 
 from collections import defaultdict
-from datetime import datetime
+from dataclasses import dataclass, field
+from datetime import date, datetime
+
+from pydantic import BaseModel, ConfigDict
 
 from app import db
 from app.access.authentication import is_active_user
 from app.core.domain import MOSCOW_TIMEZONE
-from app.core.stores import STORES
+from app.core.stores import STORES, StoreSlug
+from app.dto.identity import User
+from app.dto.yandex_economics import StoredValues
+from app.dto.yandex_unit_economics import MissingParameters
 from app.economics.report_sources import ReportSources
 from app.economics.yandex.calculations import MARKETPLACE, load_products
 from app.repositories import unit_economics_yandex as metrics
@@ -17,7 +23,8 @@ from app.yandex import economics
 from app.yandex import economics_shared as shared
 from app.yandex.advertising_metrics import total_offer_basis
 from app.yandex.economics_calculation import VERSION, aggregate, calculate
-from app.yandex.economics_days import resolve_day, resolve_period
+from app.yandex.economics_days import resolve_period
+from app.yandex.economics_models import EconomicsHistoryDay, EconomicsState, YandexArticle
 from app.yandex.order_basis import net_amount
 
 
@@ -55,20 +62,54 @@ def catalog(stores, user, *, sources=None):
     return rows
 
 
-def filter_options(rows, user):
-    return {
-        "filters": {
-            "subjects": sorted({row["subject"] for row in rows}),
-            "managers": sorted({row["manager"] for row in rows if row.get("manager")}),
-            "articles": [
-                {key: row.get(key) for key in ("article", "name", "store_slug", "store_name", "image_url")}
-                for row in sorted(
-                    rows, key=lambda row: (str(row.get("name") or "").casefold(), row["article"])
-                )
+class CatalogItem(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    store_slug: str
+    store_name: str
+    article: str
+    name: str | None = None
+    image_url: str | None = None
+    manager: str | None
+    subject: str
+    code: str
+
+
+class FilterArticle(BaseModel):
+    article: str
+    name: str | None
+    store_slug: str
+    store_name: str
+    image_url: str | None
+
+
+class FilterValues(BaseModel):
+    subjects: list[str]
+    managers: list[str]
+    articles: list[FilterArticle]
+
+
+class ManagerScope(BaseModel):
+    restricted: bool
+    matched: bool
+
+
+class FilterOptions(BaseModel):
+    filters: FilterValues
+    manager_scope: ManagerScope
+
+
+def filter_options(rows: list[CatalogItem]) -> FilterOptions:
+    return FilterOptions(
+        filters=FilterValues(
+            subjects=sorted({row.subject for row in rows}),
+            managers=sorted({row.manager for row in rows if row.manager}),
+            articles=[
+                FilterArticle.model_validate(row, from_attributes=True)
+                for row in sorted(rows, key=lambda row: ((row.name or "").casefold(), row.article))
             ],
-        },
-        "manager_scope": {"restricted": False, "matched": bool(rows)},
-    }
+        ),
+        manager_scope=ManagerScope(restricted=False, matched=bool(rows)),
+    )
 
 
 def logistics_breakdown(result):
@@ -89,33 +130,175 @@ def logistics_breakdown(result):
     }
 
 
-def daily_row(day, saved, order, ad, orders_known, ads_known, fallback_buyout):
-    """Expose original inputs and the version of each closed day's calculation."""
-    saved = resolve_day(day, saved, order, ad, orders_known, ads_known)
-    values = saved["inputs"]
-    buyout = values.get("buyout_percent")
-    count, spend, bought = saved["orders_count"], saved["advertising_spend"], saved["expected_buyouts"]
+class DailyCalculation(BaseModel):
+    date: str
+    available: bool
+    complete: bool
+    status: str
+    missing: list[str]
+    messages: list[str]
+    snapshot_available: bool
+    orders_count: int | None
+    net_orders_count: int | None
+    calculation_version: int
+    advertising_spend: float | None
+    buyout_percent: float | None
+    expected_buyouts: float | None
+    advertising_per_unit: float | None
+    net_profit: float | None
+    day_profit: float | None
+    day_purchase_value: float | None
+    net_revenue: float | None
+    logistics_delivery: float | None
+    logistics_returns: float | None
+    logistics_repeat_delivery: float | None
+    logistics_transit: float | None
+    logistics_adjustment: float | None
+    logistics: float | None
+    vat_value: float | None
+    usn_value: float | None
+    payment_acceptance: float | None
+    acquiring_value: float | None
+    commission_value: float | None
+    team_commission_value: float | None
+    fulfillment_expense: float | None
+    total_cost: float | None
+    loss: float | None
+    disposal: float | None
+    customer_price: float | None
+    retail_price: float | None
+    pay_price: float | None
+    team_commission_percent: float | None
+    vat_percent: float | None
+    usn_percent: float | None
+    acquiring_percent: float | None
+    commission_percent: float | None
+    fulfillment_cost: float | None
+    purchase_price: float | None
+    loss_percent: float | None
+    disposal_cost: float | None
+
+
+class ProfitAdvertising(BaseModel):
+    sales_spend: float | None = None
+    sales_revenue: float | None = None
+    sales_drr: float | None = None
+    impression_spend: float | None = None
+    impressions_order_basis: float | None = None
+    impressions_drr: float | None = None
+    drr: float | None = None
+
+
+class ProfitMetrics(BaseModel):
+    orders_count: int | None
+    net_orders_count: int | None
+    stock: int | None
+    stock_fbs: int | None
+    stock_fbo: int | None
+    stock_fulfillment: int | None
+    buyout_orders_count: int | None
+    orders_amount: int | float | None
+    cancel_count: int | float | None
+    cancel_amount: int | float | None
+    net_orders_amount: int | float | None
+    buyout_percent: int | float | None
+    expected_buyout_amount: int | float | None
+    stock_days: int | float | None
+    stock_average_daily_orders: int | float | None
+    impressions: int | float | None
+    clicks: int | float | None
+    ctr: int | float | None
+    cpc: int | float | None
+    advertising_spend: int | float | None
+    drr: int | float | None
+    margin: int | float | None
+    purchase_value: int | float | None
+    roi: int | float | None
+    margin_orders_count: int | float | None
+    roi_purchase_value: int | float | None
+    advertising_drr: ProfitAdvertising
+    margin_complete: bool
+    purchase_complete: bool
+    status: str
+    margin_missing_days: list[str]
+    messages: list[str]
+    unavailable_days: list[str]
+    orders_missing_days: list[str]
+    ads_missing_days: list[str]
+
+
+class ProfitRow(CatalogItem, ProfitMetrics):
+    marketplace: str
+    missing_parameters: MissingParameters
+    funnel_period_from: str
+    funnel_period_to: str
+    daily_calculations: list[DailyCalculation]
+    advertising_per_unit: float | None
+    retail_price: float | None
+    customer_price: float | None
+    pay_price: float | None
+    purchase_cost: float | None
+    fulfillment_cost: float | None
+    commission_percent: float | None
+    delivery_with_returns: float | None
+    acquiring_percent: float | None
+    payment_acceptance: float | None
+    vat_percent: float | None
+    usn_percent: float | None
+    team_commission_percent: float | None
+    commission_value: float | None
+    acquiring_value: float | None
+    vat_value: float | None
+    usn_value: float | None
+
+
+class ProfitTotals(ProfitMetrics):
+    buyout_count: int | None
+    buyout_amount: float | None
+    covered_products: int
+    product_count: int
+    unavailable_products: list[str]
+    margin_undercovered_days: list[str] | None = None
+
+
+class ProfitCategory(ProfitTotals):
+    row_kind: str
+    name: str
+    article: None
+    image_url: str
+    subject: str
+    store_slug: str
+    store_name: str
+    manager: str | None
+    daily_calculations: list[DailyCalculation]
+
+
+def daily_row(saved: EconomicsHistoryDay) -> DailyCalculation:
+    day = saved.day
+    values = saved.inputs or StoredValues()
+    buyout = values.buyout_percent
+    count, spend, bought = saved.orders_count, saved.advertising_spend, saved.expected_buyouts
     result = (
         calculate(
-            {**values, "advertising_mode": "actual"},
+            {**values.model_dump(exclude_unset=True), "advertising_mode": "actual"},
             advertising_spend=spend,
-            orders_count=saved["net_orders_count"],
-            version=saved.get("calculation_version", VERSION),
+            orders_count=saved.net_orders_count,
+            version=saved.calculation_version,
         )
-        if values
+        if values.model_fields_set
         else {}
     )
     costs = result.get("costs", {})
     row = {
         "date": day,
-        "available": saved.get("profit") is not None,
-        "complete": saved["complete"],
-        "status": saved["status"],
-        "missing": saved["missing"],
-        "messages": saved["messages"],
-        "snapshot_available": bool(values),
+        "available": saved.profit is not None,
+        "complete": saved.complete,
+        "status": saved.status,
+        "missing": saved.missing,
+        "messages": saved.messages,
+        "snapshot_available": bool(values.model_fields_set),
         "orders_count": count,
-        "net_orders_count": saved["net_orders_count"],
+        "net_orders_count": saved.net_orders_count,
         "advertising_spend": spend,
         "buyout_percent": buyout,
         "expected_buyouts": bought,
@@ -125,16 +308,16 @@ def daily_row(day, saved, order, ad, orders_known, ads_known, fallback_buyout):
         if spend == 0
         else None,
         "net_profit": result.get("margin") if bought else None,
-        "day_profit": saved.get("profit"),
-        "day_purchase_value": saved.get("purchase_value"),
+        "day_profit": saved.profit,
+        "day_purchase_value": saved.purchase_value,
         "net_revenue": None
-        if not bought or result.get("margin") is None or values.get("purchase_price") is None
-        else round(result["margin"] + values["purchase_price"], 2),
+        if not bought or result.get("margin") is None or values.purchase_price is None
+        else round(result["margin"] + values.purchase_price, 2),
         **logistics_breakdown(result),
         "vat_value": costs.get("vat"),
         "usn_value": costs.get("usn"),
-        "calculation_version": saved.get("calculation_version"),
-        "payment_acceptance": values.get("payment_acceptance"),
+        "calculation_version": saved.calculation_version,
+        "payment_acceptance": values.payment_acceptance,
         "acquiring_value": costs.get("acquiring"),
         "commission_value": costs.get("commission"),
         "team_commission_value": costs.get("company_commission"),
@@ -162,28 +345,56 @@ def daily_row(day, saved, order, ad, orders_known, ads_known, fallback_buyout):
             )
         },
     }.items():
-        row[key] = values.get(source)
-    return row
+        row[key] = getattr(values, source)
+    return DailyCalculation.model_validate(row)
+
+
+@dataclass(frozen=True, slots=True)
+class ProfitDailySources:
+    store_slug: str
+    article: str
+    saved: list[EconomicsHistoryDay]
+
+
+@dataclass(frozen=True, slots=True)
+class ProfitState:
+    store_slug: str
+    article: str
+    state: EconomicsState
+
+
+@dataclass(frozen=True, slots=True)
+class ProfitFilters:
+    subjects: set[str]
+    managers: set[str]
+    articles: set[str]
+
+
+@dataclass(slots=True)
+class ProfitReport:
+    rows: list[ProfitRow] = field(default_factory=list)
+    eligible: list[CatalogItem] = field(default_factory=list)
+    details: list[ProfitDailySources] = field(default_factory=list)
+    states: list[ProfitState] = field(default_factory=list)
 
 
 def load_rows(
-    stores,
-    user,
-    start,
-    end,
+    stores: tuple[StoreSlug, ...],
+    user: User | None,
+    start: date,
+    end: date,
     *,
-    today=None,
-    article="",
-    include_details=False,
-    selected_keys=None,
-    for_target_price=False,
-    sources=None,
-    filters=None,
-    collected=None,
-):
+    today: date | None = None,
+    article: str = "",
+    include_details: bool = False,
+    selected_keys: set[tuple[StoreSlug, YandexArticle]] | None = None,
+    for_target_price: bool = False,
+    sources: ReportSources | None = None,
+    filters: ProfitFilters | None = None,
+    collect_details: bool = False,
+) -> ProfitReport:
     today = today or datetime.now(MOSCOW_TIMEZONE).date()
     sources = sources or ReportSources()
-    filters = filters or {}
     identities = {(row["store_slug"], row["article"]): row for row in catalog(stores, user, sources=sources)}
     products = load_products(
         stores,
@@ -212,7 +423,7 @@ def load_rows(
         for row in ads:
             by_ad[row["article"]][row["day"]] = row
         by_history = defaultdict(list)
-        articles = tuple(product["article"] for product in products if product["store_slug"] == store)
+        articles = tuple(product.article for product in products if product.store_slug == store)
         for row in repository.history(store, days[0], days[-1], articles=articles):
             by_history[row["article"]].append(row)
         caches[store] = (
@@ -223,17 +434,17 @@ def load_rows(
             by_ad,
             ad_days,
         )
-    rows = []
+    report = ProfitReport()
     for product in products:
-        store, article = product["store_slug"], product["article"]
+        store, article = product.store_slug, product.article
         identity = identities.get((store, article))
         if identity is None or (selected_keys is not None and (store, article) not in selected_keys):
             continue
         context, history, orders, order_days, ads, ad_days = caches[store]
-        stocked = any((product["stock"].get(key) or 0) > 0 for key in ("fbs", "fbo", "fulfillment"))
+        stocked = any((getattr(product.stock, key) or 0) > 0 for key in ("fbs", "fbo", "fulfillment"))
         if for_target_price:
             turnover = sum(net_amount(row) for row in orders[article].values())
-            if not (stocked or (product["stock"].get("inbound") or 0) > 0 or turnover > 0):
+            if not (stocked or (product.stock.inbound or 0) > 0 or turnover > 0):
                 continue
         else:
             activity = [
@@ -249,30 +460,42 @@ def load_rows(
             has_live_stock = start <= today <= end and stocked
             if not (has_orders_or_ads or has_live_stock or (store, article) in stocked_in_period):
                 continue
-        if collected is not None:
-            collected.setdefault("eligible", []).append(identity)
-        if any(
-            filters.get(key) and str(identity.get(field) or "").casefold() not in filters[key]
-            for key, field in (("subjects", "subject"), ("managers", "manager"), ("articles", "article"))
+        if collect_details:
+            report.eligible.append(CatalogItem.model_validate(identity))
+        if filters is not None and any(
+            selected and str(identity.get(field) or "").casefold() not in selected
+            for selected, field in (
+                (filters.subjects, "subject"),
+                (filters.managers, "manager"),
+                (filters.articles, "article"),
+            )
         ):
             continue
         state = economics.effective(store, article, "FBY", state_cache=context, estimate_tariff=True)
-        if collected is not None and for_target_price:
-            collected.setdefault("states", {})[(store, article)] = state
-        values = state["values"]
-        q = values.get("buyout_percent")
+        if for_target_price:
+            report.states.append(ProfitState(store, article, state))
+        values = state.values
         saved = {row["day"]: row for row in shared.history(history[article], article)}
         if today.isoformat() in days:
             key = today.isoformat()
             live = economics.current_inputs(store, article, "FBY", today=today, state_cache=context)
             if key not in saved:
-                saved[key] = {"day": key, "inputs": live["values"], "calculation_version": VERSION}
+                saved[key] = {
+                    "day": key,
+                    "inputs": live.values.model_dump(exclude_unset=True),
+                    "calculation_version": VERSION,
+                }
         saved = resolve_period(days, saved, orders[article], ads[article], order_days, ad_days)
         period = aggregate(list(saved.values()), days)
-        detail_context = (days, saved, orders[article], ads[article], order_days, ad_days, q)
-        if collected is not None and not for_target_price:
-            collected.setdefault("details", {})[(store, article)] = detail_context
-        daily = daily_details(detail_context) if include_details else []
+        daily = []
+        if collect_details or include_details:
+            detail_context = ProfitDailySources(
+                store, article, [EconomicsHistoryDay.model_validate(item) for item in saved.values()]
+            )
+            if collect_details:
+                report.details.append(detail_context)
+            if include_details:
+                daily = daily_details(detail_context)
         known_orders = [row for day, row in orders[article].items() if day in order_days]
         order_totals = {
             key: round(sum(float(row.get(key) or 0) for row in known_orders), 2) if order_days else None
@@ -284,9 +507,7 @@ def load_rows(
             else None
         )
         expected_amounts = [
-            net_amount(orders[article].get(day, {}))
-            * saved[day]["inputs"]["buyout_percent"]
-            / 100
+            net_amount(orders[article].get(day, {})) * saved[day]["inputs"]["buyout_percent"] / 100
             for day in days
             if day in order_days and saved[day]["inputs"].get("buyout_percent") is not None
         ]
@@ -300,7 +521,7 @@ def load_rows(
         period_buyout = (
             round(sum(percent * count for percent, count in weights) / weight, 2) if weight else None
         )
-        stock, ad = product["stock"], product["advertising"]
+        stock, ad = product.stock, product.advertising
         known_spend = [
             row["advertising_spend"] for row in saved.values() if row["advertising_spend"] is not None
         ]
@@ -308,13 +529,15 @@ def load_rows(
         bought = sum(
             float(row.get("expected_buyouts") or 0) for row in saved.values() if row.get("profit") is not None
         )
-        current = calculate(values, without_advertising=True)
+        current = calculate(values.model_dump(exclude_unset=True), without_advertising=True)
         costs = current.get("costs", {})
         row = {
             **identity,
             **order_totals,
             "marketplace": MARKETPLACE,
-            "net_orders_count": sum(row["net_orders_count"] for row in saved.values() if row["net_orders_count"] is not None)
+            "net_orders_count": sum(
+                row["net_orders_count"] for row in saved.values() if row["net_orders_count"] is not None
+            )
             if order_totals["orders_count"] is not None
             else None,
             "net_orders_amount": round(order_totals["orders_amount"] - order_totals["cancel_amount"], 2)
@@ -323,20 +546,25 @@ def load_rows(
             "buyout_percent": period_buyout,
             "buyout_orders_count": weight,
             "expected_buyout_amount": round(expected_amount, 2) if expected_amount is not None else None,
-            "stock": stock["total"],
-            "stock_fbs": stock["fbs"],
-            "stock_fbo": stock["fbo"],
-            "stock_fulfillment": stock["fulfillment"],
-            "stock_days": stock["days"],
-            "stock_average_daily_orders": stock["average_daily_orders"],
-            **{key: ad.get(key) for key in ("impressions", "clicks", "ctr", "cpc")},
+            "stock": stock.total,
+            "stock_fbs": stock.fbs,
+            "stock_fbo": stock.fbo,
+            "stock_fulfillment": stock.fulfillment,
+            "stock_days": stock.days,
+            "stock_average_daily_orders": stock.average_daily_orders,
+            **{key: getattr(ad, key) for key in ("impressions", "clicks", "ctr", "cpc")},
             "advertising_spend": spend,
-            "advertising_per_unit": round(ad["per_delivery"], 2) if ad.get("per_delivery") is not None else None,
-            "drr": ad["drr"],
+            "advertising_per_unit": round(ad.per_delivery, 2) if ad.per_delivery is not None else None,
+            "drr": ad.drr,
             "advertising_drr": {
-                key: ad.get(key) for key in (
-                    "sales_spend", "sales_revenue", "sales_drr",
-                    "impression_spend", "impressions_order_basis", "impressions_drr",
+                key: getattr(ad, key)
+                for key in (
+                    "sales_spend",
+                    "sales_revenue",
+                    "sales_drr",
+                    "impression_spend",
+                    "impressions_order_basis",
+                    "impressions_drr",
                 )
             },
             "margin": period["margin"],
@@ -356,18 +584,18 @@ def load_rows(
             "funnel_period_to": days[-1],
             "orders_missing_days": [day for day in days if saved[day]["orders_count"] is None],
             "ads_missing_days": [day for day in days if saved[day]["advertising_spend"] is None],
-            "retail_price": values.get("seller_price"),
-            "customer_price": values.get("buyer_price"),
-            "pay_price": values.get("pay_price"),
-            "purchase_cost": values.get("purchase_price"),
-            "fulfillment_cost": values.get("fulfillment_cost"),
-            "commission_percent": values.get("commission_percent"),
+            "retail_price": values.seller_price,
+            "customer_price": values.buyer_price,
+            "pay_price": values.pay_price,
+            "purchase_cost": values.purchase_price,
+            "fulfillment_cost": values.fulfillment_cost,
+            "commission_percent": values.commission_percent,
             "delivery_with_returns": current.get("logistics", {}).get("total"),
-            "acquiring_percent": values.get("acquiring_percent"),
-            "payment_acceptance": values.get("payment_acceptance"),
-            "vat_percent": values.get("vat_percent"),
-            "usn_percent": values.get("usn_percent"),
-            "team_commission_percent": values.get("company_commission_percent"),
+            "acquiring_percent": values.acquiring_percent,
+            "payment_acceptance": values.payment_acceptance,
+            "vat_percent": values.vat_percent,
+            "usn_percent": values.usn_percent,
+            "team_commission_percent": values.company_commission_percent,
             **{
                 key + "_value": costs.get(source)
                 for key, source in [
@@ -378,36 +606,23 @@ def load_rows(
                 ]
             },
         }
-        rows.append(row)
-    return sorted(
-        rows,
-        key=lambda row: (-(row["orders_amount"] or 0), str(row.get("name") or "").casefold(), row["article"]),
+        report.rows.append(ProfitRow.model_validate(row))
+    report.rows.sort(
+        key=lambda row: (-(row.orders_amount or 0), str(row.name or "").casefold(), row.article),
     )
+    return report
 
 
-def daily_details(context):
-    """Expand only the displayed products from an already prepared report."""
-    days, saved, orders, ads, order_days, ad_days, buyout = context
-    return [
-        daily_row(
-            day,
-            saved.get(day, {}),
-            orders.get(day, {}),
-            ads.get(day, {}),
-            day in order_days,
-            day in ad_days,
-            buyout,
-        )
-        for day in days
-    ]
+def daily_details(context: ProfitDailySources) -> list[DailyCalculation]:
+    return [daily_row(item) for item in context.saved]
 
 
-def totals(rows):
+def totals(rows: list[ProfitRow]) -> ProfitTotals:
     """Share WB weighted formulas while retaining unknown YM source values."""
     from app.economics.reporting import _unit_profit_report_totals
 
-    result = _unit_profit_report_totals(rows)
-    ad_basis = total_offer_basis(row.get("advertising_drr", {}) for row in rows)
+    result = _unit_profit_report_totals([row.model_dump(exclude_unset=True) for row in rows])
+    ad_basis = total_offer_basis(row.advertising_drr.model_dump(exclude_unset=True) for row in rows)
     result["drr"] = ad_basis.get("drr")
     result["advertising_drr"] = ad_basis
     for keys in (
@@ -422,20 +637,26 @@ def totals(rows):
         ("advertising_spend", "impressions", "clicks", "ctr", "cpc"),
         ("stock_average_daily_orders", "stock_days"),
     ):
-        if rows and all(row.get(keys[0]) is None for row in rows):
+        if rows and all(getattr(row, keys[0]) is None for row in rows):
             for key in keys:
                 result[key] = None
-    result["orders_missing_days"] = sorted(
-        {day for row in rows for day in row.get("orders_missing_days", [])}
-    )
-    result["ads_missing_days"] = sorted({day for row in rows for day in row.get("ads_missing_days", [])})
-    return result
+    result["orders_missing_days"] = sorted({day for row in rows for day in row.orders_missing_days})
+    result["ads_missing_days"] = sorted({day for row in rows for day in row.ads_missing_days})
+    return ProfitTotals.model_validate(result)
 
 
-def categories(rows):
+def categories(rows: list[ProfitRow]) -> list[ProfitCategory]:
     from app.economics.reporting import _unit_profit_category_rows
 
     grouped = defaultdict(list)
     for row in rows:
-        grouped[row["subject"]].append(row)
-    return [{**row, **totals(grouped[row["subject"]])} for row in _unit_profit_category_rows(rows)]
+        grouped[row.subject].append(row)
+    summary = _unit_profit_category_rows(
+        [row.model_dump(exclude={"daily_calculations"}, exclude_unset=True) for row in rows]
+    )
+    return [
+        ProfitCategory.model_validate(
+            {**item, **totals(grouped[item["subject"]]).model_dump(exclude_unset=True)}
+        )
+        for item in summary
+    ]

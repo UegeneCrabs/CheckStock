@@ -26,8 +26,8 @@ from app.infrastructure.feature_toggles_orm import FeatureToggleAssignmentRecord
 from app.infrastructure.feature_toggles_repository import SqlAlchemyFeatureToggleRepository
 from app.infrastructure.orm import MarketplaceStockRecord, OrmBase, StockItemRecord
 from app.main import create_app
-from app.repositories import yandex_economics
-from app.yandex import economics_shared
+from app.repositories import unit_economics_yandex, yandex_economics
+from app.yandex import economics_history, economics_shared
 
 UI_ORIGIN = "https://ui.checkstock.test"
 MAIN_ORIGIN = "https://checkstock.test"
@@ -470,29 +470,53 @@ class YandexEconomicsRedirectTests(unittest.IsolatedAsyncioTestCase):
     async def test_history_api_reads_saved_day(self) -> None:
         """Тест-кейс: Назначенный A открывает историю FBY доступного товара.
 
-        Ожидается JSON с историей, диаграммой и сохранённой ценой за 2 октября.
+        Ожидаются приоритет COMMON, совпадение и конфликт цен FBY/FBS, различие нуля и пропуска.
         """
         # Given
         date_mock = self.enterContext(patch("app.yandex.economics_history.datetime", wraps=datetime))
         date_mock.now.return_value = TODAY
-        day = "2026-10-02"
-        for scheme in economics_shared.SOURCE_SCHEMES:
+        days = ["2026-10-01", "2026-10-02", "2026-10-03"]
+
+        def save(store, article, day, scheme, price):
             yandex_economics.save_day(
-                STORE, ARTICLE, scheme, day, {"day": day, "scheme": scheme, "inputs": {"buyer_price": 900}}
+                store, article, scheme, day, {"day": day, "scheme": scheme, "inputs": {"buyer_price": price}}
             )
+
+        for day in days:
+            save(STORE, ARTICLE, day, "FBY", 900)
+            save(STORE, ARTICLE, day, "FBS", 1100 if day == days[2] else 900)
+        save(STORE, ARTICLE, days[0], economics_shared.SCHEME, 800)
+        save(HIDDEN_STORE, ARTICLE, days[0], economics_shared.SCHEME, 400)
+        save(STORE, HIDDEN_ARTICLE, days[0], economics_shared.SCHEME, 500)
+        unit_economics_yandex.save_daily(STORE, "orders", [], days[1], days[1], TODAY.isoformat())
+        before = yandex_economics.history(STORE, days[0], days[-1])
+        audit = yandex_economics.audit(STORE, ARTICLE)
         target = f"{API}/economics-history/{STORE}/{ARTICLE}?scheme=FBY"
 
         # When
+        series = economics_history.product_history(STORE, ARTICLE, "FBY")
         data = self.assert_json(await self._legacy(target))
 
         # Then
         self.assertTrue(data["ok"])
         self.assertEqual(data["scheme"], "FBY")
         self.assertEqual(data["today"], "2026-10-04")
-        self.assertIn("audit", data)
-        self.assertEqual([entry["day"] for entry in data["history"]], [day])
+        self.assertEqual(data["audit"], audit)
+        self.assertEqual([entry["day"] for entry in data["history"]], days)
+        self.assertEqual([entry["orders_count"] for entry in data["history"]], [None, 0, None])
+        self.assertEqual(data["history"][0]["inputs"]["buyer_price"], 800)
+        self.assertNotIn("buyer_price", data["history"][1]["inputs"])
+        self.assertIsNone(data["history"][1]["inputs"]["advertising_spend"])
+        chart = [point for point in data["chart"] if point["date"] in days]
+        self.assertEqual([point["price_with_spp_rub"] for point in chart], [800, 900, None])
+        self.assertEqual([point["orders_count"] for point in chart], [None, 0, None])
+        self.assertEqual(yandex_economics.history(STORE, days[0], days[-1]), before)
+        self.assertEqual(yandex_economics.audit(STORE, ARTICLE), audit)
+        self.assertEqual([row.day for row in series.history], days)
+        self.assertEqual(series.history[0].inputs.buyer_price, 800)
+        self.assertEqual(series.history[0].result.basis, "ym_sheet_unit")
         self.assertEqual(
-            [point["price_with_spp_rub"] for point in data["chart"] if point["date"] == day], [900]
+            [point.price_with_spp_rub for point in series.chart if point.date in days], [800, 900, None]
         )
 
     # Тест-кейс: API настроек возвращает сохранённые параметры кабинета.

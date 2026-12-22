@@ -3,7 +3,6 @@
 import json
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
-from urllib.parse import urlencode
 
 from fastapi import HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -12,9 +11,10 @@ from pydantic import JsonValue
 from app.access.resources import store_marketplace_pairs
 from app.agents import reports
 from app.core.constants import INBOUND_SCHEDULE
-from app.dto.agent_query import ReportQuery
+from app.dto.agent_query import ReportQuery, ReportResponse
 from app.dto.identity import SectionName as S
 from app.dto.identity import User
+from app.dto.unit_economics_1c import WbEconomicsPageQuery
 
 EXTRA_SPECS = {
     "standard-costs": (
@@ -224,7 +224,9 @@ def cost_report(query: ReportQuery, user: User) -> tuple[list[dict[str, JsonValu
     return rows, context
 
 
-async def execute_extra(name, request, user, query, *, paginate=True):
+async def execute_extra(
+    name: str, request: Request, user: User, query: ReportQuery, *, paginate: bool = True
+) -> ReportResponse:
     warnings = [
         "Отсутствие записей не подтверждает нулевые значения. API читает сохранённые данные без запуска синхронизации."
     ]
@@ -328,15 +330,9 @@ async def execute_extra(name, request, user, query, *, paginate=True):
         )
         if not allowed:
             raise HTTPException(404, "Товар не найден или недоступен")
-        scoped = Request(
-            {
-                **request.scope,
-                "query_string": urlencode(
-                    {"data": "1", "store": query.store, "article": query.article}
-                ).encode(),
-            }
+        response = await sales_unit_economics_1c(
+            WbEconomicsPageQuery(data="1", store=query.store or "", article=query.article or ""), user=user
         )
-        response = await sales_unit_economics_1c(scoped)
         if response.status_code != 200:
             raise HTTPException(response.status_code, "История экономики недоступна")
         product = json.loads(response.body).get("product")
@@ -367,4 +363,6 @@ async def execute_extra(name, request, user, query, *, paginate=True):
         }[name]
         page_query = page_query.model_copy(update={"sort_by": default})
     payload = reports.page(rows, page_query, sort_fields=sort_fields)
-    return reports.envelope(query, {**payload, "context": context}, warnings, sources)
+    return ReportResponse.model_validate(
+        reports.envelope(query, {**payload, "context": context}, warnings, sources)
+    )

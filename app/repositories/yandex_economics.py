@@ -1,8 +1,13 @@
 import json
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from app.repositories.core import WRITE_LOCK, get_connection
+from sqlalchemy import select
+
+from app.dto.yandex_economics import StoredValues
+from app.infrastructure.yandex_economics_orm import yandex_economics_settings
+from app.repositories.core import WRITE_LOCK, get_connection, read_connection
 
 
 def now():
@@ -33,6 +38,26 @@ def all_settings(store):
         (row["article"], row["scheme"]): {**dict(row), "values": json.loads(row["payload_json"])}
         for row in rows
     }
+
+
+@dataclass(frozen=True, slots=True)
+class CalculationSetting:
+    article: str
+    scheme: str
+    updated_at: str
+    values: StoredValues
+
+
+def get_calculation_settings(store: str, article: str) -> list[CalculationSetting]:
+    settings = yandex_economics_settings.c
+    statement = select(settings.article, settings.scheme, settings.updated_at, settings.payload_json).where(
+        settings.store_slug == store, settings.article.in_(("", article))
+    )
+    with read_connection() as conn:
+        return [
+            CalculationSetting(sku, scheme, updated_at, StoredValues.model_validate_json(payload))
+            for sku, scheme, updated_at, payload in conn.execute(statement)
+        ]
 
 
 def save_settings(store, article, scheme, changes, revision, actor):

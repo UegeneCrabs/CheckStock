@@ -4,10 +4,11 @@ import importlib.util
 import os
 import subprocess
 import sys
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Container, Iterable, Iterator, Sequence
 from difflib import SequenceMatcher
 from io import BytesIO
 from pathlib import Path
+from typing import NamedTuple, NewType
 
 FORBIDDEN_TYPES = {
     "Any": "Any",
@@ -26,11 +27,95 @@ FORBIDDEN_TYPES = {
     "typing.MutableMapping": "MutableMapping",
     "typing_extensions.MutableMapping": "MutableMapping",
     "collections.abc.MutableMapping": "MutableMapping",
+    "map": "map",
+    "builtins.map": "map",
+    "collections.ChainMap": "ChainMap",
+    "typing.ChainMap": "ChainMap",
+    "collections.Counter": "Counter",
+    "typing.Counter": "Counter",
+    "collections.defaultdict": "defaultdict",
+    "typing.DefaultDict": "defaultdict",
+    "collections.OrderedDict": "OrderedDict",
+    "typing.OrderedDict": "OrderedDict",
+    "collections.UserDict": "UserDict",
+    "types.MappingProxyType": "MappingProxyType",
+    "TypedDict": "TypedDict",
+    "typing.TypedDict": "TypedDict",
+    "typing_extensions.TypedDict": "TypedDict",
     "object": "object",
     "builtins.object": "object",
     "JsonValue": "JsonValue",
     "pydantic.JsonValue": "JsonValue",
     "pydantic.types.JsonValue": "JsonValue",
+}
+DICT_BASES = {"dict", "builtins.dict", "typing.Dict", "typing_extensions.Dict"}
+MAPPING_TYPES = {
+    name
+    for name, family in FORBIDDEN_TYPES.items()
+    if family
+    in {
+        "dict",
+        "Mapping",
+        "MutableMapping",
+        "ChainMap",
+        "Counter",
+        "defaultdict",
+        "OrderedDict",
+        "UserDict",
+        "MappingProxyType",
+    }
+}
+FORBIDDEN_MODEL_BASES = (
+    DICT_BASES
+    | {name for name, family in FORBIDDEN_TYPES.items() if family in {"Mapping", "MutableMapping"}}
+    | {"tuple", "builtins.tuple", "typing.Tuple", "typing_extensions.Tuple"}
+)
+PROTOCOL_BASES = {"typing.Protocol", "typing_extensions.Protocol"}
+DATABASE_ROW_TYPES = {
+    "asyncpg.Record",
+    "asyncpg.protocol.Record",
+    "asyncpg.protocol.record.Record",
+    "sqlalchemy.Row",
+    "sqlalchemy.RowMapping",
+    "sqlalchemy.engine.Row",
+    "sqlalchemy.engine.RowMapping",
+    "sqlalchemy.engine.row.Row",
+    "sqlalchemy.engine.row.RowMapping",
+    "sqlite3.Row",
+    "sqlite3.dbapi2.Row",
+}
+BUILTIN_COLLECTIONS = {"tuple", "list", "set", "frozenset"}
+ABC_COLLECTIONS = {
+    "AsyncGenerator",
+    "AsyncIterable",
+    "AsyncIterator",
+    "Collection",
+    "Container",
+    "Generator",
+    "ItemsView",
+    "Iterable",
+    "Iterator",
+    "KeysView",
+    "MappingView",
+    "MutableSequence",
+    "MutableSet",
+    "Reversible",
+    "Sequence",
+    "ValuesView",
+}
+COLLECTION_TYPES = {
+    **{name: name for name in BUILTIN_COLLECTIONS},
+    **{f"builtins.{name}": name for name in BUILTIN_COLLECTIONS},
+    **{name: name for name in ABC_COLLECTIONS},
+    **{f"collections.abc.{name}": name for name in ABC_COLLECTIONS | {"Set"}},
+    **{f"typing.{name}": name for name in ABC_COLLECTIONS | {"AbstractSet"}},
+    **{f"typing_extensions.{name}": name for name in ABC_COLLECTIONS | {"AbstractSet"}},
+    "typing.Tuple": "tuple",
+    "typing.List": "list",
+    "typing.Set": "set",
+    "typing.FrozenSet": "frozenset",
+    "collections.deque": "deque",
+    "typing.Deque": "deque",
 }
 TYPE_ALIASES = {"TypeAlias", "typing.TypeAlias", "typing_extensions.TypeAlias"}
 TYPE_VARS = {"TypeVar", "typing.TypeVar", "typing_extensions.TypeVar"}
@@ -76,10 +161,31 @@ NON_MODEL_QUERY_TYPES = (
         "uuid.UUID",
     }
 )
-DEFAULT_PATHS = (Path("app"), Path("scripts"), Path("run.py"), Path(".githooks/check_type_policy.py"))
+DEFAULT_PATHS = (
+    Path("app"),
+    Path("scripts"),
+    Path("run.py"),
+    Path(".githooks/check_type_policy.py"),
+    Path(".githooks/check_class_policy.py"),
+)
 
 type Function = ast.FunctionDef | ast.AsyncFunctionDef
-type Diagnostic = tuple[int, int, str]
+AnnotationName = NewType("AnnotationName", str)
+type BindingVisit = tuple[AnnotationScope, AnnotationName] | ast.AST
+
+
+class Diagnostic(NamedTuple):
+    line: int
+    column: int
+    message: str
+
+
+class AnnotationIssue(NamedTuple):
+    code: str
+    message: str
+
+
+type TypeUse = AnnotationName | AnnotationIssue
 
 
 def unquote(node: ast.AST) -> ast.AST:
@@ -101,6 +207,8 @@ class AnnotationScope:
         self.parent = parent
         self.bindings: dict[str, str | tuple[ast.expr, ...]] = {}
         self.alias_scopes: dict[ast.expr, AnnotationScope] = {}
+        self.class_bases: dict[str, Sequence[ast.expr]] = {}
+        self.alias_parameters: tuple[ast.TypeVar, ...] = ()
 
     def owner(self, name: str) -> "AnnotationScope":
         if name in self.bindings or self.parent is None:
@@ -153,6 +261,9 @@ class AnnotationScope:
             elif isinstance(statement, ast.TypeAlias):
                 scope = AnnotationScope(self.package, self)
                 scope.add_type_parameters(statement.type_params)
+                parameters = tuple(p for p in statement.type_params if isinstance(p, ast.TypeVar))
+                if len(parameters) == len(statement.type_params):
+                    scope.alias_parameters = parameters
                 self.bindings[statement.name.id] = (statement.value,)
                 self.alias_scopes[statement.value] = scope
             elif isinstance(statement, ast.AnnAssign):
@@ -183,6 +294,8 @@ class AnnotationScope:
                         self.bindings[target.id] = definitions
             elif isinstance(statement, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
                 self.bindings[statement.name] = ()
+                if isinstance(statement, ast.ClassDef):
+                    self.class_bases[statement.name] = statement.bases
 
 
 class Snapshot:
@@ -226,12 +339,12 @@ class AnnotationPolicy:
     def __init__(self, snapshot: Snapshot) -> None:
         self.snapshot = snapshot
 
-    def imported_binding(self, qualified: str) -> tuple[AnnotationScope, str] | None:
+    def imported_binding(self, qualified: str) -> tuple[AnnotationScope, AnnotationName] | None:
         module, separator, name = qualified.rpartition(".")
         if separator:
             scope = self.snapshot.module_scope(module)
             if scope is not None and name in scope.bindings:
-                return scope, name
+                return scope, AnnotationName(name)
         return None
 
     def resolve_reference(
@@ -240,10 +353,12 @@ class AnnotationPolicy:
         scope: AnnotationScope,
         *,
         stop_at_type_alias: bool = False,
+        allow_forward_reference: bool = True,
     ) -> tuple[ast.AST, AnnotationScope] | None:
         visited: set[tuple[AnnotationScope, str]] = set()
         while True:
-            node = unquote(node)
+            if allow_forward_reference:
+                node = unquote(node)
             if isinstance(node, ast.Name):
                 owner = scope.owner(node.id)
                 binding = owner.bindings.get(node.id)
@@ -279,12 +394,68 @@ class AnnotationPolicy:
             return ""
         return scope.qualified_name(node)
 
-    def type_names(
+    def has_class_base(
+        self,
+        base: ast.expr,
+        scope: AnnotationScope,
+        names: Container[AnnotationName],
+        visited: frozenset[ast.expr] = frozenset(),
+    ) -> bool:
+        if base in visited:
+            return False
+        result = self.resolve_reference(base, scope, stop_at_type_alias=True, allow_forward_reference=False)
+        if result is None:
+            return False
+        node, scope = result
+        visited = visited | {base}
+        if isinstance(node, ast.Subscript):
+            return self.has_class_base(node.value, scope, names, visited)
+        if isinstance(node, ast.Name):
+            owner = scope.owner(node.id)
+            if isinstance(owner.bindings.get(node.id), tuple):
+                return any(
+                    self.has_class_base(parent, owner, names, visited)
+                    for parent in owner.class_bases.get(node.id, ())
+                )
+        return AnnotationName(scope.qualified_name(node)) in names
+
+    def specialize_alias(
+        self, node: ast.Subscript, scope: AnnotationScope
+    ) -> tuple[ast.expr, AnnotationScope] | None:
+        resolved = self.resolve_reference(node.value, scope, stop_at_type_alias=True)
+        if resolved is None:
+            return None
+        name, owner = resolved
+        if not isinstance(name, ast.Name):
+            return None
+        binding = owner.bindings.get(name.id)
+        if not isinstance(binding, tuple) or len(binding) != 1:
+            return None
+        expression = binding[0]
+        alias = owner.alias_scopes.get(expression)
+        if alias is None or not alias.alias_parameters:
+            return None
+        arguments = node.slice.elts if isinstance(node.slice, ast.Tuple) else (node.slice,)
+        if len(arguments) > len(alias.alias_parameters) or any(
+            isinstance(arg, ast.Starred) for arg in arguments
+        ):
+            return None
+        specialized = AnnotationScope(alias.package, alias)
+        for parameter, argument in zip(alias.alias_parameters, arguments, strict=False):
+            specialized.bindings[parameter.name] = (
+                argument,
+                *(part for part in (parameter.bound, parameter.default_value) if part is not None),
+            )
+            specialized.alias_scopes[argument] = scope
+        return expression, specialized
+
+    def type_uses(
         self,
         node: ast.AST,
         scope: AnnotationScope,
-        visited: frozenset[tuple[AnnotationScope, str]] = frozenset(),
-    ) -> Iterator[str]:
+        visited: frozenset[BindingVisit] = frozenset(),
+    ) -> Iterator[TypeUse]:
+        reference = node
         node = unquote(node)
         if isinstance(node, ast.Name) and node.id in scope.owner(node.id).bindings:
             yield from self.resolve_binding(node.id, scope.owner(node.id), visited)
@@ -294,25 +465,46 @@ class AnnotationPolicy:
             name = self.reference_origin(node.value, scope)
             if name in LITERALS:
                 return
-            yield from self.type_names(node.value, scope, visited)
             if name in ANNOTATED and isinstance(node.slice, ast.Tuple):
                 if node.slice.elts:
-                    yield from self.type_names(node.slice.elts[0], scope, visited)
+                    yield from self.type_uses(node.slice.elts[0], scope, visited)
+            elif name in MAPPING_TYPES:
+                yield AnnotationName(name)
+                yield from (use for use in self.type_uses(node.slice, scope, visited) if use != "str")
             else:
-                yield from self.type_names(node.slice, scope, visited)
+                collection = COLLECTION_TYPES.get(name)
+                if collection is None:
+                    specialized = self.specialize_alias(node, scope) if not name else None
+                    if specialized is None:
+                        yield from self.type_uses(node.value, scope, visited)
+                    elif reference not in visited:
+                        expression, owner = specialized
+                        yield from self.type_uses(expression, owner, visited | {reference})
+                for use in self.type_uses(node.slice, scope, visited):
+                    if use != "str" or name in UNIONS:
+                        yield use
+                    elif collection is not None:
+                        yield AnnotationIssue(
+                            "TP006", f"use a named element type in '{collection}' instead of 'str'"
+                        )
+        elif isinstance(node, ast.Call):
+            if FORBIDDEN_TYPES.get(self.reference_origin(node.func, scope)) == "TypedDict":
+                yield AnnotationName("TypedDict")
+        elif isinstance(node, ast.Starred):
+            yield from self.type_uses(node.value, scope, visited)
         elif isinstance(node, ast.Tuple | ast.List) or (
             isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr)
         ):
             for child in ast.iter_child_nodes(node):
-                yield from self.type_names(child, scope, visited)
+                yield from self.type_uses(child, scope, visited)
 
     def resolve_binding(
         self,
         name: str,
         scope: AnnotationScope,
-        visited: frozenset[tuple[AnnotationScope, str]],
-    ) -> Iterator[str]:
-        key = (scope, name)
+        visited: frozenset[BindingVisit],
+    ) -> Iterator[TypeUse]:
+        key = (scope, AnnotationName(name))
         if key in visited:
             return
         visited = visited | {key}
@@ -321,15 +513,40 @@ class AnnotationPolicy:
             yield from self.resolve_name(binding, visited)
         else:
             for expression in binding:
-                yield from self.type_names(expression, scope.alias_scopes.get(expression, scope), visited)
+                yield from self.type_uses(expression, scope.alias_scopes.get(expression, scope), visited)
+            bases = scope.class_bases.get(name, ())
+            if any(
+                isinstance(use, str) and FORBIDDEN_TYPES.get(use) == "TypedDict"
+                for base in bases
+                for use in self.type_uses(
+                    base.value if isinstance(base, ast.Subscript) else base, scope, visited
+                )
+            ):
+                yield AnnotationName("TypedDict")
+            if any(self.has_class_base(base, scope, PROTOCOL_BASES) for base in bases):
+                yield AnnotationName("typing.Protocol")
+            if any(self.has_class_base(base, scope, FORBIDDEN_MODEL_BASES) for base in bases):
+                yield AnnotationIssue(
+                    "TP009",
+                    "models in function signatures must not inherit from dict, Mapping, MutableMapping or tuple",
+                )
 
     def resolve_name(
         self,
         name: str,
-        visited: frozenset[tuple[AnnotationScope, str]],
-    ) -> Iterator[str]:
-        if name in FORBIDDEN_TYPES or name in RESPONSE_TYPES:
-            yield name
+        visited: frozenset[BindingVisit],
+    ) -> Iterator[TypeUse]:
+        if name in {"str", "builtins.str"}:
+            yield AnnotationName("str")
+        elif (
+            name in FORBIDDEN_TYPES
+            or name in RESPONSE_TYPES
+            or name in PROTOCOL_BASES
+            or name in DATABASE_ROW_TYPES
+        ):
+            yield AnnotationName(name)
+        elif (collection := COLLECTION_TYPES.get(name)) is not None:
+            yield AnnotationIssue("TP006", f"specify element types for '{collection}'")
         elif (imported := self.imported_binding(name)) is not None:
             scope, attribute = imported
             yield from self.resolve_binding(attribute, scope, visited)
@@ -343,30 +560,63 @@ class AnnotationPolicy:
     ) -> Iterator[Diagnostic]:
         args = node.args
         positional = (*args.posonlyargs, *args.args)
+        parameters = tuple(
+            parameter
+            for parameter in (*positional, args.vararg, *args.kwonlyargs, args.kwarg)
+            if parameter is not None
+        )
         annotations = []
-        for parameter in (*positional, args.vararg, *args.kwonlyargs, args.kwarg):
-            if parameter is None:
-                continue
+        for parameter in parameters:
             if parameter.annotation is not None:
                 annotations.append(parameter.annotation)
             elif not (method and positional and parameter is positional[0]):
-                yield (
+                yield Diagnostic(
                     parameter.lineno,
                     parameter.col_offset,
                     f"TP001 missing type for parameter '{parameter.arg}'",
                 )
         if node.returns is None:
-            yield node.lineno, node.col_offset, f"TP001 missing return type for function '{node.name}'"
+            yield Diagnostic(
+                node.lineno, node.col_offset, f"TP001 missing return type for function '{node.name}'"
+            )
         else:
             annotations.append(node.returns)
         for annotation in annotations:
-            forbidden = {
-                FORBIDDEN_TYPES[name]
-                for name in self.type_names(annotation, scope)
-                if name in FORBIDDEN_TYPES
-            }
-            for name in sorted(forbidden):
-                yield annotation.lineno, annotation.col_offset, f"TP002 forbidden type '{name}'"
+            messages = set()
+            uses_protocol = False
+            for use in self.type_uses(annotation, scope):
+                if isinstance(use, AnnotationIssue):
+                    messages.add(f"{use.code} {use.message}")
+                elif use in FORBIDDEN_TYPES:
+                    messages.add(f"TP002 forbidden type '{FORBIDDEN_TYPES[use]}'")
+                elif use in PROTOCOL_BASES:
+                    uses_protocol = True
+                elif annotation is node.returns and use in DATABASE_ROW_TYPES:
+                    messages.add("TP011 convert database rows to named DTOs before returning them")
+            for message in sorted(messages):
+                yield Diagnostic(annotation.lineno, annotation.col_offset, message)
+            if uses_protocol and annotation is node.returns:
+                yield from self.dictionary_return_diagnostics(node, scope, parameters)
+        yield from self.query_diagnostics(node, scope, parameters)
+
+    def dictionary_return_diagnostics(
+        self, node: Function, scope: AnnotationScope, parameters: Sequence[ast.arg]
+    ) -> Iterator[Diagnostic]:
+        body_scope = AnnotationScope(scope.package, scope)
+        body_scope.bindings.update((parameter.arg, ()) for parameter in parameters)
+        body_scope.collect(node.body)
+        for child in function_body(node.body):
+            if isinstance(child, ast.Return) and child.value is not None:
+                for value in return_branches(child.value):
+                    if isinstance(value, ast.Dict | ast.DictComp) or (
+                        isinstance(value, ast.Call)
+                        and self.reference_origin(value.func, body_scope) in DICT_BASES
+                    ):
+                        yield Diagnostic(
+                            value.lineno,
+                            value.col_offset,
+                            "TP008 return a named DTO instead of a dictionary as a Protocol",
+                        )
 
     def is_http_route(self, node: Function, scope: AnnotationScope) -> bool:
         for decorator in node.decorator_list:
@@ -423,15 +673,15 @@ class AnnotationPolicy:
             and name.removeprefix("builtins.") not in BUILTIN_QUERY_TYPES
         )
 
-    def needs_query_model(
+    def query_diagnostics(
         self,
         node: Function,
         scope: AnnotationScope,
         parameters: Sequence[ast.arg],
-        body: Sequence[ast.AST],
-    ) -> bool:
+    ) -> Iterator[Diagnostic]:
         request_names = set()
         declares_query = False
+        has_query_model = False
         for parameter in parameters:
             annotation = parameter.annotation
             if annotation is None:
@@ -441,34 +691,37 @@ class AnnotationPolicy:
             if self.reference_origin(request_type, scope) in REQUEST_TYPES:
                 request_names.add(parameter.arg)
             if any(self.is_query(metadata, scope) for metadata in parts[1:]):
-                if self.is_named_query_type(parts[0], scope):
-                    return False
                 declares_query = True
+                has_query_model |= self.is_named_query_type(parts[0], scope)
         if not request_names:
-            return False
-        defaults = (*node.args.defaults, *node.args.kw_defaults)
-        return (
-            declares_query
-            or any(self.is_query(default, scope) for default in defaults)
-            or any(
-                isinstance(child, ast.Attribute)
-                and child.attr == "query_params"
-                and isinstance(child.ctx, ast.Load)
-                and isinstance(child.value, ast.Name)
-                and child.value.id in request_names
-                for child in body
-            )
-        )
+            return
+        if any(
+            isinstance(child, ast.Attribute)
+            and child.attr == "query_params"
+            and isinstance(child.ctx, ast.Load)
+            and isinstance(child.value, ast.Name)
+            and child.value.id in request_names
+            for child in function_body(node.body)
+        ):
+            yield Diagnostic(node.lineno, node.col_offset, "TP004 pass query values through typed parameters")
+        elif not has_query_model:
+            defaults = (*node.args.defaults, *node.args.kw_defaults)
+            if declares_query or any(self.is_query(default, scope) for default in defaults):
+                yield Diagnostic(
+                    node.lineno, node.col_offset, "TP004 use a named query model with Annotated and Query()"
+                )
 
     def http_diagnostics(self, node: Function, scope: AnnotationScope) -> Iterator[Diagnostic]:
         if not self.is_http_route(node, scope):
             return
         if node.returns is not None:
             annotation = node.returns
-            if any(name in RESPONSE_TYPES for name in self.type_names(annotation, scope)):
-                yield annotation.lineno, annotation.col_offset, "TP003 use a concrete HTTP response type"
+            if any(use in RESPONSE_TYPES for use in self.type_uses(annotation, scope)):
+                yield Diagnostic(
+                    annotation.lineno, annotation.col_offset, "TP003 use a concrete HTTP response type"
+                )
             if self.uses_unnamed_union(annotation, scope):
-                yield (
+                yield Diagnostic(
                     annotation.lineno,
                     annotation.col_offset,
                     "TP005 declare the return union with the type statement",
@@ -481,9 +734,6 @@ class AnnotationPolicy:
             for parameter in (*args.posonlyargs, *args.args, args.vararg, *args.kwonlyargs, args.kwarg)
             if parameter is not None
         )
-        if self.needs_query_model(node, scope, parameters, body):
-            yield node.lineno, node.col_offset, "TP004 use a named query model with Annotated and Query()"
-
         body_scope = AnnotationScope(scope.package, scope)
         body_scope.bindings.update((parameter.arg, ()) for parameter in parameters)
         body_scope.collect(node.body)
@@ -493,7 +743,7 @@ class AnnotationPolicy:
                 and isinstance(child.value, ast.Call)
                 and self.reference_origin(child.value.func, body_scope) in RESPONSE_TYPES
             ):
-                yield (
+                yield Diagnostic(
                     child.value.lineno,
                     child.value.col_offset,
                     "TP003 construct a concrete HTTP response type",
@@ -507,18 +757,26 @@ def function_body(statements: Iterable[ast.AST]) -> Iterator[ast.AST]:
             yield from function_body(ast.iter_child_nodes(statement))
 
 
+def return_branches(value: ast.expr) -> Iterator[ast.expr]:
+    if isinstance(value, ast.IfExp):
+        yield from return_branches(value.body)
+        yield from return_branches(value.orelse)
+    else:
+        yield value
+
+
 def scan_functions(
     node: ast.AST,
     scope: AnnotationScope,
     policy: AnnotationPolicy,
-    selected: set[Function] | None,
+    functions: set[Function] | None,
     *,
     in_class: bool = False,
 ) -> Iterator[Diagnostic]:
     if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
         inner = AnnotationScope(scope.package, scope)
         inner.add_type_parameters(node.type_params)
-        if selected is None or node in selected:
+        if functions is None or node in functions:
             method = in_class and not any(
                 scope.qualified_name(decorator) in {"staticmethod", "builtins.staticmethod"}
                 for decorator in node.decorator_list
@@ -527,16 +785,16 @@ def scan_functions(
             yield from policy.http_diagnostics(node, inner)
         inner.collect(node.body)
         for statement in node.body:
-            yield from scan_functions(statement, inner, policy, selected)
+            yield from scan_functions(statement, inner, policy, functions)
     elif isinstance(node, ast.ClassDef):
         inner = AnnotationScope(scope.package, scope)
         inner.add_type_parameters(node.type_params)
         inner.collect(node.body)
         for statement in node.body:
-            yield from scan_functions(statement, inner, policy, selected, in_class=True)
+            yield from scan_functions(statement, inner, policy, functions, in_class=True)
     else:
         for child in ast.iter_child_nodes(node):
-            yield from scan_functions(child, scope, policy, selected, in_class=in_class)
+            yield from scan_functions(child, scope, policy, functions, in_class=in_class)
 
 
 def type_diagnostics(
@@ -548,8 +806,15 @@ def type_diagnostics(
     module = ast.parse(source, filename=str(path))
     snapshot = snapshot or Snapshot()
     scope = module_scope(path, module)
-    selected = changed_functions(previous, source, module) if previous is not None else None
-    yield from scan_functions(module, scope, AnnotationPolicy(snapshot), selected)
+    functions = None
+    if previous is not None:
+        try:
+            old_module = ast.parse(previous)
+        except SyntaxError:
+            pass
+        else:
+            functions = changed_functions(previous, source, old_module, module)
+    yield from scan_functions(module, scope, AnnotationPolicy(snapshot), functions)
 
 
 def line_owners(module: ast.Module, length: int) -> list[Function | None]:
@@ -562,13 +827,11 @@ def line_owners(module: ast.Module, length: int) -> list[Function | None]:
     return owners
 
 
-def changed_functions(previous: bytes, source: bytes, module: ast.Module) -> set[Function]:
+def changed_functions(
+    previous: bytes, source: bytes, old_module: ast.Module, module: ast.Module
+) -> set[Function]:
     old_lines, new_lines = previous.splitlines(), source.splitlines()
     new_owners = line_owners(module, len(new_lines))
-    try:
-        old_module = ast.parse(previous)
-    except SyntaxError:
-        return {node for node in new_owners if node is not None}
     old_owners = line_owners(old_module, len(old_lines))
     changes = SequenceMatcher(None, old_lines, new_lines, autojunk=False).get_opcodes()
     selected: set[Function] = set()
@@ -603,7 +866,7 @@ def read_blobs(ids: Sequence[bytes]) -> list[bytes]:
     for object_id in ids:
         header = stream.readline().split()
         if len(header) != 3 or header[:2] != [object_id, b"blob"] or not header[2].isdigit():
-            raise OSError(f"Git could not read indexed blob {object_id.decode()}")
+            raise OSError(f"Git could not read blob {object_id.decode()}")
         size = int(header[2])
         source = stream.read(size)
         if len(source) != size or stream.read(1) != b"\n":
@@ -614,6 +877,46 @@ def read_blobs(ids: Sequence[bytes]) -> list[bytes]:
 
 def in_scope(path: Path, requested: Sequence[Path]) -> bool:
     return any(path == candidate or path.is_relative_to(candidate) for candidate in requested)
+
+
+def git_changes(*arguments: str) -> Iterator[tuple[Path, bytes | None, bool]]:
+    records = iter(
+        git_output(
+            "--no-optional-locks", "diff", "--raw", "--no-abbrev", "--find-renames", "-z", *arguments
+        ).split(b"\0")
+    )
+    for metadata in filter(None, records):
+        old_mode, _, old_id, new_id, status = metadata.split()
+        path = Path(os.fsdecode(next(records)))
+        if status.startswith((b"R", b"C")):
+            path = Path(os.fsdecode(next(records)))
+        yield path, old_id if old_mode.startswith(b":100") else None, old_id != new_id
+
+
+def previous_sources(entries: Iterable[tuple[Path, bytes | None]]) -> Iterator[tuple[Path, bytes | None]]:
+    ordered = sorted(entries)
+    previous = iter(read_blobs([object_id for _, object_id in ordered if object_id is not None]))
+    for path, object_id in ordered:
+        yield path, next(previous) if object_id is not None else None
+
+
+def worktree_changes(requested: Sequence[Path]) -> Iterator[tuple[Path, bytes | None]]:
+    head = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD"], stdout=subprocess.DEVNULL)
+    if head.returncode == 1:
+        candidates: dict[Path, bytes | None] = {}
+        list_options = ("--cached", "--others")
+    else:
+        head.check_returncode()
+        candidates = {path: previous_id for path, previous_id, _ in git_changes("HEAD", "--", "*.py")}
+        list_options = ("--others",)
+    records = git_output("ls-files", *list_options, "--exclude-standard", "-z", "--", "*.py").split(b"\0")
+    for raw_path in filter(None, records):
+        candidates.setdefault(Path(os.fsdecode(raw_path)), None)
+    return previous_sources(
+        (path, previous_id)
+        for path, previous_id in candidates.items()
+        if path.suffix == ".py" and in_scope(path, requested) and not path.is_symlink() and path.is_file()
+    )
 
 
 class IndexSnapshot(Snapshot):
@@ -637,77 +940,73 @@ class IndexSnapshot(Snapshot):
         self.paths = sorted(path for path in self.indexed_sources if in_scope(path, requested))
 
     def changes(self) -> Iterator[tuple[Path, bytes | None]]:
-        records = iter(
-            git_output(
-                "diff",
-                "--cached",
-                "--raw",
-                "--no-abbrev",
-                "--find-renames",
-                "-z",
-                "--",
-            ).split(b"\0")
+        selected = set(self.paths)
+        return previous_sources(
+            (path, previous_id)
+            for path, previous_id, content_changed in git_changes("--cached", "--")
+            if path in selected and content_changed
         )
-        entries = []
-        for metadata in filter(None, records):
-            old_mode, _, old_id, new_id, status = metadata.split()
-            path = Path(os.fsdecode(next(records)))
-            if status.startswith((b"R", b"C")):
-                path = Path(os.fsdecode(next(records)))
-            if path in self.paths and old_id != new_id:
-                entries.append((path, old_id if old_mode.startswith(b":100") else None))
-        entries.sort()
-        previous = iter(read_blobs([old_id for _, old_id in entries if old_id is not None]))
-        for path, previous_id in entries:
-            yield path, next(previous) if previous_id is not None else None
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(
-        description="Check Python function signatures against the CheckStock type policy."
-    )
+def run_policy(
+    check: Callable[[Path, bytes, Snapshot, bytes | None], Iterator[Diagnostic]],
+    *,
+    description: str,
+    changed_option: str,
+    changed_help: str,
+) -> int:
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument(
         "paths",
         nargs="*",
         type=Path,
-        help="Python files or directories (default: app scripts run.py .githooks/check_type_policy.py)",
+        help=f"Python files or directories (default: {' '.join(path.as_posix() for path in DEFAULT_PATHS)})",
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--index", action="store_true", help="Audit all selected Python files in the Git index")
     mode.add_argument(
-        "--changed-functions",
+        changed_option,
+        dest="changed",
         action="store_true",
-        help="Audit new and changed functions in the Git index compared with HEAD",
+        help=changed_help,
+    )
+    parser.add_argument(
+        "--worktree",
+        action="store_true",
+        help=f"With {changed_option}, audit the working tree, including untracked Python files",
     )
     arguments = parser.parse_args()
+    if arguments.worktree and not arguments.changed:
+        parser.error(f"--worktree requires {changed_option}")
     requested = arguments.paths or DEFAULT_PATHS
-    snapshot: Snapshot
+    snapshot = Snapshot()
     try:
-        if arguments.index or arguments.changed_functions:
+        if arguments.index or arguments.changed:
             checkout = Path.cwd()
-            indexed_paths = [Path(os.path.relpath(path, checkout)) for path in requested]
-            indexed = IndexSnapshot(indexed_paths)
-            snapshot = indexed
-            files = (
-                list(indexed.changes())
-                if arguments.changed_functions
-                else [(path, None) for path in indexed.paths]
-            )
+            git_paths = [Path(os.path.relpath(path, checkout)) for path in requested]
+            if arguments.worktree:
+                files = list(worktree_changes(git_paths))
+            else:
+                indexed = IndexSnapshot(git_paths)
+                snapshot = indexed
+                files = (
+                    list(indexed.changes()) if arguments.changed else [(path, None) for path in indexed.paths]
+                )
         else:
-            snapshot = Snapshot()
             existing = arguments.paths or [path for path in DEFAULT_PATHS if path.exists()]
             paths = {
                 source for path in existing for source in (path.rglob("*.py") if path.is_dir() else (path,))
             }
             files = [(path, None) for path in sorted(paths)]
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
-        print(f"Cannot check the Git index: {error}", file=sys.stderr)
+        input_name = "working tree" if arguments.worktree else "Git index"
+        print(f"Cannot check the {input_name}: {error}", file=sys.stderr)
         return 2
     count = 0
     failed_to_read = False
     for path, previous in files:
         try:
-            diagnostics = sorted(type_diagnostics(path, snapshot.source(path), snapshot, previous))
+            diagnostics = sorted(check(path, snapshot.source(path), snapshot, previous))
         except (OSError, SyntaxError) as error:
             print(f"{path.as_posix()}: {error}", file=sys.stderr)
             failed_to_read = True
@@ -719,6 +1018,15 @@ def main() -> int:
     if failed_to_read:
         return 2
     return int(count > 0)
+
+
+def main() -> int:
+    return run_policy(
+        type_diagnostics,
+        description="Check Python function and method declarations against the CheckStock type policy.",
+        changed_option="--changed-functions",
+        changed_help="Audit new and changed functions and methods versus HEAD (Git index by default)",
+    )
 
 
 if __name__ == "__main__":

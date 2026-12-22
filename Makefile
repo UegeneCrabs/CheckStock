@@ -28,7 +28,8 @@ typecheck:
 	$(PYTHON) -m mypy
 
 type-policy:
-	$(PYTHON) .githooks/check_type_policy.py
+	@status=0; $(PYTHON) .githooks/check_type_policy.py || status=$$?; \
+	$(PYTHON) .githooks/check_class_policy.py || status=$$?; exit $$status
 
 check: lint typecheck
 

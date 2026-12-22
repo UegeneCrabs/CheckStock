@@ -1,3 +1,5 @@
+from typing import Self
+
 from app.dto.stores import Store
 
 STORES: dict[str, Store] = {
@@ -9,6 +11,14 @@ STORES: dict[str, Store] = {
     "gogol": Store(name="GOGOL", color="#06D6A0", initials="GO", text="#fff"),
     "toyka": Store(name="TOYKA", color="#FF6D00", initials="TO", text="#fff"),
 }
+
+
+class StoreSlug(str):
+    def __new__(cls, value: str) -> Self:
+        if not isinstance(value, str) or value not in STORES:
+            raise ValueError(f"Неизвестный кабинет: {value!r}")
+        return super().__new__(cls, value)
+
 
 # Project labels used in Google Sheets (also used by the arrivals register).
 PROJECT_STORE_ALIASES = {

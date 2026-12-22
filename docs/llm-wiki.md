@@ -12,12 +12,12 @@ React-оболочка на TypeScript и Vite находится в `frontend/`
 
 Персональные фичи React регистрируются в `app/core/feature_toggles.py`, проверяются через API в `app/web/routers/feature_toggles.py` и читаются в интерфейсе через `useFeatureToggle`. Активный пользователь с ID 1 управляет назначениями на `/admin/feature-toggles`. [Контракт и команды проверок](feature-toggles.md).
 
-Демонстрационная таблица и карточка Яндекс Маркета находятся в `frontend/src/yandex-economics/`. Страница открывается после проверки сессии и персонального флага. [Правила выбора версии](unit-economics-yandex.md#выбор-версии-страницы).
+Таблица и карточка Яндекс Маркета находятся в `frontend/src/yandex-economics/`. Страница открывается после проверки сессии и персонального флага и читает API v2 из `app/web/api/yandex_unit_economics.py`. [Правила выбора версии](unit-economics-yandex.md#выбор-версии-страницы) · [Контракт API v2](unit-economics-yandex.md#api-v2-таблицы-и-карточки).
 
 | Задача | Сначала открыть |
 |---|---|
 | Спецификация, проектирование кейсов и реализация в отдельных чатах, маршрут правок документации | [Корневые инструкции](../AGENTS.md), [этапы и передача задачи](../.agents/skills/checkstock-task-guide/SKILL.md#спланировать-новую-задачу), [документы по именам веток](tasks/) |
-| Разработка backend | [Инструкции backend](../app/AGENT.md) |
+| Разработка backend | [Инструкции backend](../app/AGENT.md), [проверки SQLAlchemy и типизации перед коммитом](../.githooks/README.md) |
 | Разработка frontend | [Инструкции frontend](../frontend/AGENT.md) |
 | Краткие сценарии контрактов: условия и вход → ожидаемый выход; подробные тест-кейсы | [Единые правила тестирования](../.agents/skills/checkstock-testing/SKILL.md), [backend-кейсы и правила](test-cases/backend/AGENT.md), [frontend-кейсы и правила](test-cases/frontend/AGENT.md) |
 | Перенос интерфейса на React | [Скилл переноса](../.agents/skills/checkstock-react-migration/SKILL.md), `frontend/`, текущая страница в `templates/`, `static/` и `app/web/routers/` |
@@ -147,7 +147,9 @@ React-оболочка на TypeScript и Vite находится в `frontend/`
 Из корня проекта установите `requirements-dev.txt`, скопируйте `.env.example` в `.env`, добавьте необходимые файлы в `secrets/` и запустите `python run.py` с активированным окружением. Команда запускает сайт с reload и планировщик в одном терминале; `Ctrl+C` останавливает оба процесса. Для Docker используйте `docker compose --env-file .env -f deploy/docker-compose.yml up --build -d`; Compose запускает отдельный сервис `scheduler` и требует `POSTGRES_PASSWORD` в `.env`. Веб проверяется через `/healthz` и `/readyz`, планировщик — командой `python -m app.jobs.worker --healthcheck`.
 
 Для проверок Ruff запустите `python -m ruff format --check app scripts run.py` и `python -m ruff check app scripts run.py`.
-Перед коммитом Git hook проверяет сигнатуры новых и изменённых функций в индексе, запускает `npm --prefix frontend test` и `unittest` для `.githooks/` и `tests/`. Для push и открытия PR используется результат этого прогона. [Настройка pre-commit](../.githooks/README.md).
+Перед коммитом Git hook сравнивает индекс Git с `HEAD`. Он проверяет правила SQLAlchemy для новых функций. Типизацию изменённых функций и методов проверяет `check_type_policy.py`, а поля и наследование классов — `check_class_policy.py`. В полях действует общий запрет на `dict`, `JsonValue` и другие широкие типы. Режим `--worktree` проверяет рабочую копию. Затем хук запускает `npm --prefix frontend test` и `unittest` для `.githooks/` и `tests/`. Для push и открытия PR используется результат этого прогона. [Настройка pre-commit](../.githooks/README.md).
+
+При отправке текущей рабочей ветки `pre-push` обновляет `origin/master` и при необходимости выполняет rebase. После успешного rebase нужно повторить `git push`. При конфликте хук показывает затронутые файлы и останавливает отправку. [Правила pre-push](../.githooks/README.md#перед-отправкой-ветки).
 
 После объединения локальной ветки и stash 19 октября 2026 года модули Ozon подключены через `app/jobs/ozon.py`, `app/web/ozon_jobs.py` и `app/web/routers/ozon_economics.py`. Страница использует асинхронный JSON API; пять задач обслуживают заказы, цены с комиссией, закрытие дней, рекламу и дневную логистику. Общие складские страницы сохраняют прежние обработчики; [фактические подключения и совместимость](architecture.md#состояние-объединения-19-октября-2026).
 

@@ -1,62 +1,80 @@
 import { useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import type { Product } from './demo'
+import { ApiError, calculationPath, useYandexResource, valueLabels } from './api'
+import type { AddressedCalculation, Calculations, Period, Prices } from './api'
+import { format, numeric } from './products'
+import type { Product } from './products'
 import { ProductHistory } from './ProductHistory'
 
 const fields = [
-  ['Цена без СПП', '1000', '₽'], ['Цена с СПП', '900', '₽'], ['СПП, %', '10%'],
-  ['Цена с картой Пэй', '855', '₽'], ['Скидка Яндекс Пэй, %', '5%'],
-  ['ДРР с выкупом', '10', '%'], ['Процент выкупа', '80', '%'],
-  ['Реклама на один выкуп', '45,00', '₽'], ['Закупочная стоимость', '500', '₽'], ['Затраты на ФФ', '75', '₽'],
+  'seller_price', 'buyer_price', 'pay_price', 'plan_drr', 'buyout_percent',
+  'advertising_per_buyout', 'purchase_price', 'fulfillment_cost',
 ] as const
-
-const detailedFields = [
-  ['Комиссия ЯМ, %', '12', '%'], ['Приём платежа (Эквайринг 2)', '18', '₽'],
-  ['Перевод платежа (Эквайринг1)', '1,6', '%'], ['НДС, %', '20', '%'], ['УСН, %', '6', '%'],
-  ['Логистика на один выкуп', '68', '₽'],
+const detailedFields = ['commission_percent', 'payment_acceptance', 'acquiring_percent', 'vat_percent', 'usn_percent',
+  'logistics_total'] as const
+const parameterGroups = [
+  { name: 'Комиссии и налоги', keys: ['commission_percent', 'payment_acceptance', 'acquiring_percent', 'vat_percent', 'usn_percent'] },
+  { name: 'Продажи и реклама', keys: ['seller_price', 'buyer_price', 'pay_price', 'buyout_percent', 'plan_drr'] },
+  { name: 'Логистика', keys: ['logistics_total', 'volume_l', 'delivery_customer', 'middle_mile', 'delivery_other',
+    'logistics_returns', 'transit_cost', 'length', 'width', 'height', 'weight'] },
+  { name: 'Прочие расходы', keys: ['company_commission_percent', 'loss_percent', 'disposal_cost'] },
 ] as const
+const costLabels: Record<string, string> = {
+  commission: 'Комиссия ЯМ', payment_acceptance: 'Приём платежа', acquiring: 'Перевод платежа',
+  vat: 'НДС', usn: 'УСН', purchase: 'Закупочная стоимость', fulfillment: 'Затраты на ФФ',
+  logistics: 'Логистика', delivery: 'Доставка', transit: 'Транзит', returns: 'Возвраты',
+  repeat_delivery: 'Повторная доставка', advertising: 'Реклама', company_commission: 'Комиссия компании',
+  loss: 'Потери', disposal: 'Утилизация', payment: 'Платёж',
+}
 
-const costs = [
-  ['Комиссия ЯМ', '120 ₽'], ['Логистика', '68 ₽'], ['Закупочная стоимость', '500 ₽'],
-  ['Затраты на ФФ', '75 ₽'], ['Реклама', '45 ₽'],
-]
+function priceSource(key: keyof typeof valueLabels, price: Prices | undefined) {
+  if (key !== 'seller_price' && key !== 'buyer_price' && key !== 'pay_price') return undefined
+  if (numeric(price?.[key]) === null) return 'Нет цены или сохранённой скидки'
+  if (key === 'seller_price') return price?.seller_fresh ? 'API: цена продавца' : 'Последняя цена продавца из API'
+  if (key === 'buyer_price') return price?.buyer_estimated ? 'Расчётная: по последнему СПП' : 'Витрина: цена с СПП'
+  return price?.pay_estimated ? 'Расчётная: по последней скидке Пэй' : 'Витрина: цена с Пэй'
+}
 
-type Scheme = 'FBY' | 'FBS'
-
-function Calculator({ scheme, onScheme }: { scheme: Scheme; onScheme: (scheme: Scheme) => void }) {
+function Calculator({ calculation }: { calculation: AddressedCalculation }) {
   const [detailed, setDetailed] = useState(false)
+  const config = calculation.ym_economics
+  const result = config?.calculator_result ?? config?.result
+  const values = config?.calculator_values ?? config?.values
+  const price = calculation.price_check
   return <section className="ue1c-calculator ym-economics">
     <header className="ue1c-calculator-head">
       <h3>Расчёт чистой прибыли</h3>
-      <div className="ue1c-calculator-tools">
-        <label className="ue1c-calculator-mode">
-          <span>Подробный расчёт</span>
-          <input type="checkbox" role="switch" aria-controls="yandex-calculator-inputs"
-            checked={detailed} onChange={event => setDetailed(event.target.checked)} />
-          <i aria-hidden="true" />
-        </label>
-        <button className="ue1c-calculator-reset" type="button" disabled>Сбросить</button>
-      </div>
+      <label className="ue1c-calculator-mode">
+        <span>Подробный расчёт</span>
+        <input type="checkbox" role="switch" aria-controls="yandex-calculator-inputs"
+          checked={detailed} onChange={event => setDetailed(event.target.checked)} />
+        <i aria-hidden="true" />
+      </label>
     </header>
-    <label className="ym-scheme-row">
-      <span>Модель работы</span>
-      <select className="ym-scheme" aria-label="Модель работы" value={scheme}
-        onChange={event => onScheme(event.target.value === 'FBS' ? 'FBS' : 'FBY')}>
-        <option>FBY</option><option>FBS</option>
-      </select>
-      <span>FBY и FBS используют общие данные и расчёт.</span>
-    </label>
+    <div className="ym-scheme-row">Модель работы · {config?.scheme ?? 'FBY'}</div>
     <div className="ue1c-calculator-body">
       <div className="ue1c-calculator-inputs" id="yandex-calculator-inputs">
-        {(detailed ? [...fields, ...detailedFields] : fields).map(([label, value, unit]) => unit
-          ? <label className="ue1c-calculator-row" key={label}><span>{label}</span>
-            <span className="ue1c-calculator-field"><input aria-label={label} value={value} readOnly /><b>{unit}</b></span>
+        {(detailed ? [...fields, ...detailedFields] : fields).map(key => {
+          const [label, unit] = valueLabels[key]
+          const source = priceSource(key, price)
+          const sourceId = source ? `yandex-price-source-${key}` : undefined
+          const estimated = (key === 'buyer_price' && price?.buyer_estimated) || (key === 'pay_price' && price?.pay_estimated)
+          return <label className="ue1c-calculator-row" key={key}>
+            <span>{label}{estimated && <small> · оценка</small>}
+              {source && <small id={sourceId} className="ym-price-source">{source}</small>}
+            </span>
+            <span className="ue1c-calculator-field">
+              <input aria-label={label} aria-describedby={sourceId} value={format(values?.[key])} readOnly /><b>{unit}</b>
+            </span>
           </label>
-          : <div className="ue1c-calculator-row ym-computed-row" key={label}><span>{label}</span><strong>{value}</strong></div>)}
+        })}
       </div>
       <aside className="ue1c-calculator-results">
-        <div><span>Чистая прибыль</span><strong className="is-negative">-125,5 ₽</strong></div>
-        <div><span>ROI</span><strong className="is-negative">-25,1%</strong></div>
+        <div><span>Чистая прибыль</span><strong className={Number(result?.margin) < 0 ? 'is-negative' : undefined}>
+          {format(result?.margin, '₽')}
+        </strong></div>
+        <div><span>ROI</span><strong className={Number(result?.roi) < 0 ? 'is-negative' : undefined}>{format(result?.roi, '%')}</strong></div>
+        {(result?.messages ?? []).map(message => <p key={message}>{message}</p>)}
       </aside>
     </div>
     <footer className="ue1c-calculator-actions">
@@ -66,122 +84,72 @@ function Calculator({ scheme, onScheme }: { scheme: Scheme; onScheme: (scheme: S
   </section>
 }
 
-function Parameters({ product, scheme }: { product: Product; scheme: Scheme }) {
-  const groups = [
-    { name: 'Товар', values: [
-      ['Категория', 'Демонстрационная категория ЯМ'], ['Категория проверена', '—'],
-      ['Артикул', product.article], ['Баркод', product.barcode], ['Магазин', product.store],
-      ['Закупочная стоимость', '500 ₽'], ['Затраты на ФФ', '75 ₽'], ['Модель работы', 'FBY / FBS — общий расчёт'],
-    ] },
-    { name: 'Комиссии и налоги', values: [
-      ['Комиссия ЯМ, %', '12 %'], ['Приём платежа (Эквайринг 2)', '18 ₽'],
-      ['Перевод платежа (Эквайринг1)', '1,6 %'], ['НДС, %', '20 %'], ['УСН, %', '6 %'],
-      ['Комиссия по категории', '—'], ['Комиссия категории проверена', '—'],
-    ] },
-    { name: 'Продажи и реклама', values: [
-      ['Цена без СПП', '1 000 ₽'], ['Цена с СПП', '900 ₽'], ['Процент выкупа', '80 %'],
-      ['Общий ДРР · выбранный период', '10%'], ['Реклама · выбранный период', '1 000 ₽'],
-    ] },
-    { name: 'Логистика', values: [
-      ['Логистика на один выкуп', '68 ₽'], ['Объём', '1,92 л'], ['Доставка покупателю', '—'],
-      ['Средняя миля', '—'], ['Прочая доставка', '—'], ['Возвраты', '—'], ['Транзит', '—'],
-      ['Длина', '20 см'], ['Ширина', '12 см'], ['Высота', '8 см'], ['Вес', '0,4 кг'],
-    ] },
-    { name: 'Прочие расходы', values: [
-      ['Комиссия компании', '—'], ['Потери', '—'], ['Утилизация', '—'],
-    ] },
-  ]
+function ParameterGroup({ name, values }: { name: string; values: string[][] }) {
+  return <section className="ue1c-parameter-group">
+    <h4>{name}</h4>
+    <dl className="ym-costs">
+      {values.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+    </dl>
+  </section>
+}
+
+function Parameters({ product, calculation, period }: {
+  product: Product; calculation: AddressedCalculation; period: Period
+}) {
+  const config = calculation.ym_economics
+  const values = config?.values
+  const costs = Object.entries(config?.result?.costs ?? {})
+  const actual = calculation.economics_7d
   return <>
     <div className="ue1c-section-head"><h3>Параметры расчёта</h3><span>Яндекс Маркет</span></div>
     <div className="ue1c-parameter-groups">
-      {groups.map(({ name, values }) => <section className="ue1c-parameter-group" key={name}>
-        <h4>{name}</h4>
-        <div className="ue1c-parameter-grid">
-          {values.map(([label, value]) => <div className="ue1c-parameter" key={label}>
-            <span>{label}</span><strong title={value}>{value}</strong>
-          </div>)}
-        </div>
-      </section>)}
-      <div className="ue1c-parameter-save">
-        <span>Действующие параметры · {scheme}</span><span>Параметры задаёт администратор</span>
-      </div>
-      <section className="ue1c-parameter-group">
-        <h4>Экономика за период</h4>
-        <div className="ym-period is-incomplete">
-          <strong>Экономика за 7 завершённых дней · {scheme}</strong>
-          <span>Маржа: 1 200 ₽ · ROI: 24%</span><small>Дней с данными: 3/7</small>
-          <small>01.10.2026 — 03.10.2026</small>
-        </div>
-      </section>
-      <section className="ue1c-parameter-group">
-        <h4>Расходы по расчёту</h4>
-        <dl className="ym-costs">{costs.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-      </section>
+      <ParameterGroup name="Товар" values={[
+        ['Категория', values?.category_name || '—'], ['Артикул', product.article], ['Баркод', product.barcode],
+        ['Магазин', product.store], ['Закупочная стоимость', format(values?.purchase_price, '₽')],
+        ['Затраты на ФФ', format(values?.fulfillment_cost, '₽')], ['Модель работы', config?.scheme ?? 'FBY'],
+        ['Доступно к продаже', format(product.stock?.sellable)], ['В пути', format(product.stock?.inbound, '', product.stock?.inbound_partial)],
+      ]} />
+      {parameterGroups.map(({ name, keys }) => <ParameterGroup key={name} name={name} values={keys.map(key => {
+        const [label, unit] = valueLabels[key]
+        return [label, format(values?.[key], unit)]
+      })} />)}
+      <ParameterGroup name="Экономика за выбранный период" values={[
+        ['Период', period.period_from + ' — ' + period.period_to], ['Прибыль', format(actual?.margin, '₽')],
+        ['ROI', format(actual?.roi, '%')], ['Общий ДРР', format(calculation.advertising?.drr, '%')],
+        ['Реклама', format(calculation.advertising?.spend, '₽')],
+        ['Дней с данными', format(actual?.margin_coverage?.days) + ' / ' + period.period_days],
+      ]} />
+      <ParameterGroup name="Расходы по расчёту" values={costs.flatMap(([key, cost]) => {
+        if (!(key in costLabels) && numeric(cost) === null) return []
+        return [[costLabels[key] ?? key, format(cost, '₽')]]
+      })} />
     </div>
   </>
-}
-
-function PriceConfirmation({ product, onClose, closeButton }: {
-  product: Product
-  onClose: () => void
-  closeButton: React.RefObject<HTMLButtonElement | null>
-}) {
-  return <div className="ue1c-modal-backdrop is-open">
-    <section className="ue1c-modal" role="dialog" aria-modal="true" aria-labelledby="yandex-confirm-title">
-      <header className="ue1c-modal-head">
-        <div><h2 id="yandex-confirm-title">Подтвердите изменение цены</h2>
-          <p>{product.store} · {product.article} · {product.title}</p></div>
-        <button type="button" className="ue1c-close" aria-label="Закрыть подтверждение" ref={closeButton} onClick={onClose}>×</button>
-      </header>
-      <div className="ue1c-price-confirm-body">
-        <strong className="ue1c-price-confirm-target">Цена продавца: 1 100 ₽</strong>
-        <div className="ue1c-price-confirm-grid">
-          <span>Цена без СПП</span><span className="is-old">1 000 ₽</span><span className="is-new">→ 1 100 ₽</span>
-        </div>
-        <p className="ue1c-price-confirm-warning">
-          Изменится общая цена товара в кабинете Яндекс Маркета «{product.store}» для FBY и FBS.
-          Индивидуальные цены магазинов и цены акций сохраняются. Цены покупателя и с Пэй определяет Маркет.
-          Применение занимает несколько минут, возможен карантин цены.
-        </p>
-      </div>
-      <footer className="ue1c-modal-foot">
-        <button className="ue1c-modal-tool" type="button" onClick={onClose}>Отмена</button>
-        <button className="ue1c-primary-button" type="button" disabled>Подтвердить и отправить</button>
-      </footer>
-    </section>
-  </div>
 }
 
 const tabs = [['economics', 'Экономика'], ['params', 'Параметры 1С']] as const
 type Tab = typeof tabs[number][0]
 
-export function ProductDrawer({ product, initialPriceConfirmation, onClose }: {
-  product: Product
-  initialPriceConfirmation: boolean
-  onClose: () => void
-}) {
+export function ProductDrawer({ product, period, onClose }: { product: Product; period: string; onClose: () => void }) {
   const [tab, setTab] = useState<Tab>('economics')
-  const [scheme, setScheme] = useState<Scheme>('FBY')
-  const [confirming, setConfirming] = useState(initialPriceConfirmation)
+  const { state, retry } = useYandexResource<Calculations<AddressedCalculation>>(calculationPath(period, product.calculation))
   const closeButton = useRef<HTMLButtonElement>(null)
-  const confirmClose = useRef<HTMLButtonElement>(null)
   const tabList = useRef<HTMLDivElement>(null)
   const body = useRef<HTMLDivElement>(null)
+  const response = state.status === 'ready' ? state.data : undefined
+  const calculation = response?.calculations[0]
+  const missing = (response && !calculation) || (state.status === 'error' && state.error instanceof ApiError && state.error.status === 404)
 
-  useEffect(() => {
-    (confirming ? confirmClose : closeButton).current?.focus()
-  }, [confirming])
-
+  useEffect(() => { closeButton.current?.focus() }, [])
   useEffect(() => {
     function escape(event: globalThis.KeyboardEvent) {
       if (event.key !== 'Escape' || event.defaultPrevented) return
       event.preventDefault()
-      if (confirming) setConfirming(false)
-      else onClose()
+      onClose()
     }
     document.addEventListener('keydown', escape)
     return () => document.removeEventListener('keydown', escape)
-  }, [confirming, onClose])
+  }, [onClose])
 
   function selectTab(next: Tab) {
     setTab(next)
@@ -198,9 +166,11 @@ export function ProductDrawer({ product, initialPriceConfirmation, onClose }: {
 
   return <>
     <div className="ue1c-overlay is-open" aria-hidden="true" onClick={onClose} />
-    <aside className="ue1c-drawer is-open" aria-labelledby="yandex-drawer-title" inert={confirming}>
+    <aside className="ue1c-drawer is-open" aria-labelledby="yandex-drawer-title">
       <header className="ue1c-drawer-head">
-        <div className="ue1c-drawer-thumb" aria-hidden="true">{product.thumbnail}</div>
+        <div className="ue1c-drawer-thumb" aria-hidden="true">
+          {product.image ? <img src={product.image} alt="" /> : product.title[0]}
+        </div>
         <div>
           <h2 id="yandex-drawer-title" title={product.title}>{product.title}</h2>
           <div className="ue1c-drawer-meta">{product.store} · <span>Арт. <strong>{product.article}</strong></span>
@@ -215,17 +185,27 @@ export function ProductDrawer({ product, initialPriceConfirmation, onClose }: {
           onClick={() => selectTab(key)} onKeyDown={moveTab}>{label}</button>)}
       </div>
       <div className="ue1c-drawer-body" ref={body}>
-        <section className="ue1c-tab-panel" id="yandex-panel-economics" aria-labelledby="yandex-tab-economics"
-          role="tabpanel" hidden={tab !== 'economics'}>
-          <Calculator scheme={scheme} onScheme={setScheme} />
-          <ProductHistory />
-        </section>
-        <section className="ue1c-tab-panel" id="yandex-panel-params" aria-labelledby="yandex-tab-params"
-          role="tabpanel" hidden={tab !== 'params'}>
-          <Parameters product={product} scheme={scheme} />
-        </section>
+        {state.status === 'loading' && <div className="ue1c-load-state" role="status">
+          <i aria-hidden="true" />Загружаем данные товара…
+        </div>}
+        {missing && <div className="ue1c-empty" role="alert">Товар не найден.</div>}
+        {state.status === 'error' && !missing && <div className="ue1c-load-state ue1c-load-state--error" role="alert">
+          <strong>Не удалось загрузить карточку</strong>
+          {state.error instanceof Error && <span>{state.error.message}</span>}
+          <button type="button" onClick={retry}>Повторить</button>
+        </div>}
+        {response && calculation && <>
+          <section className="ue1c-tab-panel" id="yandex-panel-economics" aria-labelledby="yandex-tab-economics"
+            role="tabpanel" hidden={tab !== 'economics'}>
+            <Calculator calculation={calculation} />
+            <ProductHistory history={calculation.ym_economics?.history} period={response} />
+          </section>
+          <section className="ue1c-tab-panel" id="yandex-panel-params" aria-labelledby="yandex-tab-params"
+            role="tabpanel" hidden={tab !== 'params'}>
+            <Parameters product={product} calculation={calculation} period={response} />
+          </section>
+        </>}
       </div>
     </aside>
-    {confirming && <PriceConfirmation product={product} closeButton={confirmClose} onClose={() => setConfirming(false)} />}
   </>
 }

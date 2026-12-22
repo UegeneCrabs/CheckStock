@@ -1,9 +1,15 @@
 """Daily Yandex history and current source snapshots, independent of WB ledgers."""
 
 import json
+from dataclasses import dataclass, field
 from datetime import date, timedelta
+from typing import NamedTuple
 
-from app.repositories.core import WRITE_LOCK, get_connection
+from sqlalchemy import String, column, null, select, values
+
+from app.dto.yandex_economics import AdvertisingDay, SalesOrderDay
+from app.infrastructure.orm import UnitEconomicsYandexDailyMetricRecord, UnitEconomicsYandexLoadedDayRecord
+from app.repositories.core import WRITE_LOCK, get_connection, read_connection
 from app.yandex.advertising_metrics import BREAKDOWN_SOURCE, SHELF_SOURCE
 
 MARKETPLACE = "YANDEX MARKET"
@@ -196,6 +202,104 @@ def get_history(
     return [json.loads(row["data_json"]) for row in rows], {row["day"] for row in loaded}
 
 
+@dataclass(slots=True)
+class OrderHistory:
+    rows: list[SalesOrderDay] = field(default_factory=list)
+    loaded_days: set[str] = field(default_factory=set)
+
+
+@dataclass(slots=True)
+class AdvertisingHistory:
+    rows: list[AdvertisingDay] = field(default_factory=list)
+    loaded_days: set[str] = field(default_factory=set)
+
+
+@dataclass(slots=True)
+class CalculationHistory:
+    orders: OrderHistory = field(default_factory=OrderHistory)
+    advertising: AdvertisingHistory = field(default_factory=AdvertisingHistory)
+    breakdown_days: set[str] = field(default_factory=set)
+
+
+class CalculationWindow(NamedTuple):
+    start: str
+    end: str
+
+
+def _calculation_windows(
+    period_start: str, period_end: str, recent_start: str, recent_end: str
+) -> tuple[CalculationWindow, ...]:
+    if recent_start > recent_end:
+        return (CalculationWindow(period_start, period_end),)
+    if recent_start <= period_end:
+        return (CalculationWindow(min(period_start, recent_start), max(period_end, recent_end)),)
+    return (CalculationWindow(period_start, period_end), CalculationWindow(recent_start, recent_end))
+
+
+def get_calculation_history(
+    store: str,
+    orders_start: str,
+    period_start: str,
+    period_end: str,
+    today: str,
+    *,
+    article: str | None = None,
+    include_calculator: bool = False,
+) -> CalculationHistory:
+    current_day = date.fromisoformat(today)
+    yesterday = (current_day - timedelta(days=1)).isoformat()
+    recent_start = (current_day - timedelta(days=7)).isoformat() if include_calculator else today
+    windows = [
+        ("orders", orders_start, today),
+        *(
+            ("advertising", start, end)
+            for start, end in _calculation_windows(period_start, period_end, recent_start, today)
+        ),
+        *(
+            (BREAKDOWN_SOURCE, start, end)
+            for start, end in _calculation_windows(period_start, period_end, recent_start, yesterday)
+        ),
+    ]
+    window = (
+        values(column("source", String), column("first_day", String), column("last_day", String))
+        .data(windows)
+        .cte("source_window")
+    )
+    metric = UnitEconomicsYandexDailyMetricRecord.__table__
+    loaded = UnitEconomicsYandexLoadedDayRecord.__table__
+    facts = (
+        select(metric.c.source, metric.c.day, metric.c.article, metric.c.data_json)
+        .join_from(window, metric, metric.c.source == window.c.source)
+        .where(
+            metric.c.store_slug == store,
+            metric.c.source != BREAKDOWN_SOURCE,
+            metric.c.day.between(window.c.first_day, window.c.last_day),
+        )
+    )
+    if article is not None:
+        facts = facts.where(metric.c.article == article)
+    confirmations = (
+        select(loaded.c.source, loaded.c.day, null().label("article"), null().label("data_json"))
+        .join_from(window, loaded, loaded.c.source == window.c.source)
+        .where(loaded.c.store_slug == store, loaded.c.day.between(window.c.first_day, window.c.last_day))
+    )
+    # One statement observes facts and confirmations in the same database snapshot.
+    statement = facts.union_all(confirmations).order_by("day", "article")
+    history = CalculationHistory()
+    with read_connection() as conn:
+        for source, day, sku, payload in conn.execute(statement):
+            if source == BREAKDOWN_SOURCE:
+                history.breakdown_days.add(day)
+            elif sku is None:
+                daily = history.orders if source == "orders" else history.advertising
+                daily.loaded_days.add(day)
+            elif source == "orders":
+                history.orders.rows.append(SalesOrderDay.model_validate_json(payload))
+            else:
+                history.advertising.rows.append(AdvertisingDay.model_validate_json(payload))
+    return history
+
+
 def loaded_day_times(store: str, source: str, start: str, end: str) -> dict[str, str]:
     with get_connection() as conn:
         rows = conn.execute(
@@ -267,19 +371,23 @@ def record_error(store_slug: str, source: str, error: str, now: str) -> None:
         conn.commit()
 
 
-def get_daily_orders(store_slug: str, date_from: str, date_to_exclusive: str) -> list[dict]:
+def get_daily_orders(
+    store_slug: str, date_from: str, date_to_exclusive: str, *, article: str | None = None
+) -> list[SalesOrderDay]:
+    article_filter = " AND article=?" if article is not None else ""
+    parameters = (store_slug, MARKETPLACE, date_from, date_to_exclusive)
     with get_connection() as conn:
         rows = conn.execute(
-            """
+            f"""
             SELECT article, substr(ordered_at, 1, 10) AS day,
                    SUM(quantity) AS orders_count, SUM(order_amount) AS orders_amount,
                    SUM(cancelled_quantity) AS cancel_count,
                    SUM(cancelled_amount) AS cancel_amount,
                    SUM(sold_quantity) AS sold_count
               FROM sales_order_lines
-             WHERE store_slug=? AND marketplace=? AND ordered_at>=? AND ordered_at<?
+             WHERE store_slug=? AND marketplace=? AND ordered_at>=? AND ordered_at<?{article_filter}
              GROUP BY article, substr(ordered_at, 1, 10)
             """,
-            (store_slug, MARKETPLACE, date_from, date_to_exclusive),
+            (*parameters, article) if article is not None else parameters,
         ).fetchall()
-    return [dict(row) for row in rows]
+    return [SalesOrderDay.model_validate(dict(row)) for row in rows if row["article"] is not None]

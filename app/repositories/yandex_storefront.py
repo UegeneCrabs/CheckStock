@@ -1,18 +1,69 @@
 """Latest verified prices and attempts, shared by the collector and the website."""
 
 import json
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import select
 
 from app.core.domain import MOSCOW_TIMEZONE
 from app.dto.yandex_price_history import YandexPriceObservation
+from app.infrastructure.orm import YandexStorefrontPriceRecord
 from app.infrastructure.yandex_price_history_repository import YandexPriceHistoryWriter, lock_history
 from app.repositories import yandex_assortment
-from app.repositories.core import WRITE_LOCK, get_connection
+from app.repositories.core import WRITE_LOCK, get_connection, read_connection
 from app.yandex.price_calculation import discount_percent, discounted_price, paired_at, positive
 from app.yandex.storefront_schedule import next_run_at
 
 LEASE_SECONDS = 600
 PRICE_MAX_AGE_SECONDS = 2 * 60 * 60
+
+
+@dataclass(frozen=True, slots=True)
+class ArticlePrice:
+    seller_price: float | None = None
+    seller_checked_at: str | None = None
+    buyer_price: float | None = None
+    price_checked_at: str | None = None
+    buyer_seller_price: float | None = None
+    pay_price: float | None = None
+    pay_checked_at: str | None = None
+    pay_seller_price: float | None = None
+    pay_buyer_price: float | None = None
+    spp_percent: float | None = None
+    spp_checked_at: str | None = None
+    pay_discount_percent: float | None = None
+    pay_discount_checked_at: str | None = None
+    status: str | None = None
+    checked_at: str | None = None
+    message: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PriceOrigins:
+    seller_price: str | None
+    buyer_price: str | None
+    pay_price: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedArticlePrices:
+    seller_price: float | None
+    buyer_price: float | None
+    pay_price: float | None
+    origins: PriceOrigins
+    buyer_estimated: bool
+    pay_estimated: bool
+    spp_percent: float | None
+    spp_checked_at: str | None
+    pay_discount_percent: float | None
+    pay_discount_checked_at: str | None
+    price_checked_at: str | None
+    pay_checked_at: str | None
+    seller_checked_at: str | None
+    checked_at: str | None
+    status: str | None
+    message: str | None
 
 
 def cooldown(at: datetime | None = None) -> dict | None:
@@ -225,64 +276,52 @@ def refresh_assortment() -> None:
         connection.commit()
 
 
-def resolved_prices(row: dict) -> dict:
+def resolved_prices(row: ArticlePrice | None) -> ResolvedArticlePrices:
     """Observed prices while current; estimates keep the last real discounts indefinitely."""
-    seller = positive(row.get("seller_price"))
+    if row is None:
+        row = ArticlePrice()
+    seller = positive(row.seller_price)
     buyer_current = (
-        row.get("status") == "ok"
-        and row.get("price_checked_at") == row.get("checked_at")
-        and fresh(row.get("price_checked_at"))
-        and (row.get("buyer_seller_price") is None or row["buyer_seller_price"] == seller)
+        row.status == "ok"
+        and row.price_checked_at == row.checked_at
+        and fresh(row.price_checked_at)
+        and (row.buyer_seller_price is None or row.buyer_seller_price == seller)
     )
-    buyer = (
-        positive(row.get("buyer_price"))
-        if buyer_current
-        else discounted_price(seller, row.get("spp_percent"))
-    )
+    buyer = positive(row.buyer_price) if buyer_current else discounted_price(seller, row.spp_percent)
     pay_current = (
-        row.get("status") in {"ok", "price_missing"}
-        and row.get("pay_checked_at") == row.get("checked_at")
-        and fresh(row.get("pay_checked_at"))
-        and (row.get("pay_seller_price") is None or row["pay_seller_price"] == seller)
-        and (row.get("pay_buyer_price") is None or row["pay_buyer_price"] == buyer)
+        row.status in {"ok", "price_missing"}
+        and row.pay_checked_at == row.checked_at
+        and fresh(row.pay_checked_at)
+        and (row.pay_seller_price is None or row.pay_seller_price == seller)
+        and (row.pay_buyer_price is None or row.pay_buyer_price == buyer)
     )
-    pay = (
-        positive(row.get("pay_price"))
-        if pay_current
-        else discounted_price(buyer, row.get("pay_discount_percent"))
+    pay = positive(row.pay_price) if pay_current else discounted_price(buyer, row.pay_discount_percent)
+    missing_origin = "Нет цены или сохранённой скидки"
+    seller_origin = "API: цена продавца" if fresh(row.seller_checked_at) else "Последняя цена продавца из API"
+    buyer_origin = "Витрина: цена с СПП" if buyer_current else "Расчётная: по последнему СПП"
+    pay_origin = "Витрина: цена с Пэй" if pay_current else "Расчётная: по последней скидке Пэй"
+    return ResolvedArticlePrices(
+        seller_price=seller,
+        buyer_price=buyer,
+        pay_price=pay,
+        origins=PriceOrigins(
+            seller_price=seller_origin if seller is not None else missing_origin,
+            buyer_price=buyer_origin if buyer is not None else missing_origin,
+            pay_price=pay_origin if pay is not None else missing_origin,
+        ),
+        buyer_estimated=buyer is not None and not buyer_current,
+        pay_estimated=pay is not None and not pay_current,
+        spp_percent=row.spp_percent,
+        spp_checked_at=row.spp_checked_at,
+        pay_discount_percent=row.pay_discount_percent,
+        pay_discount_checked_at=row.pay_discount_checked_at,
+        price_checked_at=row.price_checked_at,
+        pay_checked_at=row.pay_checked_at,
+        seller_checked_at=row.seller_checked_at,
+        checked_at=row.checked_at,
+        status=row.status,
+        message=row.message,
     )
-    origins = {
-        "seller_price": "API: цена продавца"
-        if fresh(row.get("seller_checked_at"))
-        else "Последняя цена продавца из API",
-        "buyer_price": "Витрина: цена с СПП" if buyer_current else "Расчётная: по последнему СПП",
-        "pay_price": "Витрина: цена с Пэй" if pay_current else "Расчётная: по последней скидке Пэй",
-    }
-    values = {"seller_price": seller, "buyer_price": buyer, "pay_price": pay}
-    for key, value in values.items():
-        if value is None:
-            origins[key] = "Нет цены или сохранённой скидки"
-    return {
-        **values,
-        "origins": origins,
-        "buyer_estimated": buyer is not None and not buyer_current,
-        "pay_estimated": pay is not None and not pay_current,
-        **{
-            key: row.get(key)
-            for key in (
-                "spp_percent",
-                "spp_checked_at",
-                "pay_discount_percent",
-                "pay_discount_checked_at",
-                "price_checked_at",
-                "pay_checked_at",
-                "seller_checked_at",
-                "checked_at",
-                "status",
-                "message",
-            )
-        },
-    }
 
 
 def get_prices(store_slug: str) -> dict[str, dict]:
@@ -294,6 +333,54 @@ def get_prices(store_slug: str) -> dict[str, dict]:
                 (store_slug,),
             )
         }
+
+
+_PRICE = YandexStorefrontPriceRecord
+_CALCULATION_PRICE_COLUMNS = (
+    _PRICE.seller_price,
+    _PRICE.seller_checked_at,
+    _PRICE.buyer_price,
+    _PRICE.price_checked_at,
+    _PRICE.buyer_seller_price,
+    _PRICE.pay_price,
+    _PRICE.pay_checked_at,
+    _PRICE.pay_seller_price,
+    _PRICE.pay_buyer_price,
+    _PRICE.spp_percent,
+    _PRICE.spp_checked_at,
+    _PRICE.pay_discount_percent,
+    _PRICE.pay_discount_checked_at,
+    _PRICE.status,
+    _PRICE.checked_at,
+    _PRICE.message,
+)
+
+
+def get_article_price(store_slug: str, article: str) -> ArticlePrice | None:
+    statement = select(*_CALCULATION_PRICE_COLUMNS).where(
+        _PRICE.store_slug == store_slug, _PRICE.article == article
+    )
+    with read_connection() as conn:
+        row = conn.execute(statement).mappings().one_or_none()
+    return ArticlePrice(**row) if row is not None else None
+
+
+@dataclass(frozen=True, slots=True)
+class CalculationPrice:
+    article: str
+    price: ArticlePrice
+
+
+def get_calculation_prices(store_slug: str) -> list[CalculationPrice]:
+    statement = select(_PRICE.article, *_CALCULATION_PRICE_COLUMNS).where(_PRICE.store_slug == store_slug)
+    with read_connection() as conn:
+        return [
+            CalculationPrice(
+                row.article,
+                ArticlePrice(**{column.key: row[column.key] for column in _CALCULATION_PRICE_COLUMNS}),
+            )
+            for row in conn.execute(statement).mappings()
+        ]
 
 
 def fresh(timestamp: str | None, at: datetime | None = None) -> bool:

@@ -181,8 +181,11 @@ def summarize_losses(report: dict, query: LossQuery) -> LossReport:
     )
 
 
+type LossResult = LossReport | JSONResponse
+
+
 @router.get("/loss-products", operation_id="getLossMakingProducts", response_model=LossReport)
-async def losses(request: Request, user: Employee, query: Annotated[LossQuery, Query()]):
+async def losses(request: Request, user: Employee, query: Annotated[LossQuery, Query()]) -> LossResult:
     """Rank WB or Yandex Market products by lowest estimated total period profit in RUB.
 
     Requires store and dates. Excludes incomplete margin calculations. Optional article filter.
@@ -218,7 +221,7 @@ async def losses(request: Request, user: Employee, query: Annotated[LossQuery, Q
         from app.economics.yandex.reports import load_rows
 
         try:
-            rows = await run_in_threadpool(
+            report = await run_in_threadpool(
                 load_rows,
                 (query.store,),
                 user,
@@ -229,7 +232,7 @@ async def losses(request: Request, user: Employee, query: Annotated[LossQuery, Q
         except Exception as error:
             logger.error("agent_loss_report_failed marketplace=yandex type=%s", type(error).__name__)
             raise HTTPException(503, "Источник отчёта временно недоступен") from error
-        return summarize_losses({"rows": rows}, query)
+        return summarize_losses({"rows": report.rows}, query)
     params = {
         "date_from": query.date_from.isoformat(),
         "date_to": query.date_to.isoformat(),

@@ -6,7 +6,7 @@ from typing import Any
 
 from app.analytics.yandex_sources import ProductSources, Sources, StoreSources, monday
 from app.core.constants import YANDEX_ANALYTICS
-from app.core.stores import STORES
+from app.core.stores import STORES, StoreSlug
 from app.dto.identity import User
 from app.dto.yandex_analytics import (
     ArticleBounds,
@@ -29,6 +29,7 @@ from app.dto.yandex_analytics import (
     TransitSnapshot,
     WeeklyStock,
 )
+from app.dto.yandex_economics import AdvertisingDay, SalesOrderDay
 from app.infrastructure.database import DatabaseConnection
 from app.repositories import (
     catalog,
@@ -41,6 +42,7 @@ from app.repositories import (
 from app.repositories import unit_economics_yandex as metrics
 from app.yandex import economics, economics_shared
 from app.yandex.economics_days import resolve_day
+from app.yandex.economics_models import CurrentMetricHistory, LedgerDay
 
 read_legacy_sources: Callable[..., Any] = yandex_economics.current_sources
 read_legacy_context: Callable[..., Any] = economics.context
@@ -340,7 +342,7 @@ class YandexAnalyticsRepository:
 
     def sources(
         self,
-        stores: tuple[str, ...],
+        stores: tuple[StoreSlug, ...],
         start: date,
         today: date,
         *,
@@ -364,7 +366,7 @@ class YandexAnalyticsRepository:
         for store in stores:
             state = StoreSources(slug=store, coefficients=self.settings(store))
             references = yandex_source_values.get_values(store)
-            prices = yandex_storefront.get_prices(store)
+            prices = {row.article: row.price for row in yandex_storefront.get_calculation_prices(store)}
             saved_sources = read_legacy_sources(store)
             for raw in catalog.get_stock_items(store, YANDEX_ANALYTICS.marketplace, ("fbs", "fbo")):
                 product = Product.model_validate(
@@ -379,20 +381,20 @@ class YandexAnalyticsRepository:
                 )
                 category = saved_sources.get((product.article, "category"), {}).get("values", {})
                 catalog_source = saved_sources.get((product.article, "catalog"), {}).get("values", {})
-                resolved_prices = yandex_storefront.resolved_prices(prices.get(product.article, {}))
+                resolved_prices = yandex_storefront.resolved_prices(prices.get(product.article))
                 state.products[product.article] = ProductSources(
                     product=product,
                     project=str(STORES[store]["name"]),
                     reference=Reference.model_validate(references.get(product.article, {})),
                     category=str(category.get("category_name") or catalog_source.get("category_name") or ""),
-                    prices=Prices.model_validate(
-                        {
-                            **resolved_prices,
-                            "updated_at": prices.get(product.article, {}).get("checked_at"),
-                            "stale": not yandex_storefront.fresh(
-                                prices.get(product.article, {}).get("checked_at")
-                            ),
-                        }
+                    prices=Prices(
+                        seller_price=resolved_prices.seller_price,
+                        buyer_price=resolved_prices.buyer_price,
+                        pay_price=resolved_prices.pay_price,
+                        buyer_estimated=resolved_prices.buyer_estimated,
+                        pay_estimated=resolved_prices.pay_estimated,
+                        updated_at=resolved_prices.checked_at,
+                        stale=not yandex_storefront.fresh(resolved_prices.checked_at),
                     ),
                 )
             with core.get_connection() as connection:
@@ -484,8 +486,11 @@ class YandexAnalyticsRepository:
             if current:
                 cache = read_legacy_context(store, include_day_inputs=False)
                 key = today.isoformat()
-                cache["day_records"] = read_legacy_day_records(YANDEX_ANALYTICS.marketplace, store, key)
-                cache["day_records_day"] = key
+                records = read_legacy_day_records(YANDEX_ANALYTICS.marketplace, store, key)
+                cache.day_records = [
+                    LedgerDay.model_validate({**row, "article": sku}) for sku, row in sorted(records.items())
+                ]
+                cache.day_records_day = key
                 for article, source in state.products.items():
                     raw = read_legacy_detail(
                         store,
@@ -497,20 +502,28 @@ class YandexAnalyticsRepository:
                             store,
                             article,
                             today,
-                            history=(
-                                [item.model_dump() for item in source.ads.values() if item.day == key],
-                                state.ads_loaded,
-                                [item.model_dump() for item in source.orders.values() if item.day == key],
-                                state.orders_loaded,
+                            history=CurrentMetricHistory(
+                                ads=[
+                                    AdvertisingDay.model_validate(item, from_attributes=True)
+                                    for item in source.ads.values()
+                                    if item.day == key
+                                ],
+                                ads_days=state.ads_loaded,
+                                orders=[
+                                    SalesOrderDay.model_validate(item, from_attributes=True)
+                                    for item in source.orders.values()
+                                    if item.day == key
+                                ],
+                                order_days=state.orders_loaded,
                             ),
                         ),
                         include_history=False,
                     )
                     source.current = CurrentEconomics(
-                        roi=raw["result"].get("roi"),
-                        profit=raw["result"].get("margin"),
-                        purchase=raw["values"].get("purchase_price"),
-                        complete=not raw["current_issues"]["roi"],
+                        roi=raw.result.roi,
+                        profit=raw.result.margin,
+                        purchase=raw.values.purchase_price,
+                        complete=raw.current_issues is not None and not raw.current_issues.roi,
                     )
             result.append(state)
         return Sources(stores=tuple(result), today=today)

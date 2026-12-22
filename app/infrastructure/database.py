@@ -110,6 +110,10 @@ class DatabaseConnection(AbstractContextManager["DatabaseConnection"]):
         self._connection = connection
         self.dialect_name = dialect_name
 
+    @property
+    def sqlalchemy_connection(self) -> Connection:
+        return self._connection
+
     def _statement(self, statement: str) -> str:
         if self.dialect_name == "postgresql":
             return _postgresql_parameters(statement)

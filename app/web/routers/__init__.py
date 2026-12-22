@@ -1,3 +1,4 @@
+from app.web.api import yandex_unit_economics
 from app.web.routers import (
     admin,
     agent_analytics,
@@ -53,6 +54,7 @@ ROUTERS = (
     spp_report.router,
     rating_report.router,
     unit_economics.router,
+    yandex_unit_economics.router,
     product_comments.router,
     ozon_economics.router,
     ozon_prices.router,
