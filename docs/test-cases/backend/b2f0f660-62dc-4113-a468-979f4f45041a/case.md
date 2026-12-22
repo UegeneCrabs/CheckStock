@@ -8,6 +8,8 @@ type: automated
 
 [План](../../../tasks/codex/ozon-price-recovery/plan.md) · [Краткие сценарии](../../../tasks/codex/ozon-price-recovery/test-cases.md)
 
+[План изменений цен](../../../tasks/codex/ozon-price-seller-locks/plan.md#что-проверим) · [Проверки акций](../../../tasks/codex/ozon-price-seller-locks/test-cases.md#проверки-акций-с-прежними-id)
+
 [Автотест](../../../../tests/application/test_ozon_price_changes.py) · `tests/application/test_ozon_price_changes.py`
 
 ## Предусловия
@@ -18,7 +20,7 @@ type: automated
 
 ## Данные
 
-Предыдущий импорт 1100 ₽ уже closed_unconfirmed. После закрытия площадка его применила. Свежие данные для 701 / A-17 теперь 1100 RUB, min_price=620, old_price=1700, в полном списке появилась акция №31. Новая цель 1150 ₽.
+Предыдущий импорт 1100 ₽ уже `closed_unconfirmed`. После закрытия площадка его применила. Для 701 / A-17 теперь `price=marketing_seller_price=1100` RUB, `min_price=620`, `old_price=1700`, в полном списке появилась акция №31. Для нового расчёта передать `target_field=seller_price`, `target_price=1150`. При равных исходных ценах сумма к отправке тоже 1150 ₽.
 
 ## Шаги
 

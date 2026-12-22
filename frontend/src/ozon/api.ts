@@ -169,11 +169,13 @@ export interface Operation {
   minimum_verified_at?: string | null
   state: string
   issue?: string | null
+  errors?: {code: string; message: string}[]
   price?: {amount: Amount; currency: string}
   plan?: {
     price: Amount; previous_price: Amount; old_price: Amount; min_price: Amount; previous_min_price?: Amount | null; currency: string
     prediction?: Record<PriceField, Amount | null>
     previous_prices?: Record<PriceField, {amount: Amount | null}> | null
+    promotions_skipped?: boolean
     impacts: {action_id: number; title: string; expected_participation: boolean | null}[]
   } | null
   current_price?: {amount: Amount} | null

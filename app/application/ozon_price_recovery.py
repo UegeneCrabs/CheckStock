@@ -210,7 +210,9 @@ class PriceRecovery:
             prices=prices,
             promotions=OzonPromotions(
                 product_id=original.identity.id, items=(), complete=False, checked_at=now
-            ),
+            )
+            if op.request.requires_promotions
+            else None,
             received_at=now,
         )
         observed = op.model_copy(update={"observed": evidence})

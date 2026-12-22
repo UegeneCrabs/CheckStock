@@ -2919,11 +2919,15 @@
                         loadProducts({ silent: true });
                         return;
                     }
-                    if (operation.refreshed) {
-                        product.price = operation.refreshed;
+                    var skipped = operation.plan?.promotions_skipped === true;
+                    var refreshed = operation.refreshed;
+                    if (refreshed) {
+                        product.price = skipped
+                            ? { ...product.price, base_price: refreshed.base_price, seller_price: refreshed.seller_price }
+                            : refreshed;
                         window.OzonPricesUI.reset(root, product);
                     }
-                    if (window.OzonPromotionsUI) {
+                    if (window.OzonPromotionsUI && !skipped) {
                         window.OzonPromotionsUI.clear(root);
                         window.OzonPromotionsUI.render(root, product);
                     }

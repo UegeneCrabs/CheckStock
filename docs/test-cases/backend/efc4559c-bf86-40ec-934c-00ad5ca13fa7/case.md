@@ -8,6 +8,8 @@ type: automated
 
 [План](../../../tasks/codex/ozon-price-recovery/plan.md) · [Краткие сценарии](../../../tasks/codex/ozon-price-recovery/test-cases.md)
 
+[План изменений цен](../../../tasks/codex/ozon-price-seller-locks/plan.md#что-проверим) · [Проверки акций](../../../tasks/codex/ozon-price-seller-locks/test-cases.md#проверки-акций-с-прежними-id)
+
 [Автотест](../../../../tests/application/test_ozon_price_changes.py) · `tests/application/test_ozon_price_changes.py`
 
 ## Предусловия
@@ -18,7 +20,7 @@ type: automated
 
 ## Данные
 
-План повышения до 1100 ₽ и минимума 600 ₽ получен при участии в акции №31 без действующей заморозки.
+При исходных `price=1000` и `marketing_seller_price=900` подготовить и подтвердить `target_field=seller_price`, `target_price=990`, `new_min_price=600`. Предельная цена в плане 1100 ₽. Товар участвует в акции №31 без действующей заморозки.
 
 ## Шаги
 

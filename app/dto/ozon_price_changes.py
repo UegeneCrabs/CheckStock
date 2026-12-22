@@ -20,7 +20,7 @@ from app.dto.common import DtoModel
 from app.dto.ozon_orders import OzonPayload
 from app.dto.ozon_price_calculator import OzonPriceCalculation
 from app.dto.ozon_prices import PriceAmount, PriceValues, SellerPriceItem
-from app.dto.ozon_promotions import OzonPromotions
+from app.dto.ozon_promotions import OzonPromotionItem, OzonPromotions
 
 PriceChangeAmount = Annotated[
     Decimal, Field(gt=0, le=OZON_SCENARIO.max_money, decimal_places=2, allow_inf_nan=False)
@@ -62,6 +62,10 @@ class OzonPriceChangeRequest(DtoModel):
     target_price: PriceChangeAmount
     new_min_price: PriceChangeAmount | None = None
     minimum_only: bool = False
+
+    @property
+    def requires_promotions(self) -> bool:
+        return self.minimum_only or self.target_field != OzonPriceField.BASE
 
     @model_validator(mode="after")
     def require_minimum(self) -> Self:
@@ -111,8 +115,12 @@ class OzonPriceChangeReadRequest(DtoModel):
 class OzonPriceChangeEvidence(DtoModel):
     identity: OzonPriceChangeIdentity
     prices: SellerPriceItem
-    promotions: OzonPromotions
+    promotions: OzonPromotions | None
     received_at: AwareDatetime
+
+    @property
+    def promotion_items(self) -> tuple[OzonPromotionItem, ...]:
+        return self.promotions.items if self.promotions is not None else ()
 
 
 class OzonPriceChangeImpact(DtoModel):
@@ -131,6 +139,7 @@ class OzonPriceChangePlan(DtoModel):
     currency: str
     prediction: OzonPriceCalculation
     impacts: tuple[OzonPriceChangeImpact, ...]
+    promotions_skipped: bool = False
     previous_prices: PriceValues | None = None
 
     @property

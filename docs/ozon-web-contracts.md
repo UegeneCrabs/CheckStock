@@ -143,7 +143,7 @@ WB и Яндекс сохраняют существующие загрузчи�
 | `POST /api/unit-economics-1c/ozon/prices/calculate` | `OzonPriceCalculationRequest` → `OzonPriceCalculation`: связанные цены, проценты СПП/кошелька и комиссия без сохранения |
 | `GET /api/unit-economics-1c/ozon/prices/limits` | Актуальные цена без акций, минимум и валюта по `store` и `article`. [Подготовка, подтверждение и проверка двух шагов](ozon-prices.md#компактное-подтверждение-цены) |
 | `GET /api/unit-economics-1c/ozon/prices` | По `store` и `article` возвращает до десяти собственных операций в `items` и общий флаг `price_change_in_progress`. Автор, UUID, цена и сроки чужих операций скрыты. |
-| `POST /api/unit-economics-1c/ozon/prices/preview` | Свежие цены, ограничения и акции для нового плана. При занятости 409 с `detail=ozon_price_change_in_progress`. |
+| `POST /api/unit-economics-1c/ozon/prices/preview` | Свежие цены и ограничения. [Прямой план](ozon-prices.md#сохранение-цены-из-калькулятора) для `base_price` без `minimum_only` возвращает `plan.promotions_skipped=true`. Остальные режимы требуют проверки акций. При занятости 409 с `detail=ozon_price_change_in_progress`. |
 | `POST /api/unit-economics-1c/ozon/prices/{id}/confirm?store=...` | Только явное `{"confirmed":true}` для своей операции. Повтор принятого UUID не запускает ещё одну отправку. |
 | `POST /api/unit-economics-1c/ozon/prices/{id}/check?store=...` | Сверка своей операции без импорта. [Срок и закрытие](ozon-prices.md#восстановление-изменений-цен) определяет сервер. |
 | `POST /api/unit-economics-1c/ozon/commission/calculate` | `OzonCommissionRequest` → `OzonCommissionCalculation`: пересчёт комиссии расширенного калькулятора без сохранения |

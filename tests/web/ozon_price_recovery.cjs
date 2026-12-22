@@ -61,6 +61,13 @@ function clock(window, seconds) {
     };
 }
 
+function installDialogs(window) {
+    window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    window.HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new window.Event('close')); };
+    window.HTMLElement.prototype.showPopover = function () { this.hidden = false; };
+    window.HTMLElement.prototype.hidePopover = function () { this.hidden = true; };
+}
+
 async function setup(context, initial, seconds = 0, card = product) {
     const { window } = new JSDOM(templates + '<main><div class="ue1c-table-card"></div>' +
         '<div id="ue1c-panel-economics"><div class="ue1c-calculator"></div></div>' +
@@ -70,10 +77,7 @@ async function setup(context, initial, seconds = 0, card = product) {
     const root = window.document.querySelector('main');
     const get = selector => root.querySelector(selector);
     get('.ue1c-calculator').append(window.document.querySelector('#ozon-profit-prices-template').content.cloneNode(true));
-    window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
-    window.HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new window.Event('close')); };
-    window.HTMLElement.prototype.showPopover = function () { this.hidden = false; };
-    window.HTMLElement.prototype.hidePopover = function () { this.hidden = true; };
+    installDialogs(window);
     const calls = [], applied = [];
     const api = {
         prices: initial, preview: operation('prepared', { id: 'Y', expires_at: at(seconds + 180) }),
@@ -92,7 +96,7 @@ async function setup(context, initial, seconds = 0, card = product) {
     };
     const input = get('[data-ozon-price-input="base_price"]');
     input.value = '1100';
-    window.OzonPricesUI = { snapshot: () => ({ productId: card.id, values: { base_price: input.valueAsNumber } }) };
+    window.OzonPricesUI = { snapshot: () => ({ productId: card.id, target_field: 'base_price', values: { base_price: input.valueAsNumber } }) };
     window.eval(read('static/economics/ozon/price-save.js'));
     const ui = window.OzonPriceSaveUI;
     const save = get('#ue1c-save-price');
@@ -187,7 +191,8 @@ test('S02 · Закрытие второго шага не скрывает по
 // allureid: 1db1039f-1372-4e37-95db-25f1d7f5d478
 test('S03 · После partial новый план меняет только цену', async context => {
     // Given
-    const x = operation('partial', { plan: { ...plan, min_price: 750 }, minimum_verified_at: at(60), price_sent_at: null, issue: 'interrupted' });
+    const x = operation('partial', { target_field: 'base_price', target_price: 1100, plan: { ...plan, min_price: 750 },
+        minimum_verified_at: at(60), price_sent_at: null, issue: 'interrupted' });
     const page = await setup(context, history([x]));
     page.api.preview.plan = { ...plan, previous_min_price: 750, min_price: 750 };
     // When
@@ -571,4 +576,339 @@ test('S15 · Меню акций отправляет одну цену каль
     page.confirmations('Y');
     assert.deepEqual(page.applied, ['Y']);
     table.assertParticipation();
+});
+
+const warning = /участие в акциях не проверялось/i;
+const calculated = { base_price: 1100, seller_price: 990, black_price: 891, green_price: 801.9 };
+const direct = { ...plan, previous_min_price: 500, min_price: 500, impacts: [], promotions_skipped: true,
+    prediction: { base_price: 1100, seller_price: 990 } };
+const directTarget = { target_field: 'base_price', target_price: '1100', plan: direct };
+
+function template(path) {
+    return read('templates/' + path).replace(/<!-- include: ([\w./-]+) -->/g, (_, file) => template(file));
+}
+
+async function dashboard(context, items = []) {
+    const config = { ozonPreview: true, placeholderMode: true, canChangeOzonPrices: true,
+        productsEndpoint: '/api/unit-economics-1c/ozon' };
+    const html = template('economics/shared/dashboard.html').replace('$unit_1c_config', JSON.stringify(config));
+    const { window } = new JSDOM(templates + html, { url: 'http://localhost/', runScripts: 'outside-only' });
+    context.after(() => window.close());
+    const advance = clock(window, 0);
+    const get = selector => window.document.querySelector(selector);
+    window.structuredClone = structuredClone;
+    window.matchMedia = () => ({ matches: false });
+    installDialogs(window);
+    window.CheckStockProductComments = { create: () => ({ load: async () => false, text: () => '' }) };
+    window.CheckStockReportDaily = { bindPeriod: (from, to) => ({ from, to, set() {}, disable() {} }) };
+    window.CheckStockUI = { escapeHtml: String, render: name => name.endsWith('/render-table-header') ? '<col>' : '' };
+    window.CheckStockWbCalculator = {};
+    window.OzonReportUpdates = { watch() {} };
+    window.OzonTableLayout = {};
+    window.OzonCalculatorHelp = { clear() {}, bind() {}, refresh() {} };
+    const card = { ...product, name: 'Товар', advertising: {}, stock: { total: 5 }, price: {
+        base_price: { amount: '1000' }, seller_price: { amount: '900' },
+        black_price: { amount: '810' }, green_price: { amount: '729' },
+    } };
+    const calls = [];
+    const api = {
+        prices: history(items), limits: { price: '1000', min_price: '800', currency: 'RUB' },
+        promotions: { detail: 'unavailable' },
+        ozon: () => ({ ok: true, products: [card], product: card }),
+        calculate: ({ values, edits }) => edits.length ? calculated : values,
+    };
+    window.fetch = async (url, options) => {
+        const action = url.split('?')[0].split('/').pop();
+        const body = options.body && JSON.parse(options.body);
+        calls.push({ action, url, method: options.method || 'GET', body });
+        const response = await (typeof api[action] === 'function' ? api[action](body) : api[action]);
+        return Response.json(response, { status: response.detail ? 503 : 200 });
+    };
+    for (const script of ['ozon/prices', 'ozon/price-save', 'ozon/promotion-table', 'ozon/promotions', 'shared/dashboard']) {
+        window.eval(read('static/economics/' + script + '.js'));
+    }
+    await advance(1);
+    assert.ok(get('#ue1c-products-error').hidden, get('#ue1c-products-error-text').textContent);
+    const input = field => get('[data-ozon-price-input="' + field + '"]');
+    const values = () => Object.keys(calculated).map(field => input(field).valueAsNumber);
+    assert.deepEqual(values(), [1000, 900, 810, 729]);
+    const find = action => calls.filter(item => item.action === action);
+    assert.equal(find('promotions').length, 1);
+    calls.length = 0;
+    const dialog = () => get('dialog[open]');
+    const confirm = () => get('dialog[open] .ue1c-primary-button');
+    const enter = (element, value) => {
+        element.value = String(value);
+        element.dispatchEvent(new window.Event('input', { bubbles: true }));
+    };
+    async function edit(field, price) {
+        enter(input(field), price);
+        await advance(1);
+        assert.equal(input(field).valueAsNumber, price);
+    }
+    async function discount(field, percent) {
+        enter(get('[data-ozon-calculator-input="' + field + '"]'), percent);
+        await advance(1);
+    }
+    async function minimum() {
+        get('.ozon-limits-toggle').click();
+        await flushed();
+        assert.equal(get('[data-minimum-input]').valueAsNumber, 800);
+        enter(get('[data-minimum-input]'), 750);
+    }
+    async function reopen() {
+        dialog()?.close();
+        enter(get('#ue1c-search'), 'нет совпадений');
+        enter(get('#ue1c-search'), product.article);
+        await advance(1);
+    }
+    async function save() {
+        const button = get('#ue1c-save-price');
+        assert.equal(button.disabled, false);
+        button.click();
+        await flushed();
+    }
+    async function openItem(index = 0) {
+        if (get('#ozon-price-history').hidden) {
+            get('.ozon-price-history-toggle').click();
+            await flushed();
+        }
+        window.document.querySelectorAll('.ozon-price-save-history-row button')[index].click();
+        return dialog().textContent;
+    }
+    function assertPreview(field, amount, minimum = null, only = false) {
+        assert.equal(find('preview').length, 1);
+        const [{ method, url, body }] = find('preview');
+        assert.deepEqual([method, url, body.store, body.article, body.target_field, Number(body.target_price),
+            body.minimum_only, body.new_min_price == null ? null : Number(body.new_min_price)],
+        ['POST', base + '/preview', 'GOGOL', 'A-17', field, amount, only, minimum]);
+    }
+    function assertConfirm(id) {
+        assert.deepEqual(find('confirm'), [{ action: 'confirm', method: 'POST',
+            url: base + '/' + id + '/confirm?store=GOGOL', body: { confirmed: true } }]);
+        assert.deepEqual(find('check').map(request => request.url), [base + '/' + id + '/check?store=GOGOL']);
+    }
+    return { api, calls, card, find, values, advance, get, dialog, confirm, save, openItem, edit, discount, minimum, reopen,
+        assertPreview, assertConfirm };
+}
+
+// allureid: 6e80f599-216c-4d30-8f4d-3896ee556b8e
+test('JS01 · Предельная цена без акций сохраняет витрину и предупреждение в журнале', async context => {
+    // Given
+    const page = await dashboard(context);
+    const preview = Promise.withResolvers(), confirm = Promise.withResolvers(), report = Promise.withResolvers();
+    const refreshed = { base_price: { amount: '1100' }, seller_price: { amount: '987' },
+        black_price: { amount: null, state: 'missing' }, green_price: { amount: null, state: 'missing' } };
+    page.api.preview = preview.promise;
+    page.api.confirm = confirm.promise;
+    page.api.ozon = report.promise;
+    // When
+    await page.edit('base_price', 1100);
+    await page.save();
+    assert.equal(page.confirm(), null);
+    page.assertPreview('base_price', 1100);
+    preview.resolve(operation('prepared', directTarget));
+    await flushed();
+    assert.match(page.dialog().textContent, warning);
+    assert.doesNotMatch(page.dialog().textContent, /акций нет|цена подходит/i);
+    const button = page.confirm();
+    button.click();
+    button.click();
+    confirm.resolve(operation('checking', directTarget));
+    await flushed();
+    assert.equal(page.get('.ozon-price-notice'), null);
+    page.api.check = operation('succeeded', { ...directTarget, refreshed });
+    page.api.prices = history([page.api.check]);
+    await page.advance(4);
+    // Then
+    assert.deepEqual(page.values(), [1100, 987, 810, 729]);
+    const updated = { ...page.card, price: { ...page.card.price, base_price: refreshed.base_price, seller_price: refreshed.seller_price } };
+    report.resolve({ ok: true, products: [updated], product: updated });
+    await page.advance(1);
+    assert.equal(page.find('ozon').length, 2);
+    assert.deepEqual(page.values(), [1100, 987, 810, 729]);
+    const text = await page.openItem();
+    assert.match(text, /Цена подтверждена Ozon/);
+    assert.match(text, warning);
+    page.assertConfirm('X');
+    assert.ok(page.calls.every(call => !call.url.includes('/promotions')));
+});
+
+function assertBlocked(page) {
+    assert.match(page.dialog().textContent, /не удалось полностью проверить акции/i);
+    assert.doesNotMatch(page.dialog().textContent, warning);
+    assert.equal(page.confirm(), null);
+    assert.equal(page.find('confirm').length, 0);
+}
+
+for (const [name, field, price] of [
+    // allureid: db4844a5-385a-4da2-b206-330b18fab2d9
+    ['JS02 · Цена с акцией', 'seller_price', 990],
+    // allureid: a68e4c6a-07f0-482f-8e37-7b7c06124c0b
+    ['JS03 · Цена с СПП', 'black_price', 891],
+    // allureid: 7ef71adc-ac6b-4d62-ad1f-314297e2ffd2
+    ['JS04 · Цена с Кошельком', 'green_price', 801.9],
+]) {
+    test(name + ' блокируется при неполной проверке акций', async context => {
+        // Given
+        const page = await dashboard(context);
+        const blocked = operation('blocked', { target_field: field, target_price: price, issue: 'incomplete', plan: null });
+        page.api.preview = blocked;
+        page.api.prices = history([blocked]);
+        // When
+        await page.edit(field, price);
+        if (field === 'seller_price') {
+            await page.discount('spp_percent', 9);
+            await page.discount('wallet_percent', 11);
+        }
+        await page.save();
+        // Then
+        assertBlocked(page);
+        page.dialog().close();
+        await page.openItem();
+        assertBlocked(page);
+        page.assertPreview(field, price);
+        await page.reopen();
+        assert.deepEqual(page.values(), [1000, 900, 810, 729]);
+    });
+}
+
+// allureid: 08c06687-c64e-4d1c-8afe-35ed77361fa5
+test('JS05 · Изменение только минимума требует полной проверки акций', async context => {
+    // Given
+    const page = await dashboard(context);
+    page.api.preview = operation('blocked', { target_field: 'base_price', target_price: 1000, issue: 'incomplete', plan: null });
+    // When
+    await page.minimum();
+    await page.save();
+    // Then
+    page.assertPreview('base_price', 1000, 750, true);
+    assertBlocked(page);
+    await page.reopen();
+    page.get('.ozon-limits-toggle').click();
+    await flushed();
+    assert.equal(page.get('[data-minimum-input]').valueAsNumber, 800);
+    assert.equal(page.values()[0], 1000);
+});
+
+// allureid: 305ce338-2c58-4159-9e4d-58a49b69eb9f
+test('JS06 · Журнал показывает подтверждённый минимум и причину отказа в предельной цене', async context => {
+    // Given
+    const page = await dashboard(context);
+    const both = { ...directTarget, plan: { ...direct, previous_min_price: 800, min_price: 750 } };
+    page.api.preview = operation('prepared', both);
+    page.api.confirm = operation('checking', both);
+    page.api.check = operation('partial', { ...both, issue: 'rejected', minimum_verified_at: at(1), price_sent_at: at(2),
+        errors: [{ code: 'quarantine', message: 'Цена отклонена из-за карантина' }] });
+    // When
+    await page.minimum();
+    await page.edit('base_price', 1100);
+    await page.save();
+    assert.match(page.dialog().textContent, /1\s*000.*1\s*100.*800.*750/);
+    assert.match(page.dialog().textContent, warning);
+    page.confirm().click();
+    page.api.prices = history([page.api.check]);
+    page.api.limits.min_price = '750';
+    await page.advance(4);
+    // Then
+    const text = await page.openItem();
+    assert.match(text, warning);
+    assert.match(text, /Минимум подтверждён.*750.*1\s*100/);
+    assert.match(text, /Цена отклонена из-за карантина/);
+    assert.doesNotMatch(text, /цена подтверждена/i);
+    await page.advance(10);
+    page.assertPreview('base_price', 1100, 750);
+    page.assertConfirm('X');
+    assert.ok(page.calls.every(call => !call.url.includes('/promotions')));
+});
+
+for (const [name, field, price, blocked] of [
+    // allureid: 46bd7280-60e4-4721-83fc-43eb3d7b8851
+    ['JS07 · Повтор цены с акцией', 'seller_price', 990.25, true],
+    // allureid: 3532de29-6357-4220-b483-109ee1d26554
+    ['JS10 · Повтор цены с СПП', 'black_price', 891, false],
+    // allureid: be72a0a5-9ff2-45db-82cf-fdd253f4b614
+    ['JS11 · Повтор цены с Кошельком', 'green_price', 801.9, false],
+]) {
+    test(name + ' сохраняет цель и не меняет минимум повторно', async context => {
+        // Given
+        const target = { target_field: field, target_price: String(price) };
+        const x = operation('partial', { ...target, plan: { ...plan, min_price: 750 }, minimum_verified_at: at(1),
+            price_sent_at: null, issue: 'interrupted' });
+        const page = await dashboard(context, [x]);
+        const y = { ...target, id: 'Y', created_at: at(2), plan: { ...plan, previous_min_price: 750, min_price: 750 } };
+        page.api.preview = blocked ? operation('blocked', { ...y, issue: 'incomplete', plan: null }) : operation('prepared', y);
+        page.api.confirm = operation('checking', y);
+        page.api.check = operation('succeeded', y);
+        // When
+        assert.match(await page.openItem(), /Минимум подтверждён.*750/);
+        assert.equal(page.find('preview').length, 0);
+        page.get('dialog footer button:last-child').click();
+        await flushed();
+        // Then
+        page.assertPreview(field, price);
+        assert.equal(page.find('confirm').length, 0);
+        assert.doesNotMatch(page.dialog().textContent, warning);
+        if (blocked) {
+            assertBlocked(page);
+            return;
+        }
+        assert.match(page.dialog().textContent, /750.*750/);
+        page.confirm().click();
+        page.api.prices = history([page.api.check, x]);
+        await page.advance(4);
+        page.assertConfirm('Y');
+        assert.match(await page.openItem(), /Цена подтверждена Ozon/);
+        page.dialog().close();
+        assert.match(await page.openItem(1), /Минимум подтверждён.*750/);
+    });
+}
+
+// allureid: 704933d1-ce1a-454b-9a10-df4830434099
+test('JS08 · Старая запись сохраняет оценку участия и не дополняет прежние суммы из карточки', async context => {
+    // Given
+    const old = operation('succeeded', { target_field: 'base_price', target_price: 1100, plan: {
+        ...plan, prediction: calculated,
+        impacts: [{ action_id: 31, title: 'Зимняя распродажа', expected_participation: true }],
+    } });
+    const page = await dashboard(context, [old]);
+    // When
+    await page.openItem();
+    page.get('dialog details summary').click();
+    // Then
+    const text = page.dialog().textContent;
+    assert.match(text, /1\s*000.*1\s*100/);
+    assert.match(text, /Цена с СПП—→ 891.*Цена с Кошельком—→ 801,9/);
+    assert.match(text, /Цена подтверждена Ozon/);
+    assert.match(text, /Зимняя распродажа.*цена подходит/);
+    assert.doesNotMatch(text, warning);
+    assert.equal(page.find('preview').length + page.find('confirm').length, 0);
+});
+
+// allureid: 705a60e3-7917-4fb2-a416-865e8ebdd3e1
+test('JS09 · Причина отказа и пропуск проверки видны после повторного открытия карточки', async context => {
+    // Given
+    const page = await dashboard(context);
+    page.api.preview = operation('prepared', directTarget);
+    page.api.confirm = operation('checking', directTarget);
+    page.api.check = operation('rejected', { ...directTarget, issue: 'rejected',
+        errors: [{ code: 'rejected', message: 'Изменение заблокировано площадкой' }] });
+    // When
+    await page.edit('base_price', 1100);
+    await page.save();
+    assert.match(page.dialog().textContent, warning);
+    page.confirm().click();
+    page.api.prices = history([page.api.check]);
+    await page.advance(4);
+    // Then
+    const before = await page.openItem();
+    await page.reopen();
+    for (const text of [before, await page.openItem()]) {
+        assert.match(text, warning);
+        assert.match(text, /1\s*100.*Изменение заблокировано площадкой/);
+        assert.doesNotMatch(text, /Цена подтверждена/);
+    }
+    assert.equal(page.values()[0], 1000);
+    page.assertPreview('base_price', 1100);
+    page.assertConfirm('X');
 });

@@ -91,7 +91,7 @@ class OzonPriceChangeService:
     async def _publish(
         self, expected: OzonPriceChangeOperation, observed: OzonPriceChangeEvidence, background: bool
     ) -> OzonPriceChangeOperation:
-        if not background:
+        if not background and expected.request.requires_promotions:
             try:
                 promotions = await self.promotions.for_product(
                     observed.identity.offer_id, observed.identity.id
@@ -111,17 +111,20 @@ class OzonPriceChangeService:
             return updated
         return updated.model_copy(update={"refreshed": await self.refresh(observed)})
 
-    async def evidence(self, article: str) -> OzonPriceChangeEvidence:
+    async def evidence(self, request: OzonPriceChangeRequest) -> OzonPriceChangeEvidence:
+        article = request.article
         async with asyncio.timeout(settings.ozon_promotions_timeout_seconds):
             identity = await self.client.identity(article)
             prices = await self.client.price(article, identity.id)
         if identity.offer_id != article or prices.product_id != identity.id or prices.offer_id != article:
             raise ValueError("Unexpected price identity")
-        try:
-            async with asyncio.timeout(settings.ozon_promotions_timeout_seconds):
-                promotions = await self.promotions.for_product(article, identity.id)
-        except TimeoutError:
-            promotions = self._unchecked_promotions(identity.id)
+        promotions = None
+        if request.requires_promotions:
+            try:
+                async with asyncio.timeout(settings.ozon_promotions_timeout_seconds):
+                    promotions = await self.promotions.for_product(article, identity.id)
+            except TimeoutError:
+                promotions = self._unchecked_promotions(identity.id)
         return OzonPriceChangeEvidence(
             identity=identity, prices=prices, promotions=promotions, received_at=self.clock()
         )
@@ -214,7 +217,7 @@ class OzonPriceChangeService:
         )
         evidence = None
         try:
-            evidence = await self.evidence(request.article)
+            evidence = await self.evidence(request)
             prepared = plan(request, evidence)
             problem = issue(evidence, prepared, self.clock())
             state = State.BLOCKED if problem else State.PREPARED
@@ -383,7 +386,7 @@ class OzonPriceChangeService:
     async def _execute(self, operation: OzonPriceChangeOperation) -> None:
         original, prepared = operation.evidence, operation.plan
         async with asyncio.timeout(self.recovery.remaining(operation)):
-            observed = await self.evidence(operation.request.article)
+            observed = await self.evidence(operation.request)
         checked = operation.model_copy(update={"observed": observed})
         problem = issue(observed, prepared, self.clock())
         if (
@@ -412,9 +415,10 @@ class OzonPriceChangeService:
             if not self.recovery.remaining(operation):
                 await self.finish(operation, State.PARTIAL, Issue.INTERRUPTED)
                 return
-            self.promotions.invalidate(operation.request.article)
+            if operation.request.requires_promotions:
+                self.promotions.invalidate(operation.request.article)
             async with asyncio.timeout(self.recovery.remaining(operation)):
-                observed = await self.evidence(operation.request.article)
+                observed = await self.evidence(operation.request)
             expected_prices = original.prices.price.model_copy(update={"min_price": prepared.min_price})
             expected = original.model_copy(
                 update={"prices": original.prices.model_copy(update={"price": expected_prices})}

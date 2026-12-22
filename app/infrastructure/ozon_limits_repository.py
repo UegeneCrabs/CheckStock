@@ -1,5 +1,5 @@
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -13,6 +13,7 @@ from app.core.constants import (
     OZON_API_LIMITS,
     AdvertisingError,
     DatabaseDialect,
+    OzonRatePolicy,
     OzonReservationState,
 )
 from app.dto.ozon_limits import (
@@ -68,11 +69,36 @@ class OzonLimitsRepository:
             )
             yield connection
 
+    def _rate_transaction(
+        self, scopes: tuple[OzonRateScope, ...]
+    ) -> AbstractAsyncContextManager[AsyncConnection]:
+        if all(scope.policy == OzonRatePolicy.RETRY_AFTER for scope in scopes):
+            return self.database.transaction(write=True)
+        return self._locked()
+
     @staticmethod
-    async def _rate(connection: AsyncConnection, scope: OzonRateScope, now: datetime) -> OzonRateState:
-        payload = await connection.scalar(select(CONTROL.c.payload).where(CONTROL.c.scope == scope.key))
+    async def _locked_rate(connection: AsyncConnection, scope: OzonRateScope, now: datetime) -> OzonRateState:
+        lock_row = (
+            connection.dialect.name == DatabaseDialect.POSTGRESQL
+            and scope.policy == OzonRatePolicy.RETRY_AFTER
+        )
+        query = select(CONTROL.c.payload).where(CONTROL.c.scope == scope.key)
+        if lock_row:
+            query = query.with_for_update()
+        payload = await connection.scalar(query)
         if payload is None:
-            return OzonRateState(next_at=now, spacing=scope.minimum_spacing)
+            initial = OzonRateState(next_at=now, spacing=scope.minimum_spacing)
+            if not lock_row:
+                return initial
+            created = await connection.scalar(
+                postgres_insert(CONTROL)
+                .values(scope=scope.key, payload=initial.model_dump_json())
+                .on_conflict_do_nothing()
+                .returning(CONTROL.c.scope)
+            )
+            if created is not None:
+                return initial
+            payload = (await connection.execute(query)).scalar_one()
         saved = OzonRateState.model_validate_json(payload)
         return saved.model_copy(update={"spacing": max(saved.spacing, scope.minimum_spacing)})
 
@@ -83,13 +109,17 @@ class OzonLimitsRepository:
         )
 
     async def reserve_rate(self, scopes: tuple[OzonRateScope, ...], now: datetime) -> float:
-        async with self._locked() as connection:
+        ordered = sorted(
+            scopes,
+            key=lambda scope: (not scope.key.startswith(OZON_API_LIMITS.method_scope_prefix), scope.key),
+        )
+        async with self._rate_transaction(scopes) as connection:
+            states = [await self._locked_rate(connection, scope, now) for scope in ordered]
             now = max(now, self.clock())
-            states = tuple([await self._rate(connection, scope, now) for scope in scopes])
             delay = max((max(0, (state.next_at - now).total_seconds()) for state in states), default=0)
             if delay:
                 return delay
-            for scope, state in zip(scopes, states, strict=True):
+            for scope, state in zip(ordered, states, strict=True):
                 await self._save_rate(
                     connection,
                     scope,
@@ -98,9 +128,9 @@ class OzonLimitsRepository:
         return 0
 
     async def observe_rate(self, scope: OzonRateScope, feedback: OzonRateFeedback, now: datetime) -> None:
-        async with self._locked() as connection:
+        async with self._rate_transaction((scope,)) as connection:
+            saved = await self._locked_rate(connection, scope, now)
             now = max(now, self.clock())
-            saved = await self._rate(connection, scope, now)
             await self._save_rate(connection, scope, rate_normalizer.observe(scope, saved, feedback, now))
 
     async def _import_legacy(
