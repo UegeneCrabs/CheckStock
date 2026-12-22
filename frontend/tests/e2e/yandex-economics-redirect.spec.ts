@@ -359,3 +359,42 @@ test('возврат B без сессии FastAPI ведёт через шта�
   await login(page, 'a')
   await expect(page).toHaveURL(legacy + stock)
 })
+
+// allureid: 1d855832-7e61-4316-bdd7-e547aed635dd
+test('фото ЯМ в таблице и карточке обрабатываются как в Ozon', async ({ browser, page, baseURL }) => {
+  // Given
+  const ui = baseURL!
+  await assignA(browser, ui)
+  await startSession(page, ui, 'a')
+  const good = '/static/photo-ok.svg'
+  await page.route(good, route => route.fulfill({
+    contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="30"><circle r="20"/></svg>',
+  }))
+  await page.route('/static/photo-missing.svg', route => route.fulfill({ status: 404 }))
+  for (const src of [good, '/static/photo-missing.svg', null]) {
+    // When
+    await page.route(api, async route => {
+      const response = await route.fetch()
+      const data = await response.json()
+      data.products[0].image_url = src
+      await route.fulfill({ response, json: data })
+    })
+    await page.goto(ui + economics)
+    await expectReact(page, ui + economics)
+
+    // Then
+    for (const selector of ['.ue1c-product-thumb', '.ue1c-drawer-thumb']) {
+      if (selector === '.ue1c-drawer-thumb') await page.getByRole('button', { name: item }).click()
+      const thumb = page.locator(selector)
+      await expect(thumb).toBeVisible()
+      if (src === good) {
+        await expect(thumb.locator('img')).toHaveAttribute('loading', 'lazy')
+        await expect(thumb.locator('img')).toHaveJSProperty('naturalWidth', 30)
+      } else {
+        await expect(thumb.locator('[aria-label="Нет фотографии"]')).toHaveText('Т')
+        await expect(thumb.locator('img')).toHaveCount(0)
+      }
+    }
+    await page.unroute(api)
+  }
+})

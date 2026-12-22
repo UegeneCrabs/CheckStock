@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
+import { Photo } from '../ozon/ui'
 import { ApiError, calculationPath, useYandexResource, valueLabels } from './api'
 import type { AddressedCalculation, Calculations, Period, Prices } from './api'
 import { format, numeric } from './products'
@@ -168,9 +169,7 @@ export function ProductDrawer({ product, period, onClose }: { product: Product; 
     <div className="ue1c-overlay is-open" aria-hidden="true" onClick={onClose} />
     <aside className="ue1c-drawer is-open" aria-labelledby="yandex-drawer-title">
       <header className="ue1c-drawer-head">
-        <div className="ue1c-drawer-thumb" aria-hidden="true">
-          {product.image ? <img src={product.image} alt="" /> : product.title[0]}
-        </div>
+        <Photo className="ue1c-drawer-thumb" src={product.image} name={product.title} />
         <div>
           <h2 id="yandex-drawer-title" title={product.title}>{product.title}</h2>
           <div className="ue1c-drawer-meta">{product.store} · <span>Арт. <strong>{product.article}</strong></span>
