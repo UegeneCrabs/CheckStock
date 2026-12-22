@@ -201,6 +201,11 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
     setTargetPrice('')
   }
 
+  function minimumConfirmed(amount: Amount) {
+    setMinimum(value => Number(value) === Number(amount) ? null : value)
+    void refreshLimits()
+  }
+
   function reset() {
     requests.current.sequence++
     setPendingFor(null)
@@ -389,7 +394,8 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
     </form>
     <details className="ozon-price-save-history" onToggle={(event) => setPriceHistory(event.currentTarget.open)}>
       <summary>Журнал изменения цен</summary>
-      {priceHistory && !priceSave && <Operations endpoint={ozon + '/prices'} product={product} enabled label="" draft={null} onApplied={onApplied} />}
+      {priceHistory && !priceSave && <Operations endpoint={ozon + '/prices'} product={product} enabled label="" draft={null}
+        onMinimumConfirmed={minimumConfirmed} onApplied={onApplied} />}
     </details>
     {priceSave && <Modal className="ozon-price-save-dialog" label="Изменение цены в Ozon" onClose={() => setPriceSave(false)}>
       <header className="ue1c-modal-head"><div><h3>Изменение цены в Ozon</h3><p>{product.name} · {product.article}</p></div>
@@ -405,7 +411,7 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
           target_field: targetField, target_price: String(targetPrice || shownPrices[targetField]).replace(',', '.'),
           new_min_price: minimum, minimum_only: minimum !== null && !targetPrice &&
             Number(shownPrices.base_price) === Number(product.price.base_price.amount)} : null}
-        onApplied={() => {setMinimum(null); void refreshLimits(); onApplied()}} />
+        onMinimumConfirmed={minimumConfirmed} onApplied={() => {setMinimum(null); void refreshLimits(); onApplied()}} />
       </div>
     </Modal>}
   </section>

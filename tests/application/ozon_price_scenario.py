@@ -43,9 +43,16 @@ RESERVES = table_for(OzonPriceChangeReservation)
 
 
 class PriceScenario(IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
+    async def database(self):
         directory = self.enterContext(TemporaryDirectory())
-        self.db = AsyncDatabase(url="", path=Path(directory) / "price.db")
+        return AsyncDatabase(url="", path=Path(directory) / "price.db")
+
+    def configure_promotions(self):
+        promos = Mock(for_product=AsyncMock(side_effect=self.promotions))
+        self.enterContext(patch("app.container.ozon_promotions_service", return_value=promos))
+
+    async def asyncSetUp(self):
+        self.db = await self.database()
         self.addAsyncCleanup(self.db.close)
         async with self.db.transaction(write=True) as conn:
             for table in (
@@ -89,8 +96,7 @@ class PriceScenario(IsolatedAsyncioTestCase):
             )
         )
         self.enterContext(patch("app.container.datetime")).now.side_effect = lambda tz: self.now
-        promos = Mock(for_product=AsyncMock(side_effect=self.promotions))
-        self.enterContext(patch("app.container.ozon_promotions_service", return_value=promos))
+        self.configure_promotions()
         self.enterContext(
             patch(
                 "app.application.ozon_price_changes.settings",

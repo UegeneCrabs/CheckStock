@@ -38,6 +38,7 @@ window.OzonPricesUI = (() => {
         input.oninput = () => {
             session.modified = true;
             if (input.hasAttribute('data-ozon-price-input')) {
+                session.targetField = key;
                 session.helpPriceAnchor = key;
                 session.helpPriceManual = key;
             } else if (key === 'spp_percent' || key === 'wallet_percent') {
@@ -226,6 +227,7 @@ window.OzonPricesUI = (() => {
         session.manual.delete('seller_price');
         session.manual.set('seller_price', { field: 'seller_price', value: values.seller_price });
         session.modified = true;
+        session.targetField = 'seller_price';
         session.helpPriceAnchor = 'seller_price';
         session.helpPriceManual = 'seller_price';
         root.querySelectorAll('[data-ozon-calculator-input]').forEach(input => {
@@ -240,7 +242,7 @@ window.OzonPricesUI = (() => {
         const session = sessions.get(root);
         if (!session || !session.initialized || session.helpPending || session.helpError || session.invalid.size || session.edits.length) return null;
         return { productId: session.productId, values: structuredClone(session.values),
-            target_field: session.helpPriceManual || 'base_price',
+            target_field: session.targetField || 'base_price',
             tariff_id: session.tariffId || null, product_tariff_id: session.productTariffId || null };
     }
 

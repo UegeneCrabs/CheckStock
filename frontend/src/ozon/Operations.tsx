@@ -30,6 +30,13 @@ const pollMs = 2500
 const maxPricePolls = 12
 const legacyDeadlineMs = 15 * 60 * 1000
 
+function operationIssue({state, issue}: Operation, price: boolean) {
+  if (!issue || (price && state === 'closed_unconfirmed')) return null
+  if (price && issue === 'interrupted') return 'Проверка прервана. Получите новый предпросмотр.'
+  if (price && issue === 'rejected') return state === 'rejected' ? null : 'Ozon отклонил изменение цены.'
+  return issueLabels[issue] ?? issue
+}
+
 function priceDeadline(item: Operation) {
   if (item.verification_deadline_at) return Date.parse(item.verification_deadline_at)
   if (item.state === 'checking') return Date.parse(item.expires_at ?? '')
@@ -44,13 +51,14 @@ function priceDelay(remaining: number, attempts: number, failed: boolean) {
 
 interface OperationsProps {
   endpoint: string; product: Identity; draft: object | null; label: string; enabled: boolean; onApplied: () => void
+  onMinimumConfirmed?: (amount: Amount) => void
 }
 
 export function Operations(props: OperationsProps) {
   return <OperationPanel key={props.endpoint.endsWith('/prices') ? productKey(props.product) : 'entry'} {...props} />
 }
 
-function OperationPanel({endpoint, product, draft, label, enabled, onApplied}: OperationsProps) {
+function OperationPanel({endpoint, product, draft, label, enabled, onApplied, onMinimumConfirmed}: OperationsProps) {
   const price = endpoint.endsWith('/prices')
   const slot = price ? 'price-operations' : 'entry-operations'
   const history = useResource<OperationHistory>(slot, enabled ? productUrl(endpoint, product) : null, 0, price)
@@ -68,6 +76,7 @@ function OperationPanel({endpoint, product, draft, label, enabled, onApplied}: O
   const observed = operationId ? history.data?.items.find((item) => item.id === operationId) : undefined
   const current = selection && observed && observed.updated_at > selection.updated_at ? observed : operation
   const currentState = current?.state
+  const issue = current && operationIssue(current, price)
   const retry = history.retry
   const resultCallback = useRef(onApplied)
   useEffect(() => {resultCallback.current = onApplied}, [onApplied])
@@ -93,14 +102,18 @@ function OperationPanel({endpoint, product, draft, label, enabled, onApplied}: O
   }, [monitorId, monitorState, price, deadline, inProgress, history.data, history.error, history.loading, retry])
 
   const transition = useRef<{id: string | undefined; state: string | undefined} | null>(null)
+  const confirmedMinimum = current?.minimum_verified_at ? current.plan?.min_price : undefined
   useEffect(() => {
     const prior = transition.current
     transition.current = {id: operationId, state: currentState}
-    if (currentState === 'succeeded' && prior?.id === operationId && prior?.state !== 'succeeded') {
+    if (prior?.id !== operationId || prior?.state === currentState) return
+    if (currentState === 'succeeded') {
       invalidateMetrics()
       resultCallback.current()
+    } else if (currentState === 'partial' && confirmedMinimum != null) {
+      onMinimumConfirmed?.(confirmedMinimum)
     }
-  }, [currentState, operationId])
+  }, [currentState, operationId, confirmedMinimum, onMinimumConfirmed])
 
   async function run(action: 'preview' | 'confirm' | 'check') {
     if (lock.current) return
@@ -140,9 +153,8 @@ function OperationPanel({endpoint, product, draft, label, enabled, onApplied}: O
       <strong>{stateLabels[current.state] ?? current.state}</strong>
       {current.reason && <p>{current.reason}</p>}
       {price && current.minimum_verified_at && <p>Минимум подтверждён · {format(current.plan?.min_price, ' ₽')}</p>}
-      {current.issue && (!price || current.state !== 'closed_unconfirmed') && <p>
-        {price && current.issue === 'interrupted' ? 'Проверка прервана. Получите новый предпросмотр.' : issueLabels[current.issue] ?? current.issue}
-      </p>}
+      {issue && <p>{issue}</p>}
+      {price && current.errors?.map(({message, code}, index) => <p key={index}>{message || code}</p>)}
       {current.price && <p>Цена акции · {format(current.price.amount)} {current.price.currency}</p>}
       {current.current_price && <p>Текущая цена · {format(current.current_price.amount, ' ₽')}</p>}
       {current.calculation && <OperationResult result={current.calculation.result} />}
@@ -158,7 +170,9 @@ function OperationPanel({endpoint, product, draft, label, enabled, onApplied}: O
             <th scope="row">{priceLabels[field]}</th><td>{format(current.plan?.previous_prices?.[field]?.amount, ' ₽')}</td>
             <td>{format(current.plan?.prediction?.[field], ' ₽')}</td>
           </tr>)}</tbody></table>}
-        {current.plan.impacts.length > 0 && <ul>{current.plan.impacts.map((impact) => <li key={impact.action_id}>
+        {current.plan.promotions_skipped ? <p role="status">
+          Участие в акциях не проверялось. Заморозка участия или карантин могут помешать изменению цены.
+        </p> : current.plan.impacts.length > 0 && <ul>{current.plan.impacts.map((impact) => <li key={impact.action_id}>
           {impact.title} · {impact.expected_participation === null ? 'Участие не определено' : impact.expected_participation ? 'Участие ожидается' : 'Участие не ожидается'}</li>)}</ul>}</>}
       {current.state === 'prepared' && !inProgress && draft && preparedDraft === draftKey && <button type="button" className="ue1c-primary-button"
         disabled={busy} onClick={() => void run('confirm')}>Подтвердить отправку в Ozon</button>}

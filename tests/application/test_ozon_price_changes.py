@@ -979,9 +979,14 @@ class PriceChanges(PriceScenario):
 
         self.on_write = freeze
         # When
-        op = await self.run_plan(new_min_price=550)
+        op = await self.run_plan(target_field="seller_price", target_price=990, new_min_price=600)
+        self.frozen = False
+        repeat = await self.service.begin(op)
         # Then
         self.assertEqual((op.state, op.issue), ("partial", "frozen"))
+        self.assertEqual((op.plan.price, op.plan.min_price), (1100, 600))
+        self.assertIsNotNone(op.minimum_verified_at)
+        self.assertFalse(repeat.start or await self.owners())
         self.assertEqual(len(self.imports), 1)
 
     # Тест-кейс: Десятая попытка
@@ -1067,12 +1072,12 @@ class PriceChanges(PriceScenario):
         op = await self.sent()
         self.at(900)
         await self.service.check(op)
-        self.amounts.update(price="1100", min_price="620", old_price="1700")
+        self.amounts.update(price="1100", marketing_seller_price="1100", min_price="620", old_price="1700")
         self.action_id = 31
         self.at(901)
         self.assertEqual((await self.service.check(op)).state, "closed_unconfirmed")
         # When
-        fresh = await self.preview(target_price=1150)
+        fresh = await self.preview(target_field="seller_price", target_price=1150)
         self.assertFalse(self.imports)
         start = await self.service.begin(fresh)
         await self.service.execute(fresh.id)
@@ -1085,7 +1090,8 @@ class PriceChanges(PriceScenario):
         self.assertEqual((await self.repo.get(op.id)).state, "closed_unconfirmed")
         self.assertEqual(fresh.evidence.promotions.checked_at, self.now)
         self.assertTrue(start.start)
-        self.assertEqual(len(self.imports), 1)
+        self.assertEqual([Decimal(item["price"]) for _, item in self.imports], [1150])
+        self.assertFalse(await self.owners())
 
     # Тест-кейс: Архив после предпросмотра
     # allureid: b42e2998-f840-483c-a8d1-020e5cd781c2
@@ -1113,7 +1119,7 @@ class PriceChanges(PriceScenario):
         # Given
         self.quarantine = True
         # When
-        op = await self.preview()
+        op = await self.preview(target_field="seller_price", target_price=990)
         # Then
         self.assertEqual((op.state, op.issue), ("blocked", "quarantined"))
         self.assertFalse(self.imports or await self.owners())
@@ -1144,7 +1150,7 @@ class PriceChanges(PriceScenario):
         # Given
         self.incomplete = True
         # When
-        op = await self.preview()
+        op = await self.preview(target_field="seller_price", target_price=990)
         # Then
         self.assertEqual((op.state, op.issue), ("blocked", "incomplete"))
         self.assertFalse(self.imports or await self.owners())

@@ -8,6 +8,8 @@ type: automated
 
 [План](../../../tasks/codex/ozon-price-recovery/plan.md) · [Краткие сценарии](../../../tasks/codex/ozon-price-recovery/test-cases.md)
 
+[План изменений цен](../../../tasks/codex/ozon-price-seller-locks/plan.md#что-проверим) · [Проверки акций](../../../tasks/codex/ozon-price-seller-locks/test-cases.md#проверки-акций-с-прежними-id)
+
 [Автотест](../../../../tests/application/test_ozon_price_changes.py) · `tests/application/test_ozon_price_changes.py`
 
 ## Предусловия
@@ -18,11 +20,11 @@ type: automated
 
 ## Данные
 
-Данные товара полны, в актуальных сведениях акции №31 для 701 указано is_quarantined=true.
+Данные товара полны, `price=1000`, `marketing_seller_price=900`. Оба признака архива ложны. Только у товара 701 в актуальных сведениях акции №31 указано `is_quarantined=true`.
 
 ## Шаги
 
-1. Запросить preview на 1100 ₽ и проверить состояние и причину в ответе.
+1. Запросить `preview` с `target_field=seller_price`, `target_price=990` (расчётная предельная цена 1100 ₽). Проверить состояние и причину в ответе.
 2. Попробовать подтвердить полученный UUID, затем снова прочитать журнал.
 3. Сверить сохранённую операцию, владельца резерва и историю HTTP-запросов после завершения действий.
 

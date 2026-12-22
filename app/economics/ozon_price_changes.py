@@ -57,7 +57,7 @@ def confirmed_price(operation: OzonPriceChangeOperation, observed: SellerPriceIt
 def observations(evidence: OzonPriceChangeEvidence) -> tuple[PriceObservation, ...]:
     now = evidence.received_at
     seller = seller_observation(evidence.prices, now)
-    if not evidence.promotions.complete:
+    if evidence.promotions is None or not evidence.promotions.complete:
         return (seller,)
     websites = tuple(
         WebsiteEvidence(
@@ -89,7 +89,9 @@ def price_values(evidence: OzonPriceChangeEvidence) -> PriceValues:
     )
 
 
-def conditions(evidence: OzonPriceChangeEvidence) -> tuple[OzonPromotionItem, ...]:
+def conditions(evidence: OzonPriceChangeEvidence) -> tuple[OzonPromotionItem, ...] | None:
+    if evidence.promotions is None:
+        return None
     return tuple(
         item.model_copy(
             update={
@@ -158,7 +160,7 @@ def plan(request: OzonPriceChangeRequest, evidence: OzonPriceChangeEvidence) -> 
             )
         )
     impacts: list[OzonPriceChangeImpact] = []
-    for item in evidence.promotions.items:
+    for item in evidence.promotion_items:
         limit = promotion_price_limit(item.product) if item.product is not None else None
         impacts.append(
             OzonPriceChangeImpact(
@@ -181,6 +183,7 @@ def plan(request: OzonPriceChangeRequest, evidence: OzonPriceChangeEvidence) -> 
         currency=prices.currency_code,
         prediction=prediction,
         impacts=tuple(impacts),
+        promotions_skipped=not request.requires_promotions,
         previous_prices=values,
     )
 
@@ -192,7 +195,7 @@ def issue(
         return OzonPriceChangeIssue.QUARANTINED
     if evidence.identity.is_archived is None or evidence.identity.is_autoarchived is None:
         return OzonPriceChangeIssue.INCOMPLETE
-    if not evidence.promotions.complete:
+    if evidence.promotions is not None and not evidence.promotions.complete:
         return OzonPriceChangeIssue.INCOMPLETE
     if prepared is None:
         return OzonPriceChangeIssue.PRICE_UNAVAILABLE
@@ -206,7 +209,7 @@ def issue(
         return OzonPriceChangeIssue.MIN_PRICE
     if prepared.old_price and prepared.price >= prepared.old_price:
         return OzonPriceChangeIssue.OLD_PRICE
-    for item in evidence.promotions.items:
+    for item in evidence.promotion_items:
         if item.product and item.product.is_quarantined:
             return OzonPriceChangeIssue.QUARANTINED
         if (

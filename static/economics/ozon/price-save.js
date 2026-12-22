@@ -14,7 +14,7 @@ window.OzonPriceSaveUI = (() => {
         changed: 'Условия изменились. Рассчитайте цену заново.', expired: 'Срок подтверждения истёк.',
         unchanged: 'Такая предельная цена уже установлена.', failed: 'Цена не отправлена.',
         closed_unconfirmed: 'Результат не подтверждён. Блокировка снята. Сверьте цену в Ozon перед новой отправкой.',
-        partial: 'Минимум изменён. Изменение цены с акцией не завершено.',
+        partial: 'Минимум изменён. Изменение цены не завершено.',
     };
     const issues = {
         ozon_price_change_in_progress: busyMessage, settings_conflict: busyMessage,
@@ -326,12 +326,18 @@ window.OzonPriceSaveUI = (() => {
         body.firstElementChild.append(node('span', 'Минимальная цена Ozon'),
             node('span', minimum(plan.previous_min_price ?? plan.min_price)),
             node('span', '→ ' + minimum(plan.min_price), 'is-new'));
+        if (plan.promotions_skipped === true) {
+            body.append(node('p', 'Участие в акциях не проверялось. ' +
+                'Ozon может отклонить цену из-за заморозки участия или карантина.', 'ozon-price-save-status'));
+        }
     }
 
     function outcome(operation) {
         if (operation.state === 'closed_unconfirmed') return states.closed_unconfirmed;
+        const issue = operation.issue === 'incomplete' && operation.plan?.promotions_skipped === true
+            ? 'Не удалось полностью проверить данные товара в Ozon.' : issues[operation.issue];
         if (operation.state === 'partial') return states.partial + ' ' +
-            (operation.errors?.[0]?.message || (operation.issue === 'interrupted' ? 'Проверьте цену в журнале.' : issues[operation.issue]) || '');
+            (operation.errors?.[0]?.message || (operation.issue === 'interrupted' ? 'Проверьте цену в журнале.' : issue) || '');
         if (operation.minimum_verified_at && operation.state === 'uncertain') return 'Минимум подтверждён. Ozon пока не подтвердил цену.';
         if (operation.state === 'succeeded' && operation.minimum_verified_at) {
             if (!operation.price_sent_at) return 'Ozon подтвердил новый минимум.';
@@ -344,7 +350,7 @@ window.OzonPriceSaveUI = (() => {
         }
         const reason = operation.errors?.map(error => error.message || error.code).filter(Boolean).join(' · ');
         if (reason) return (states[operation.state] || '') + ' ' + reason;
-        return issues[operation.issue] || states[operation.state] || operation.state;
+        return issue || states[operation.state] || operation.state;
     }
 
     function notify(root, product, amount, message, state) {
@@ -511,19 +517,18 @@ window.OzonPriceSaveUI = (() => {
             }, 'ue1c-primary-button'));
     }
 
-    async function preview(root, retryPlan) {
+    async function preview(root, retry) {
         const session = sessions.get(root);
         const snapshot = window.OzonPricesUI.snapshot(root);
         if (!session?.canEdit || session.sending || session.confirming || !snapshot || snapshot.productId !== session.product.id) return;
         const product = session.product;
-        const minimumEdited = !retryPlan && session.minimumEdited;
+        const minimumEdited = !retry && session.minimumEdited;
         if (minimumEdited && !validMinimum(session)) return;
-        const targetField = !retryPlan && snapshot.target_field === 'seller_price' ? 'seller_price' : 'base_price';
+        const targetField = retry ? retry.target_field : snapshot.target_field;
         const minimumOnly = minimumEdited &&
             Number(snapshot.values.base_price) === Number(product.price?.base_price?.amount) &&
             Number(snapshot.values[targetField]) === Number(product.price?.[targetField]?.amount);
-        const price = retryPlan?.price ?? (minimumOnly ? session.limits?.price : targetField === 'seller_price' ?
-            snapshot.values.seller_price : Math.round(Number(snapshot.values.base_price)));
+        const price = retry ? retry.target_price : minimumOnly ? session.limits?.price : snapshot.values[targetField];
         if (!Number.isFinite(Number(price)) || price <= 0) return;
         const box = dialog(root, session);
         const { body, actions } = shell(session, box, 'Подтвердите изменение цены');
@@ -579,7 +584,7 @@ window.OzonPriceSaveUI = (() => {
             historyDetails(box, operation);
             actions.append(button('Закрыть', () => box.close(), 'ue1c-modal-tool'));
             if (operation.state === 'partial' && session.canEdit && operation.plan && Number(operation.plan.price) !== Number(operation.plan.previous_price)) {
-                actions.append(button('Проверить и отправить только цену', () => preview(root, operation.plan)));
+                actions.append(button('Проверить и отправить только цену', () => preview(root, operation)));
             }
             if (pending.has(operation.state)) watch(root, session, operation, true);
         }

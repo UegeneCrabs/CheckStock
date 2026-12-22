@@ -62,7 +62,7 @@ test('S16 · Обычная навигация обходит кеш преды�
       const root = document.querySelector('#root')!
       root.append(document.querySelector<HTMLTemplateElement>('#ozon-profit-prices-template')!.content.cloneNode(true))
       const ui = (window as unknown as {OzonPriceSaveUI: {render: (...args: unknown[]) => void; preview: (root: Element) => void}}).OzonPriceSaveUI
-      Object.assign(window, {OzonPricesUI: {snapshot: () => ({productId: 17, values: {base_price: 1100}})}})
+      Object.assign(window, {OzonPricesUI: {snapshot: () => ({productId: 17, target_field: 'base_price', values: {base_price: 1100}})}})
       ui.render(root, {id: 17, article: 'A-17', store_slug: 'GOGOL'}, {canEdit: true})
       root.querySelector('button')!.onclick = () => ui.preview(root)
     })
