@@ -117,6 +117,7 @@ class OzonHistoryDay(DtoModel):
     margin_rub: Decimal | None = None
     margin_percent: Decimal | None = None
     logistics_estimated: bool = False
+    storage_estimated: bool = False
     sales_units: int | None = None
     carts: int | None = None
     card_views: int | None = None

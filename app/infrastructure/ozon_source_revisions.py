@@ -21,6 +21,8 @@ HISTORY_SOURCES = (
     "ozon_fbo_handoff",
     "ozon_buyout_daily",
     "ozon_margin_daily",
+    "ozon_storage_daily",
+    "ozon_storage_runs",
     OZON_CALENDAR.records_table,
     "ozon_advertising_source_windows",
 )
@@ -34,8 +36,6 @@ PROFIT_SOURCES = (
     "ozon_fbo_commissions_current",
     "ozon_logistics_daily",
     "ozon_logistics_runs",
-    "ozon_storage_daily",
-    "ozon_storage_runs",
     "ozon_buyout_runs",
     "ozon_advertising_daily_facts",
     "ozon_cabinet_settings",

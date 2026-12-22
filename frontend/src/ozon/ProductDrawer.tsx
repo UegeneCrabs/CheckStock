@@ -3,11 +3,11 @@ import { ozon, productUrl, write } from './api'
 import type { Amount, Detail, Product, Result } from './api'
 import { useResource } from './store'
 import { Calculator } from './Calculator'
-import { originalCalculation } from './calculation'
+import { originalCalculation, originalStorage } from './calculation'
 import type { Calculation } from './calculation'
 import { OperationResult, Operations } from './Operations'
 import { Copy, Failure, Modal, Photo, Shimmer } from './ui'
-import { format, formatTime, marginLabels, readPreference, savePreference } from './format'
+import { format, formatTime, marginLabels, readPreference, reason, savePreference } from './format'
 
 const tabs = [
   ['economics', 'Экономика'], ['promotions', 'Акции'], ['params', 'Параметры'], ['history', 'История'], ['related', 'Связанные товары'],
@@ -81,10 +81,11 @@ function Parameters({product}: {product: Detail}) {
         ['Затраты ФФ', product.details.fulfillment_cost], ['Комиссия компании, %', product.details.team_commission_percent],
         ['Лист 1С', product.details.source_sheet_title], ['Строка 1С', product.details.source_row],
         ['Обновление 1С', product.details.source_synced_at], ['Целевой ДРР, %', product.cabinet?.target_drr_percent],
-        ['Целевой ROI, %', product.cabinet?.target_roi_percent], ['Хранение, ₽/шт.', product.storage.snapshot?.per_unit],
+        ['Целевой ROI, %', product.cabinet?.target_roi_percent], ['Хранение, ₽/шт.', originalStorage(product)],
       ].map(([label, value]) => <div className="ue1c-parameter" key={label}><span>{label}</span><strong>{format(value)}</strong></div>)}
     </div></div>
     {product.current_economics.calculation && <div className="ue1c-parameter-group"><h4>Параметры сегодняшнего расчёта</h4>
+      {product.current_economics.calculation.issues?.includes('storage_estimated') && <p>{reason('storage_estimated')}</p>}
       <div className="ue1c-parameter-grid">{Object.entries(product.current_economics.calculation.inputs).map(([key, value]) =>
         <div className="ue1c-parameter" key={key}><span>{marginLabels[key] ?? key}</span><strong>{format(value, ' ₽')}</strong></div>)}</div></div>}
   </section>
@@ -98,6 +99,7 @@ interface HistoryDay {
   search_position: number | null; cart_conversion: number | null; ad_ctr: number | null
   margin_percent: Amount | null; supplier_price: Amount | null; order_price: Amount | null
   logistics_estimated?: boolean
+  storage_estimated?: boolean
 }
 interface HistoryData {today: string; period_from: string; period_to: string; days: HistoryDay[]}
 const barSeries = [
@@ -257,7 +259,10 @@ function History({product, userId}: {product: Product; userId: number}) {
           field === 'orders_count' || field === 'sales_units' ? prefs.bars.includes(field) : lines.some(line => line.key === key)).map(([key, field, label, unit]) =>
           <span key={key}>{label} · {format(selected[field], ' ' + unit)}{selected.partial_fields.includes(historyQuality[key] ?? key) ? ' · неполные данные' : ''}
             {selected.stale_fields.includes(historyQuality[key] ?? key) ? ' · данные устарели' : ''}
-            {(key === 'margin_percent' || key === 'margin') && selected[field] != null && selected.logistics_estimated ? ' · тарифная оценка логистики' : ''}
+            {(key === 'margin_percent' || key === 'margin') && selected[field] != null && <>
+              {selected.logistics_estimated && ' · тарифная оценка логистики'}
+              {selected.storage_estimated && ' · ' + reason('storage_estimated').toLocaleLowerCase('ru')}
+            </>}
             {key === 'drr' && selected.buyout_formula_version === 2 ? ' · выкуп с учётом всех отмен' : ''}</span>)}
           {compare && <span>Заказы неделей ранее · {format(index.get(weekEarlier(selected.date))?.orders_count, ' шт.')}</span>}
         </div>}

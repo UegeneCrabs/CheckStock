@@ -249,6 +249,7 @@ class OzonAnalyticsRepository:
             today=today,
             turnover_source=source,
             cabinet_settings=cabinets,
+            use_storage_fallbacks=False,
         )
         prices = table_for(OzonPriceDailyRecord)
         async with self.database.transaction() as connection:

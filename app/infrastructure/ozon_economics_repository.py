@@ -1,5 +1,5 @@
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -17,7 +17,6 @@ from app.core.constants import (
     OzonDataIssueCode,
     OzonPriceField,
     OzonStockView,
-    OzonStorageState,
 )
 from app.core.request_profile import finish_stage, stage, start_stage
 from app.core.stores import STORES
@@ -57,9 +56,9 @@ from app.dto.ozon_newness import OzonNewness
 from app.dto.ozon_prices import PriceValue
 from app.dto.ozon_product_list import OzonProductList, OzonProductListItem
 from app.dto.ozon_reports import OzonTargetScope
-from app.dto.ozon_storage import StorageData, StorageStoreData
 from app.dto.stock_pages import StockTarget
 from app.economics import ozon, ozon_calendar, ozon_commissions, ozon_margin
+from app.economics.ozon_storage_costs import storage_order_start
 from app.economics.wb.calculations import calculate_stock_coverage_days
 from app.infrastructure.async_commissions_repository import AsyncCommissionsRepository
 from app.infrastructure.async_database import AsyncDatabase, table_for
@@ -67,7 +66,6 @@ from app.infrastructure.async_logistics_repository import AsyncLogisticsReposito
 from app.infrastructure.async_orders_repository import AsyncOrdersRepository
 from app.infrastructure.async_prices_repository import AsyncPricesRepository
 from app.infrastructure.async_read_models import AsyncReadModels
-from app.infrastructure.async_storage_repository import AsyncStorageRepository
 from app.infrastructure.async_turnover_repository import AsyncTurnoverRepository, OzonTurnoverSource
 from app.infrastructure.inbound_read_repository import InboundReadRepository
 from app.infrastructure.orm import StockItemRecord
@@ -79,6 +77,7 @@ from app.infrastructure.ozon_margin_repository import OzonMarginRepository
 from app.infrastructure.ozon_newness_repository import OzonNewnessRepository
 from app.infrastructure.ozon_product_scope import OzonProductKeys
 from app.infrastructure.ozon_stock_repository import OzonStockRepository
+from app.infrastructure.ozon_storage_costs_repository import OzonStorageCostsRepository, StorageContext
 from app.ozon import drr, tokens
 from app.ozon.advertising_normalizer import (
     breakdown,
@@ -442,14 +441,9 @@ class OzonEconomicsRepository:
                 volume_l=volume if volume and volume > 0 else None,
                 locality=locality,
             )
-        storage_source = None
-        if product.is_new is True and (
-            product.storage.snapshot is None or product.storage.snapshot.per_unit is None
-        ):
-            storage_source = store_storage
-        if logistics_source is None and storage_source is None:
+        if logistics_source is None and store_storage is None:
             return None
-        return OzonNewProductCosts(logistics=logistics_source, storage=storage_source)
+        return OzonNewProductCosts(logistics=logistics_source, storage=store_storage)
 
     @staticmethod
     def turnover_query(query: OzonProductsQuery, today: date) -> OzonProductsQuery:
@@ -457,7 +451,10 @@ class OzonEconomicsRepository:
         if not query.article and query.stock in (OzonStockView.ALL, OzonStockView.OUT_OF_STOCK):
             start = activity_period(today).start
         return query.model_copy(
-            update={"period_from": min(query.period_from, start), "period_to": max(today, query.period_to)}
+            update={
+                "period_from": min(start, storage_order_start(min(query.period_from, today))),
+                "period_to": max(today, query.period_to),
+            }
         )
 
     async def products(
@@ -471,6 +468,7 @@ class OzonEconomicsRepository:
         order_states: OzonOrderStateEvidence | None = None,
         turnover_source: OzonTurnoverSource | None = None,
         cabinet_settings: tuple[OzonCabinetRecord, ...] | None = None,
+        use_storage_fallbacks: bool = True,
     ) -> OzonProducts:
         result = await self._assemble(
             query,
@@ -481,6 +479,7 @@ class OzonEconomicsRepository:
             order_states=order_states,
             turnover_source=turnover_source,
             cabinet_settings=cabinet_settings,
+            use_storage_fallbacks=use_storage_fallbacks,
         )
 
         assert isinstance(result, OzonProducts)
@@ -513,6 +512,7 @@ class OzonEconomicsRepository:
         order_states: OzonOrderStateEvidence | None = None,
         turnover_source: OzonTurnoverSource | None = None,
         cabinet_settings: tuple[OzonCabinetRecord, ...] | None = None,
+        use_storage_fallbacks: bool = True,
     ) -> OzonProducts | OzonProductList:
         selected = target.selected if target is not None else None
         paused_items: tuple[OzonCatalogProduct, ...] = ()
@@ -706,49 +706,27 @@ class OzonEconomicsRepository:
             store.store_slug: LogisticsData(error=store.error, attempted_at=store.attempted_at)
             for store in logistics_stores
         }
-        newness_repo = OzonNewnessRepository(self.database)
-        storage_repo = AsyncStorageRepository(self.database)
-        if articles is None:
-            storage_stores = await storage_repo.latest(query.stores, today, cabinets)
-        else:
-            newness = await newness_repo.load(query.stores, today, articles=articles)
-            estimate_stores = tuple(
-                dict.fromkeys(store for (store, _), age in newness.items() if age.is_new is True)
-            )
-            product_stores = tuple(store for store in query.stores if store not in estimate_stores)
-            storage_stores = (
-                *await storage_repo.latest(estimate_stores, today, cabinets),
-                *await storage_repo.latest(product_stores, today, cabinets, articles=articles),
-            )
-        storage = {
-            (store.store_slug, snapshot.article): StorageData(
-                snapshot=snapshot,
-                report_period=store.report_period,
-                stale=store.error is not None,
-                error=store.error,
-                attempted_at=store.attempted_at,
-            )
-            for store in storage_stores
-            for snapshot in store.products
-        }
-        storage_missing = {
-            store.store_slug: StorageData(
-                report_period=store.report_period, error=store.error, attempted_at=store.attempted_at
-            )
-            for store in storage_stores
-        }
+        newness = await OzonNewnessRepository(self.database).load(query.stores, today, articles=articles)
+        storage = await OzonStorageCostsRepository(self.database).load(
+            query.stores,
+            today if target is not None else min(query.period_from, today),
+            today,
+            today=today,
+            now=snapshot_at,
+            articles=articles,
+            turnover=turnover_data,
+            order_states=order_states,
+            context=StorageContext(newness=newness, cabinets=cabinets),
+        )
         product_goals: Mapping[tuple[str, str], OzonProductGoals] = (
             target.records
             if target is not None
             else await cabinet_repository.product_goals(query.stores, articles=articles)
         )
-        if articles is None:
-            newness = await newness_repo.load(query.stores, today)
         stage_start = start_stage()
         default_newness = OzonNewness()
         default_goals = OzonProductGoals()
         default_logistics = LogisticsData()
-        default_storage = StorageData()
         products = tuple(
             [
                 product.model_copy(
@@ -769,10 +747,7 @@ class OzonEconomicsRepository:
                             (product.store_slug, product.article),
                             logistics_missing.get(product.store_slug, default_logistics),
                         ),
-                        "storage": storage.get(
-                            (product.store_slug, product.article),
-                            storage_missing.get(product.store_slug, default_storage),
-                        ),
+                        "storage": storage.resolve(product.store_slug, product.article, today).data,
                         "commission": ozon_commissions.snapshot(
                             commissions.get((product.store_slug, product.mp_product_id or "")),
                             prices[(product.store_slug, product.mp_product_id or "")].seller_price
@@ -898,11 +873,21 @@ class OzonEconomicsRepository:
         localities = await AsyncOrdersRepository(self.database).fbo_localities(
             locality_stores, LogisticsPeriod.for_day(today), order_states=order_states
         )
+        if not list_only:
+            with_estimates = []
+            for product in products:
+                estimates = self.new_product_costs(
+                    product,
+                    storage.resolve(product.store_slug, product.article, today).estimate,
+                    localities.get(product.store_slug) if self.needs_logistics(product) else None,
+                )
+                with_estimates.append(
+                    product.model_copy(update={"new_product_costs": estimates}) if estimates else product
+                )
+            products = tuple(with_estimates)
         if target is not None:
             finish_stage("products.compose", stage_start)
-            return result.model_copy(
-                update={"products": self._with_estimates(products, storage_stores, localities)}
-            )
+            return result.model_copy(update={"products": products})
         unallocated = (
             ()
             if list_only
@@ -976,11 +961,12 @@ class OzonEconomicsRepository:
         current = await margin_repository.with_logistics_estimates(current, today, localities=localities)
         journals = await OzonCalendarRepository(self.database).read_journals(historical, current)
         history = {
-            (item.store_slug, item.article, item.day): item
+            (item.store_slug, item.article, item.day): storage.apply(item) if use_storage_fallbacks else item
             for item in ozon_calendar.apply_journals(historical, journals)
         }
         current_snapshots = {
-            (item.store_slug, item.article): item for item in ozon_calendar.apply_journals(current, journals)
+            (item.store_slug, item.article): storage.apply(item) if use_storage_fallbacks else item
+            for item in ozon_calendar.apply_journals(current, journals)
         }
         stage_start = start_stage()
         enriched: list[OzonProduct] = []
@@ -1086,55 +1072,9 @@ class OzonEconomicsRepository:
             )
         if list_only:
             return result.model_copy(update={"products": (*enriched, *paused_rows)})
-        estimated = self._with_estimates(enriched, storage_stores, localities)
         return result.model_copy(
             update={
-                "products": (*estimated, *paused_rows),
+                "products": (*enriched, *paused_rows),
                 "advertising_unallocated": unallocated,
             }
         )
-
-    def _with_estimates(
-        self,
-        products: Iterable[OzonProduct],
-        storage_stores: tuple[StorageStoreData, ...],
-        localities: Mapping[str, OzonFboLocality],
-    ) -> tuple[OzonProduct, ...]:
-        products = tuple(products)
-        needs_storage = {
-            product.store_slug
-            for product in products
-            if product.is_new is True
-            and (product.storage.snapshot is None or product.storage.snapshot.per_unit is None)
-        }
-        storage_by_store: dict[str, OzonNewStorageEstimate] = {}
-        for store in storage_stores:
-            if store.store_slug not in needs_storage:
-                continue
-            expected = Decimal(0)
-            for item in store.products:
-                units = item.cost_basis.expected_units if item.cost_basis else None
-                if units is None or item.state == OzonStorageState.PARTIAL:
-                    break
-                expected += units
-            else:
-                if expected <= 0:
-                    continue
-                storage_by_store[store.store_slug] = OzonNewStorageEstimate(
-                    period=store.products[0].period,
-                    expenses=sum((item.expenses for item in store.products), Decimal(0)),
-                    expected_units=expected,
-                )
-        result = []
-        for product in products:
-            estimates = self.new_product_costs(
-                product,
-                storage_by_store.get(product.store_slug),
-                localities.get(product.store_slug) if self.needs_logistics(product) else None,
-            )
-            result.append(
-                product.model_copy(update={"new_product_costs": estimates})
-                if estimates is not None
-                else product
-            )
-        return tuple(result)

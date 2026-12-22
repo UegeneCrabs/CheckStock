@@ -105,6 +105,12 @@ def recalculate(values: OzonCalculatorValues) -> OzonCalculatorValues:
         else None
     )
     storage = new_costs.storage if new_costs is not None else None
+    storage_amount = values.storage_amount
+    if not values.storage_manual:
+        if values.storage_fbs_only_zero:
+            storage_amount = Decimal(0)
+        elif storage is not None:
+            storage_amount = rounded(storage.per_unit)
     other_breakdown = (
         tuple(
             item.model_copy(
@@ -206,9 +212,7 @@ def recalculate(values: OzonCalculatorValues) -> OzonCalculatorValues:
             "logistics_amount": rounded(logistics.total)
             if logistics is not None
             else values.logistics_amount,
-            "storage_amount": rounded(storage.per_unit)
-            if storage is not None and not values.storage_manual
-            else values.storage_amount,
+            "storage_amount": storage_amount,
         }
     )
     spend = (
@@ -266,7 +270,7 @@ def calculate(request: OzonCalculatorRequest) -> OzonCalculatorValues:
         changes: dict[str, object] = {edit.field.value: edit.value}
         if edit.field == OzonScenarioField.OTHER_SPEND:
             changes["other_breakdown"] = None
-        if edit.field == OzonScenarioField.STORAGE and values.new_product_costs is not None:
+        if edit.field == OzonScenarioField.STORAGE:
             changes["storage_manual"] = edit.value is not None
         if edit.field == OzonScenarioField.LOGISTICS_AMOUNT:
             changes["logistics_cohorts"] = None
