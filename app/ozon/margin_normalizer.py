@@ -106,7 +106,11 @@ def day_margin(
             profit = money(baseline.margin * expected - spend)
     source_issues = snapshot.issues if snapshot else ()
     if expected == 0:
-        source_issues = tuple(issue for issue in source_issues if issue != OZON_MARGIN.logistics_estimated)
+        source_issues = tuple(
+            issue
+            for issue in source_issues
+            if issue not in (OZON_MARGIN.logistics_estimated, OZON_MARGIN.storage_estimated)
+        )
     return OzonMarginDay(
         day=day,
         inputs=inputs,

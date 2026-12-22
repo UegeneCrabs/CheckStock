@@ -199,6 +199,7 @@ class StorageSnapshot(DtoModel):
 
 
 class StorageData(DtoModel):
+    fbs_only_zero: bool = False
     report_period: StoragePeriod | None = None
     snapshot: StorageSnapshot | None = None
     stale: bool = False

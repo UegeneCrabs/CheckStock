@@ -215,6 +215,9 @@ def history_days(
             stale.append(OzonHistoryField.AD_CTR)
         if price_amount is not None and stale_price(price):
             stale.append(OzonHistoryField.PRICE)
+        has_unit_result = margin_percent is not None or (
+            profit is not None and margin.expected_buyouts is not None and margin.expected_buyouts > 0
+        )
         result.append(
             OzonHistoryDay(
                 buyout=buyout,
@@ -232,15 +235,9 @@ def history_days(
                 price_with_spp_rub=price_amount,
                 margin_rub=profit,
                 margin_percent=margin_percent,
-                logistics_estimated=OZON_MARGIN.logistics_estimated in margin.issues
-                and (
-                    margin_percent is not None
-                    or (
-                        profit is not None
-                        and margin.expected_buyouts is not None
-                        and margin.expected_buyouts > 0
-                    )
-                ),
+                logistics_estimated=has_unit_result and OZON_MARGIN.logistics_estimated in margin.issues,
+                storage_estimated=margin.profit is not None
+                and OZON_MARGIN.storage_estimated in margin.issues,
                 sales_units=evidence.sales.get(day, 0 if day in confirmed else None),
                 carts=counter_sum(tuple(item.carts for item in items), funnel.complete),
                 card_views=counter_sum(tuple(item.card_views for item in items), funnel.complete),

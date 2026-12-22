@@ -357,7 +357,8 @@ window.OzonProductChart = (() => {
                     const evidence = key === 'previous_orders' ? previous[i] : rows[i];
                     const quality = evidence?.partial_fields?.includes(flag) ? ' · неполные данные' : '';
                     const stale = evidence?.stale_fields?.includes(flag) ? ' · устарело' : '';
-                    const estimate = flag === 'margin' && evidence?.logistics_estimated ? ' · тарифная оценка логистики' : '';
+                    const logistics = flag === 'margin' && evidence?.logistics_estimated ? ' · тарифная оценка логистики' : '';
+                    const storage = flag === 'margin' && evidence?.storage_estimated ? ' · хранение по средней стоимости в магазине' : '';
                     const formula = key === 'drr_percent' && evidence?.buyout_formula_version === 2 ? ' · выкуп с учётом всех отмен' : '';
                     const items = skuDetails(evidence, key);
                     if (items) {
@@ -368,7 +369,7 @@ window.OzonProductChart = (() => {
                             row.append(element('span', 'SKU ' + item.sku), element('b', shown));
                         }
                     } else {
-                        row.append(element('span',label), element('b',v===null?'—':number.format(v)+' '+unit+quality+stale+estimate+formula));
+                        row.append(element('span',label), element('b',v===null?'—':number.format(v)+' '+unit+quality+stale+logistics+storage+formula));
                     }
                     detail.append(row);
                 });

@@ -39,6 +39,7 @@ const reasons: Record<string, string> = {
   sources_stale: 'Часть параметров из предыдущей выгрузки',
   logistics_partial: 'Начисления логистики неполные',
   logistics_estimated: 'Тарифная оценка логистики',
+  storage_estimated: 'Хранение по средней стоимости в магазине',
   storage_partial: 'Данные хранения неполные',
   buyout_default: 'Применён выкуп по умолчанию',
   buyout_partial: 'Выкуп рассчитан по подтверждённым исходам, часть отмен исключена',

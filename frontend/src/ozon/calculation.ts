@@ -9,6 +9,9 @@ export type LogisticsOverrides = Partial<Record<(typeof logisticsFields)[number]
 export interface LogisticsEstimate {inputs: LogisticsOverrides; total: Amount | null}
 
 export type Scenario = Record<string, unknown> & {
+  storage_amount?: Amount | null
+  storage_fbs_only_zero?: boolean
+  storage_manual?: boolean
   result?: Result & {margin_percent: Amount | null; missing: string[]}
   advertising_week?: NonNullable<Detail['calculator']>['advertising_week']
   new_product_costs?: Detail['new_product_costs']
@@ -22,6 +25,15 @@ export type Prices = Record<PriceField, Amount | null> & {
 export interface PriceRequest {values: Prices; tariff_id?: string; product_tariff_id?: string}
 export interface Calculation {values: Scenario; prices: PriceRequest}
 
+export function originalStorage(product: Detail) {
+  const amount = product.storage.snapshot?.per_unit
+  if (amount != null) return amount
+  if (product.storage.fbs_only_zero) return 0
+  const current = product.current_economics?.calculation
+  return product.new_product_costs?.storage && current?.issues?.includes('storage_estimated')
+    ? current.inputs.storage_amount : null
+}
+
 export function originalCalculation(product: Detail): Calculation {
   const price = (key: PriceField) => product.price[key].state === 'conflict' ? null : product.price[key].amount
   const values: Scenario = {
@@ -29,7 +41,8 @@ export function originalCalculation(product: Detail): Calculation {
     seller_price: price('seller_price'), buyer_price: price('black_price'), wallet_price: price('green_price'),
     commission_amount: product.commission.amount, logistics_amount: product.logistics.snapshot?.actual_per_unit ?? null,
     logistics_cohorts: product.new_product_costs?.logistics ? null : product.logistics.snapshot?.cohorts ?? null,
-    storage_amount: product.storage.snapshot?.per_unit ?? null, new_product_costs: product.new_product_costs,
+    storage_amount: originalStorage(product),
+    storage_fbs_only_zero: product.storage.fbs_only_zero === true, new_product_costs: product.new_product_costs,
     orders_count: product.calculator?.orders_count ?? null, other_spend: product.calculator?.other_spend ?? null,
     other_breakdown: product.calculator?.other_breakdown ?? null, turnover: product.calculator?.turnover ?? null,
     buyout_percent: product.calculator?.buyout_percent ?? null, click_spend: product.calculator?.click_spend ?? null,

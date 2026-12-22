@@ -312,6 +312,6 @@ GET экономики использует `AsyncTurnoverRepository` и пер�
 
 ## Хранение Ozon
 
-Товар в `GET /api/unit-economics-1c/ozon` дополнен `storage: StorageData` (`snapshot`, `stale`, `error`, `attempted_at`). Снимок содержит `expenses`, `sold_units`, `returned_units`, `retained_units`, `per_unit`, период, время, состояние и дневную разбивку. GET читает только БД. Калькулятор подставляет `per_unit`, допускает локальную правку и показывает формулу при наведении. [Полный контракт хранения](ozon-storage.md).
+Товар в `GET /api/unit-economics-1c/ozon` содержит `storage` с полями `snapshot`, `report_period`, `fbs_only_zero`, `stale`, `error`, `attempted_at`. Снимок содержит `expenses`, `sold_units`, `returned_units`, `retained_units`, `per_unit`, период, время, состояние и дневную разбивку. При пустом `per_unit` калькулятор учитывает `storage_fbs_only_zero` и затем `new_product_costs.storage`. Ручная правка имеет приоритет. Средняя отмечается в дневных `issues` и в `days[].storage_estimated` истории. Новые логические поля по умолчанию выключены. [Полный контракт хранения](ozon-storage.md).
 
 `current_economics.calculation` содержит слагаемые, прибыль дня, ожидаемые выкупы, `missing` и `issues`. `economics_7d.daily` содержит расчёты каждой даты; `margin_coverage`/`roi_coverage` описывают включённые дни. `calculator` дополнен `orders_count` без подтверждённых ранних отмен и `other_spend`; ответ калькулятора — `advertising_amount` и `result` с маржой, ROI и отсутствующими полями.

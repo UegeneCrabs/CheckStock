@@ -49,6 +49,7 @@ def calculator_values(product: OzonProduct) -> OzonCalculatorValues:
         if product.logistics.snapshot
         else None,
         storage_amount=rounded(product.storage.snapshot.per_unit) if product.storage.snapshot else None,
+        storage_fbs_only_zero=product.storage.fbs_only_zero,
         buyout_percent=Decimal(str(data.buyout_percent))
         if data and data.buyout_percent is not None
         else None,

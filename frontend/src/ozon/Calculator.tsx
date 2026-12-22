@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { ozon, productUrl, write } from './api'
-import type { Amount, Detail, FboCostSnapshot, PriceField } from './api'
+import type { Amount, Detail, PriceField } from './api'
 import { useResource } from './store'
 import { Failure, Modal, Shimmer } from './ui'
 import { format, formatTime, marginLabels, reason } from './format'
@@ -41,12 +41,18 @@ function numericInput(value: unknown) {
   return typeof value === 'number' || typeof value === 'string' ? String(value) : ''
 }
 
-function fboCostHint(snapshot: FboCostSnapshot | null, expenses?: Amount) {
+function storageHint(product: Detail, manual: boolean) {
+  if (manual) return 'Сумма на штуку задана вручную в этой карточке.'
+  if (product.storage.fbs_only_zero) return 'За последние 30 дней были только заказы FBS. В отчёте нет начислений за хранение. Затраты на ФФ учитываются отдельно.'
+  const estimate = product.new_product_costs?.storage
+  if (estimate) return 'Средняя по магазину за ' + dayLabel(estimate.period.start) + ' — ' + dayLabel(estimate.period.end)
+    + '. Расходы на хранение всего магазина / сумму ожидаемых выкупов FBO за период отчёта.'
+  const snapshot = product.storage.snapshot
   if (!snapshot) return 'Нет снимка за последние 30 завершённых дней.'
   const dates = dayLabel(snapshot.period.start) + ' — ' + dayLabel(snapshot.period.end)
   const basis = snapshot.cost_basis
   if (!basis || basis.buyout_percent == null) return dates + ' · Недостаточно данных для расчёта.'
-  return dates + ' · ' + format(expenses ?? null, ' ₽') + ' / ((' + format(basis.ordered) + ' − ' +
+  return dates + ' · ' + format(snapshot.expenses, ' ₽') + ' / ((' + format(basis.ordered) + ' − ' +
     format(basis.cancelled) + ') × ' + format(basis.buyout_percent, '%') + ')'
 }
 
@@ -127,6 +133,12 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
     ...applied.prices.values, ...(dirty && Object.fromEntries(priceEdits.map(({field, value}) => [field, value]))),
   }
   const shownValues = {...applied.values, ...(dirty && Object.fromEntries(scenarioEdits.map(({field, value}) => [field, value])))}
+  const storageEdit = scenarioEdits.find(edit => edit.field === 'storage_amount')
+  const storageManual = dirty && storageEdit ? storageEdit.value != null : applied.values.storage_manual === true
+  const storageEstimate = product.new_product_costs?.storage
+  const storageFbs = product.storage.fbs_only_zero
+  const storageLabel = storageManual ? 'вручную' : storageFbs ? 'только FBS' : storageEstimate ? 'средняя по магазину' : ''
+  const loadStorage = expanded && !!storageEstimate && !calculation && original.values.storage_amount == null
   const result = dirty ? null : applied.values.result ?? product.current_economics
   const week = applied.values.advertising_week
   const advertisingPeriod = week
@@ -178,10 +190,10 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
 
   const recalculate = useEffectEvent(() => void calculate('scenario'))
   useEffect(() => {
-    if (!dirty && (!estimateOpen || logisticsEstimate)) return
+    if (!dirty && !loadStorage && (!estimateOpen || logisticsEstimate)) return
     const timer = window.setTimeout(recalculate, dirty ? 450 : 0)
     return () => window.clearTimeout(timer)
-  }, [dirty, signature, estimateOpen, logisticsEstimate, estimateSource])
+  }, [dirty, signature, estimateOpen, logisticsEstimate, estimateSource, loadStorage])
 
   function editPrice(field: PriceField, value: string) {
     setPriceEdits((edits) => setEdit(edits, field, value))
@@ -212,12 +224,15 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
       ? format(value) : value
     return <label className="ue1c-calculator-row" key={field}><span>{label}</span><span className="ue1c-calculator-field">
       <input inputMode="decimal" value={display} placeholder="—"
-        onChange={(event) => setScenarioEdits(setEdit(scenarioEdits, field, event.target.value))} />
+        onChange={(event) => {
+          setError(null)
+          setScenarioEdits(setEdit(scenarioEdits, field, event.target.value))
+        }} />
     </span></label>
   }
 
   function priceInput(field: string, label: string) {
-    return <label className="ue1c-calculator-row" key={field}><span>{label}</span>
+    return <label className="ue1c-calculator-row" key={'price-' + field}><span>{label}</span>
       <input inputMode="decimal" value={numericInput(shownPrices[field])} placeholder="—"
         onChange={(event) => setPriceEdits(setEdit(priceEdits, field, event.target.value))} /></label>
   }
@@ -271,7 +286,7 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
       <section><strong>Исходные начисления FBO на штуку</strong>
         <p>{logisticsHint(product.logistics.snapshot)}</p>
         {product.logistics.stale && <p>Снимок логистики устарел.</p>}
-        <p>Хранение · {fboCostHint(product.storage.snapshot, product.storage.snapshot?.expenses)}</p>
+        <p>Хранение · {storageHint(product, storageManual)}</p>
       </section>
       <section><strong>ДРР за 7 завершённых дней</strong><p>{drrFormula}</p><p>{advertisingHint}</p></section>
       <section><strong>Результат</strong>
@@ -279,7 +294,6 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
         <p>ROI — маржа на штуку / закупочная стоимость × 100%.</p>
         {result && 'missing' in result && Array.isArray(result.missing) && result.missing.length > 0 &&
           <p>Не хватает данных для расчёта — {result.missing.map(reason).join(', ')}.</p>}
-        {error && <Failure error={error} />}
         {quote.error && <Failure error={quote.error} retry={quote.retry} />}
         {category.error && <Failure error={category.error} retry={category.retry} />}
         {tariffs.error && <Failure error={tariffs.error} retry={tariffs.retry} />}
@@ -334,7 +348,7 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
         {priceInput('commission_percent', 'Комиссия Ozon, %')}
         {priceInput('commission_amount', 'Комиссия Ozon, ₽')}
         {scenarioInput('commission_amount', marginLabels.commission_amount)}
-        {scenarioInput('storage_amount', 'Хранение на штуку')}
+        {scenarioInput('storage_amount', 'Хранение на штуку' + (storageLabel ? ' · ' + storageLabel : ''))}
       </div>
       <div className="ozon-cost-column">
         {Object.entries(secondaryCosts).map(([field, label]) => scenarioInput(field, label))}
@@ -359,6 +373,7 @@ export function Calculator({product, calculation, setCalculation, onApplied}: {
         } : undefined}
         onCalculate={(amount) => setScenarioEdits(setEdit(scenarioEdits, 'logistics_amount', numericInput(amount)))} />}
     </div>}
+    {error && <Failure error={error} />}
     <footer className="ue1c-calculator-actions">
       <button type="button" className="ue1c-primary-button" disabled={pending} onClick={() => void calculate('scenario')}>Пересчитать</button>
       <button type="button" className="ue1c-break-even" disabled={pending} onClick={() => void calculate('break-even')}>Цена без убытка</button>

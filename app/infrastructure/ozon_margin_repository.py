@@ -14,15 +14,14 @@ from app.dto.ozon_logistics import LogisticsData, LogisticsDimensions, Logistics
 from app.dto.ozon_margin import OzonMarginSnapshot, OzonMarginSource
 from app.dto.ozon_new_product_costs import OzonFboLocality, OzonNewLogisticsSource
 from app.dto.ozon_prices import PriceValues
-from app.dto.ozon_storage import StorageData
 from app.economics import ozon_commissions, ozon_margin
 from app.economics.ozon_new_product_costs import estimate_logistics
+from app.economics.ozon_storage_costs import storage_order_start
 from app.infrastructure.async_commissions_repository import AsyncCommissionsRepository
 from app.infrastructure.async_database import AsyncDatabase, table_for, upsert
 from app.infrastructure.async_logistics_repository import AsyncLogisticsRepository
 from app.infrastructure.async_orders_repository import AsyncOrdersRepository
 from app.infrastructure.async_prices_repository import AsyncPricesRepository
-from app.infrastructure.async_storage_repository import AsyncStorageRepository
 from app.infrastructure.async_turnover_repository import AsyncTurnoverRepository
 from app.infrastructure.orm import StockItemRecord, UnitEconomics1CSourceValueRecord
 from app.infrastructure.ozon_article_reports import article_advertising_history
@@ -32,6 +31,7 @@ from app.infrastructure.ozon_list_revision import advance_store_revision
 from app.infrastructure.ozon_margin_orm import OzonMarginDailyRecord
 from app.infrastructure.ozon_procurement_daily import missing_dimensions, save_margin_observations, selection
 from app.infrastructure.ozon_stock_repository import OzonStockRepository
+from app.infrastructure.ozon_storage_costs_repository import OzonStorageCostsRepository, StorageContext
 from app.ozon.advertising_normalizer import source_days, spend_summary
 from app.ozon.advertising_read_index import AdvertisingReadIndex
 from app.ozon.margin_normalizer import money
@@ -126,13 +126,14 @@ class OzonMarginRepository:
             for v in await AsyncLogisticsRepository(self.database).latest(stores, day, cabinets)
             for p in v.products
         }
-        storage = {
-            (v.store_slug, p.article): StorageData(
-                snapshot=p, stale=p.period.day != day or bool(v.error), error=v.error
-            )
-            for v in await AsyncStorageRepository(self.database).latest(stores, day, cabinets)
-            for p in v.products
-        }
+        repository = OzonStorageCostsRepository(self.database)
+        context = StorageContext(cabinets=cabinets)
+        current = (
+            await repository.load(stores, day, day, today=day, now=now, context=context)
+            if products is None
+            else None
+        )
+        storage = current.history if current else await repository.observed(stores, day, context)
         default_goals = OzonProductGoals()
         snapshots = tuple(
             ozon_margin.snapshot(
@@ -142,14 +143,15 @@ class OzonMarginRepository:
                     commissions.get((item.store_slug, item.mp_product_id or "")), price.seller_price, now
                 ),
                 logistics.get((item.store_slug, item.article), LogisticsData()),
-                storage.get((item.store_slug, item.article), StorageData()),
+                storage.data(item.store_slug, item.article, day),
                 cabinets[item.store_slug].for_product(item.article, None, default_goals),
                 now,
             )
             for item in sources
             for price in (prices.get((item.store_slug, item.mp_product_id or ""), PriceValues()),)
         )
-        return await self.with_logistics_estimates(snapshots, day)
+        snapshots = await self.with_logistics_estimates(snapshots, day)
+        return tuple(current.apply(item) for item in snapshots) if current is not None else snapshots
 
     async def with_logistics_estimates(
         self,
@@ -244,14 +246,23 @@ class OzonMarginRepository:
             )
 
     async def with_daily_results(
-        self, snapshots: tuple[OzonMarginSnapshot, ...], day: date
+        self, snapshots: tuple[OzonMarginSnapshot, ...], day: date, *, now: datetime | None = None
     ) -> tuple[OzonMarginSnapshot, ...]:
         stores = tuple(sorted({item.store_slug for item in snapshots}))
         if not stores:
             return ()
         period = AdvertisingPeriod(start=day, end=day)
-        turnover = await AsyncTurnoverRepository(self.database).load(
-            OzonProductsQuery(stores=stores, period_from=day, period_to=day)
+        scope = OzonProductsQuery(stores=stores, period_from=storage_order_start(day), period_to=day)
+        orders = await AsyncTurnoverRepository(self.database).read(scope, today=day)
+        turnover = orders.view(scope)
+        storage = await OzonStorageCostsRepository(self.database).load(
+            stores,
+            day,
+            day,
+            today=day,
+            now=now,
+            turnover=turnover,
+            order_states=orders.order_states,
         )
         reports = await article_advertising_history(
             self.database, self.article_daily_path, stores, period, ""
@@ -267,7 +278,9 @@ class OzonMarginRepository:
         for original, item in zip(snapshots, effective, strict=True):
             sources = indexes[item.store_slug].article(item.article)
             spend = spend_summary(period, sources, article=item.article, credentials_present=True).days[0]
-            daily = ozon_margin.calculate_day(item.store_slug, item.article, day, item, turnover, spend)
+            daily = ozon_margin.calculate_day(
+                item.store_slug, item.article, day, storage.apply(item), turnover, spend
+            )
             result.append(
                 original.model_copy(
                     update={
@@ -286,7 +299,7 @@ class OzonMarginRepository:
             for item in snapshots
         ):
             raise ValueError("Only current-day margin inputs may be saved")
-        snapshots = await self.with_daily_results(snapshots, day)
+        snapshots = await self.with_daily_results(snapshots, day, now=now)
         updated_stores: set[str] = set()
         async with self.database.transaction(write=True) as connection:
             for item in snapshots:

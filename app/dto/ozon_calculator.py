@@ -96,6 +96,7 @@ class OzonCalculatorValues(DtoModel):
     fulfillment: ScenarioNumber | None = None
     storage_amount: ScenarioSignedNumber | None = None
     storage_manual: bool = False
+    storage_fbs_only_zero: bool = False
     acquiring_percent: ScenarioPercent | None = None
     acquiring_amount: ScenarioNumber | None = None
     team_percent: ScenarioPercent | None = None

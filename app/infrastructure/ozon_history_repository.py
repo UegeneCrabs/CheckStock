@@ -18,6 +18,7 @@ from app.dto.ozon_history import (
     OzonStockDay,
 )
 from app.dto.ozon_orders import optional_date
+from app.economics.ozon_storage_costs import storage_order_start
 from app.infrastructure.async_database import AsyncDatabase, table_for, upsert
 from app.infrastructure.async_prices_repository import stored_price_values
 from app.infrastructure.async_turnover_repository import AsyncTurnoverRepository
@@ -34,6 +35,7 @@ from app.infrastructure.ozon_article_reports import article_advertising_history
 from app.infrastructure.ozon_cabinet_orm import OzonBuyoutDailyRecord
 from app.infrastructure.ozon_margin_repository import OzonMarginRepository
 from app.infrastructure.ozon_prices_orm import OzonPriceDailyRecord
+from app.infrastructure.ozon_storage_costs_repository import OzonStorageCostsRepository
 from app.ozon.history_normalizer import article_funnel, posting_confirms_sku
 
 
@@ -229,10 +231,14 @@ class OzonHistoryRepository:
                     )
                 )
             )
-        turnover = await AsyncTurnoverRepository(self.database).load(
-            OzonProductsQuery(stores=(query.store,), article=query.article, period_from=start, period_to=end),
-            today=end,
+        scope = OzonProductsQuery(
+            stores=(query.store,),
+            article=query.article,
+            period_from=storage_order_start(start),
+            period_to=end,
         )
+        orders = await AsyncTurnoverRepository(self.database).read(scope, today=end)
+        turnover = orders.view(scope)
         period = AdvertisingPeriod(start=start, end=end)
         advertising = await article_advertising_history(
             self.database, self.article_daily_path, (query.store,), period, query.article
@@ -240,6 +246,17 @@ class OzonHistoryRepository:
         margins = await OzonMarginRepository(self.database).history(
             (query.store,), start, end, article=query.article
         )
+        if margins:
+            storage = await OzonStorageCostsRepository(self.database).load(
+                scope.stores,
+                start,
+                end,
+                today=end,
+                articles=frozenset({(query.store, query.article)}),
+                turnover=turnover,
+                order_states=orders.order_states,
+            )
+            margins = tuple(storage.apply(item) for item in margins)
         return OzonHistoryEvidence(
             turnover=turnover,
             advertising=advertising,

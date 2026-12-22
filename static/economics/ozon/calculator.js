@@ -130,6 +130,7 @@ window.OzonCalculatorUI = (() => {
             click_spend: week.click_spend ?? null, order_spend: week.order_spend ?? null,
             purchase: details.purchase_cost ?? null, fulfillment: details.fulfillment_cost ?? null,
             storage_amount: display(((product.storage || {}).snapshot || {}).per_unit) || null,
+            storage_fbs_only_zero: product.storage?.fbs_only_zero === true,
             team_percent: details.team_commission_percent ?? null,
             acquiring_percent: expenses.acquiring_percent ?? null,
             unallocated_percent: expenses.unallocated_percent ?? 0,
@@ -260,8 +261,9 @@ window.OzonCalculatorUI = (() => {
         const factChanged = !product.new_product_costs?.logistics && !session.logisticsEdited &&
             session.sourceLogistics !== original.logistics_amount;
         if (factChanged) session.values.logistics_amount = original.logistics_amount;
-        const storageChanged = !product.new_product_costs?.storage && !session.modified.has('storage_amount') &&
-            session.sourceStorage !== original.storage_amount;
+        const storageChanged = !session.modified.has('storage_amount') &&
+            (session.sourceStorage !== original.storage_amount || Boolean(session.values.storage_fbs_only_zero) !== original.storage_fbs_only_zero);
+        session.values.storage_fbs_only_zero = original.storage_fbs_only_zero;
         if (storageChanged) session.values.storage_amount = original.storage_amount;
         session.sourceStorage = original.storage_amount;
         session.sourceBuyout = original.buyout_percent;
@@ -320,7 +322,8 @@ window.OzonCalculatorUI = (() => {
             input.setAttribute('aria-label', spec.label);
             input.oninput = () => {
                 session.changed = true;
-                session.modified.add(spec.key);
+                if (spec.key === 'storage_amount' && input.value === '') session.modified.delete(spec.key);
+                else session.modified.add(spec.key);
                 session.draft[spec.key] = input.value;
                 if (!input.checkValidity()) session.invalid.add(spec.key);
                 else {
@@ -363,8 +366,12 @@ window.OzonCalculatorUI = (() => {
             }
             if (row.classList.contains('ozon-profit-pair') && (key.endsWith('_drr') || (key.endsWith('_amount') && key !== 'storage_amount'))) return;
             if (key === 'storage_amount') {
-                row.firstElementChild.textContent = session.values.new_product_costs?.storage && !session.values.storage_manual
-                    ? 'Хранение на штуку (оценка)' : 'Хранение на штуку';
+                const manual = session.modified.has(key);
+                const suffix = manual ? ' (вручную)' : session.values.storage_fbs_only_zero ? ' (FBS)'
+                    : session.values.new_product_costs?.storage ? ' (оценка)' : '';
+                const label = 'Хранение на штуку' + suffix;
+                row.firstElementChild.firstChild.nodeValue = label;
+                input.setAttribute('aria-label', label);
             }
             window.OzonCalculatorHelp.bind(row, () =>
                 window.OzonCalculatorHelpContent.calculator(session, key, input.getAttribute('aria-label')));
@@ -379,6 +386,11 @@ window.OzonCalculatorUI = (() => {
     }
 
     function paintResult(root, session) {
+        const status = root.querySelector('#ue1c-calculator-source');
+        if (status) {
+            status.textContent = session.error || '';
+            status.hidden = !session.error;
+        }
         const node = root.querySelector('#ue1c-price-metrics');
         if (!node) return;
         const result = session.values.result || {};

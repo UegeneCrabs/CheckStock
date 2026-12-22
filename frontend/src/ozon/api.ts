@@ -150,8 +150,11 @@ export interface Detail extends Omit<Metrics, 'period_issues'> {
   cabinet: {expenses: Record<string, Amount | null>; target_drr_percent: number; target_roi_percent: number} | null
   calculator: CalculatorMetrics | null
   logistics: {snapshot: FboCostSnapshot & {total_expenses: Amount; inputs: MarginInputs; actual_per_unit: Amount | null; modeled_per_unit: Amount | null; cohorts?: LogisticsCohorts | null} | null; stale: boolean}
-  storage: {snapshot: FboCostSnapshot & {expenses: Amount; per_unit: Amount | null} | null; stale: boolean}
-  new_product_costs: {logistics: {volume_l: Amount | null} | null} | null
+  storage: {snapshot: FboCostSnapshot & {expenses: Amount; per_unit: Amount | null} | null; stale: boolean; fbs_only_zero?: boolean}
+  new_product_costs: {
+    logistics: {volume_l: Amount | null} | null
+    storage?: {period: {start: string; end: string; day: string}; expenses: Amount; expected_units: Amount} | null
+  } | null
 }
 export interface OperationHistory {
   items: Operation[]
