@@ -1,7 +1,7 @@
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import ConfigDict
+from pydantic import BeforeValidator, ConfigDict, PlainSerializer, WithJsonSchema
 
 from app.dto.common import DtoModel
 from app.dto.yandex_economics import Scheme
@@ -33,7 +33,7 @@ class YandexResolvedPrices(YandexPrices):
     pay_estimated: bool = False
     is_stale: bool = False
     last_known_buyer_price: float | None = None
-    origins: dict[str, str] = {}
+    seller_fresh: bool = False
 
 
 class YandexDisplayPrice(DtoModel):
@@ -188,7 +188,7 @@ class YandexCurrentEconomics(DtoModel):
     issues: YandexCurrentIssues
 
 
-class YandexPeriodEconomics(DtoModel):
+class YandexPeriodTotals(DtoModel):
     turnover: float | None
     orders: int | None
     turnover_coverage: YandexCoverage | None
@@ -198,14 +198,51 @@ class YandexPeriodEconomics(DtoModel):
     roi_profit: float | None
     purchase_value: float | None
     roi_purchase_value: float | None
+    unallocated_advertising: float
+
+
+class MissingParametersDay(DtoModel):
+    day: date
+    codes: list[str]
+
+
+MissingParameters = Annotated[
+    list[MissingParametersDay],
+    BeforeValidator(
+        lambda data: (
+            [MissingParametersDay(day=day, codes=codes) for day, codes in data.items()]
+            if isinstance(data, dict)
+            else data
+        )
+    ),
+    PlainSerializer(lambda rows: {row.day.isoformat(): row.codes for row in rows}),
+    WithJsonSchema(
+        {
+            "type": "object",
+            "propertyNames": {"format": "date"},
+            "additionalProperties": {"type": "array", "items": {"type": "string"}},
+        }
+    ),
+]
+
+
+class YandexCompactCoverage(DtoModel):
+    complete: bool
+    days: int
+    expected_days: int
+    missing_parameters: MissingParameters
+    unavailable_dates: list[date]
+
+
+class YandexPeriodEconomics(YandexPeriodTotals):
+    coverage: YandexCompactCoverage
+
+
+class YandexAddressedPeriodEconomics(YandexPeriodTotals):
     margin_coverage: YandexMarginCoverage
     roi_coverage: YandexMarginCoverage
     complete: bool
     messages: list[str]
-    unallocated_advertising: float
-    period_from: date
-    period_to: date
-    period_days: int
 
 
 class YandexAdvertising(DtoModel):
@@ -232,9 +269,6 @@ class YandexAdvertising(DtoModel):
     buyout_period_to: date | None
     coverage: YandexCoverage
     drr_coverage: YandexCoverage
-    period_from: date
-    period_to: date
-    period_days: int
 
 
 class YandexStockDemand(DtoModel):
@@ -329,17 +363,21 @@ class YandexCalculationDetail(DtoModel):
     history: list[YandexHistoryDay]
 
 
-class YandexCalculationProduct(YandexProductKey):
+class YandexCalculationBase(YandexProductKey):
     price: YandexDisplayPrice
     price_check: YandexResolvedPrices
     current_economics: YandexCurrentEconomics
-    economics_7d: YandexPeriodEconomics
     advertising: YandexAdvertising
     stock: YandexStockDemand
     data_errors: list[str]
 
 
-class YandexAddressedCalculation(YandexCalculationProduct):
+class YandexCalculationProduct(YandexCalculationBase):
+    economics_7d: YandexPeriodEconomics
+
+
+class YandexAddressedCalculation(YandexCalculationBase):
+    economics_7d: YandexAddressedPeriodEconomics
     ym_economics: YandexCalculationDetail
 
 

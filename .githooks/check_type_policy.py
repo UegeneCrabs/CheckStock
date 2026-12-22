@@ -4,8 +4,7 @@ import importlib.util
 import os
 import subprocess
 import sys
-from collections import Counter
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Container, Iterable, Iterator, Sequence
 from difflib import SequenceMatcher
 from io import BytesIO
 from pathlib import Path
@@ -50,6 +49,41 @@ FORBIDDEN_TYPES = {
     "pydantic.types.JsonValue": "JsonValue",
 }
 DICT_BASES = {"dict", "builtins.dict", "typing.Dict", "typing_extensions.Dict"}
+MAPPING_TYPES = {
+    name
+    for name, family in FORBIDDEN_TYPES.items()
+    if family
+    in {
+        "dict",
+        "Mapping",
+        "MutableMapping",
+        "ChainMap",
+        "Counter",
+        "defaultdict",
+        "OrderedDict",
+        "UserDict",
+        "MappingProxyType",
+    }
+}
+FORBIDDEN_MODEL_BASES = (
+    DICT_BASES
+    | {name for name, family in FORBIDDEN_TYPES.items() if family in {"Mapping", "MutableMapping"}}
+    | {"tuple", "builtins.tuple", "typing.Tuple", "typing_extensions.Tuple"}
+)
+PROTOCOL_BASES = {"typing.Protocol", "typing_extensions.Protocol"}
+DATABASE_ROW_TYPES = {
+    "asyncpg.Record",
+    "asyncpg.protocol.Record",
+    "asyncpg.protocol.record.Record",
+    "sqlalchemy.Row",
+    "sqlalchemy.RowMapping",
+    "sqlalchemy.engine.Row",
+    "sqlalchemy.engine.RowMapping",
+    "sqlalchemy.engine.row.Row",
+    "sqlalchemy.engine.row.RowMapping",
+    "sqlite3.Row",
+    "sqlite3.dbapi2.Row",
+}
 BUILTIN_COLLECTIONS = {"tuple", "list", "set", "frozenset"}
 ABC_COLLECTIONS = {
     "AsyncGenerator",
@@ -127,7 +161,13 @@ NON_MODEL_QUERY_TYPES = (
         "uuid.UUID",
     }
 )
-DEFAULT_PATHS = (Path("app"), Path("scripts"), Path("run.py"), Path(".githooks/check_type_policy.py"))
+DEFAULT_PATHS = (
+    Path("app"),
+    Path("scripts"),
+    Path("run.py"),
+    Path(".githooks/check_type_policy.py"),
+    Path(".githooks/check_class_policy.py"),
+)
 
 type Function = ast.FunctionDef | ast.AsyncFunctionDef
 AnnotationName = NewType("AnnotationName", str)
@@ -140,13 +180,12 @@ class Diagnostic(NamedTuple):
     message: str
 
 
-class CollectionIssue(NamedTuple):
+class AnnotationIssue(NamedTuple):
+    code: str
     message: str
 
 
-class ClassDeclaration(NamedTuple):
-    header: str
-    node: ast.ClassDef
+type TypeUse = AnnotationName | AnnotationIssue
 
 
 def unquote(node: ast.AST) -> ast.AST:
@@ -355,10 +394,11 @@ class AnnotationPolicy:
             return ""
         return scope.qualified_name(node)
 
-    def is_dict_base(
+    def has_class_base(
         self,
         base: ast.expr,
         scope: AnnotationScope,
+        names: Container[AnnotationName],
         visited: frozenset[ast.expr] = frozenset(),
     ) -> bool:
         if base in visited:
@@ -369,14 +409,15 @@ class AnnotationPolicy:
         node, scope = result
         visited = visited | {base}
         if isinstance(node, ast.Subscript):
-            return self.is_dict_base(node.value, scope, visited)
+            return self.has_class_base(node.value, scope, names, visited)
         if isinstance(node, ast.Name):
             owner = scope.owner(node.id)
             if isinstance(owner.bindings.get(node.id), tuple):
                 return any(
-                    self.is_dict_base(parent, owner, visited) for parent in owner.class_bases.get(node.id, ())
+                    self.has_class_base(parent, owner, names, visited)
+                    for parent in owner.class_bases.get(node.id, ())
                 )
-        return scope.qualified_name(node) in DICT_BASES
+        return AnnotationName(scope.qualified_name(node)) in names
 
     def specialize_alias(
         self, node: ast.Subscript, scope: AnnotationScope
@@ -413,7 +454,7 @@ class AnnotationPolicy:
         node: ast.AST,
         scope: AnnotationScope,
         visited: frozenset[BindingVisit] = frozenset(),
-    ) -> Iterator[AnnotationName | CollectionIssue]:
+    ) -> Iterator[TypeUse]:
         reference = node
         node = unquote(node)
         if isinstance(node, ast.Name) and node.id in scope.owner(node.id).bindings:
@@ -427,6 +468,9 @@ class AnnotationPolicy:
             if name in ANNOTATED and isinstance(node.slice, ast.Tuple):
                 if node.slice.elts:
                     yield from self.type_uses(node.slice.elts[0], scope, visited)
+            elif name in MAPPING_TYPES:
+                yield AnnotationName(name)
+                yield from (use for use in self.type_uses(node.slice, scope, visited) if use != "str")
             else:
                 collection = COLLECTION_TYPES.get(name)
                 if collection is None:
@@ -440,7 +484,9 @@ class AnnotationPolicy:
                     if use != "str" or name in UNIONS:
                         yield use
                     elif collection is not None:
-                        yield CollectionIssue(f"use a named element type in '{collection}' instead of 'str'")
+                        yield AnnotationIssue(
+                            "TP006", f"use a named element type in '{collection}' instead of 'str'"
+                        )
         elif isinstance(node, ast.Call):
             if FORBIDDEN_TYPES.get(self.reference_origin(node.func, scope)) == "TypedDict":
                 yield AnnotationName("TypedDict")
@@ -457,7 +503,7 @@ class AnnotationPolicy:
         name: str,
         scope: AnnotationScope,
         visited: frozenset[BindingVisit],
-    ) -> Iterator[AnnotationName | CollectionIssue]:
+    ) -> Iterator[TypeUse]:
         key = (scope, AnnotationName(name))
         if key in visited:
             return
@@ -468,26 +514,39 @@ class AnnotationPolicy:
         else:
             for expression in binding:
                 yield from self.type_uses(expression, scope.alias_scopes.get(expression, scope), visited)
+            bases = scope.class_bases.get(name, ())
             if any(
                 isinstance(use, str) and FORBIDDEN_TYPES.get(use) == "TypedDict"
-                for base in scope.class_bases.get(name, ())
+                for base in bases
                 for use in self.type_uses(
                     base.value if isinstance(base, ast.Subscript) else base, scope, visited
                 )
             ):
                 yield AnnotationName("TypedDict")
+            if any(self.has_class_base(base, scope, PROTOCOL_BASES) for base in bases):
+                yield AnnotationName("typing.Protocol")
+            if any(self.has_class_base(base, scope, FORBIDDEN_MODEL_BASES) for base in bases):
+                yield AnnotationIssue(
+                    "TP009",
+                    "models in function signatures must not inherit from dict, Mapping, MutableMapping or tuple",
+                )
 
     def resolve_name(
         self,
         name: str,
         visited: frozenset[BindingVisit],
-    ) -> Iterator[AnnotationName | CollectionIssue]:
+    ) -> Iterator[TypeUse]:
         if name in {"str", "builtins.str"}:
             yield AnnotationName("str")
-        elif name in FORBIDDEN_TYPES or name in RESPONSE_TYPES:
+        elif (
+            name in FORBIDDEN_TYPES
+            or name in RESPONSE_TYPES
+            or name in PROTOCOL_BASES
+            or name in DATABASE_ROW_TYPES
+        ):
             yield AnnotationName(name)
         elif (collection := COLLECTION_TYPES.get(name)) is not None:
-            yield CollectionIssue(f"specify element types for '{collection}'")
+            yield AnnotationIssue("TP006", f"specify element types for '{collection}'")
         elif (imported := self.imported_binding(name)) is not None:
             scope, attribute = imported
             yield from self.resolve_binding(attribute, scope, visited)
@@ -524,14 +583,40 @@ class AnnotationPolicy:
             annotations.append(node.returns)
         for annotation in annotations:
             messages = set()
+            uses_protocol = False
             for use in self.type_uses(annotation, scope):
-                if isinstance(use, CollectionIssue):
-                    messages.add(f"TP006 {use.message}")
+                if isinstance(use, AnnotationIssue):
+                    messages.add(f"{use.code} {use.message}")
                 elif use in FORBIDDEN_TYPES:
                     messages.add(f"TP002 forbidden type '{FORBIDDEN_TYPES[use]}'")
+                elif use in PROTOCOL_BASES:
+                    uses_protocol = True
+                elif annotation is node.returns and use in DATABASE_ROW_TYPES:
+                    messages.add("TP011 convert database rows to named DTOs before returning them")
             for message in sorted(messages):
                 yield Diagnostic(annotation.lineno, annotation.col_offset, message)
+            if uses_protocol and annotation is node.returns:
+                yield from self.dictionary_return_diagnostics(node, scope, parameters)
         yield from self.query_diagnostics(node, scope, parameters)
+
+    def dictionary_return_diagnostics(
+        self, node: Function, scope: AnnotationScope, parameters: Sequence[ast.arg]
+    ) -> Iterator[Diagnostic]:
+        body_scope = AnnotationScope(scope.package, scope)
+        body_scope.bindings.update((parameter.arg, ()) for parameter in parameters)
+        body_scope.collect(node.body)
+        for child in function_body(node.body):
+            if isinstance(child, ast.Return) and child.value is not None:
+                for value in return_branches(child.value):
+                    if isinstance(value, ast.Dict | ast.DictComp) or (
+                        isinstance(value, ast.Call)
+                        and self.reference_origin(value.func, body_scope) in DICT_BASES
+                    ):
+                        yield Diagnostic(
+                            value.lineno,
+                            value.col_offset,
+                            "TP008 return a named DTO instead of a dictionary as a Protocol",
+                        )
 
     def is_http_route(self, node: Function, scope: AnnotationScope) -> bool:
         for decorator in node.decorator_list:
@@ -672,12 +757,19 @@ def function_body(statements: Iterable[ast.AST]) -> Iterator[ast.AST]:
             yield from function_body(ast.iter_child_nodes(statement))
 
 
-def scan_declarations(
+def return_branches(value: ast.expr) -> Iterator[ast.expr]:
+    if isinstance(value, ast.IfExp):
+        yield from return_branches(value.body)
+        yield from return_branches(value.orelse)
+    else:
+        yield value
+
+
+def scan_functions(
     node: ast.AST,
     scope: AnnotationScope,
     policy: AnnotationPolicy,
     functions: set[Function] | None,
-    classes: set[ast.ClassDef] | None,
     *,
     in_class: bool = False,
 ) -> Iterator[Diagnostic]:
@@ -693,20 +785,16 @@ def scan_declarations(
             yield from policy.http_diagnostics(node, inner)
         inner.collect(node.body)
         for statement in node.body:
-            yield from scan_declarations(statement, inner, policy, functions, classes)
+            yield from scan_functions(statement, inner, policy, functions)
     elif isinstance(node, ast.ClassDef):
         inner = AnnotationScope(scope.package, scope)
         inner.add_type_parameters(node.type_params)
-        if (classes is None or node in classes) and any(
-            policy.is_dict_base(base, inner) for base in node.bases
-        ):
-            yield Diagnostic(node.lineno, node.col_offset, "TP007 classes must not inherit from 'dict'")
         inner.collect(node.body)
         for statement in node.body:
-            yield from scan_declarations(statement, inner, policy, functions, classes, in_class=True)
+            yield from scan_functions(statement, inner, policy, functions, in_class=True)
     else:
         for child in ast.iter_child_nodes(node):
-            yield from scan_declarations(child, scope, policy, functions, classes, in_class=in_class)
+            yield from scan_functions(child, scope, policy, functions, in_class=in_class)
 
 
 def type_diagnostics(
@@ -719,7 +807,6 @@ def type_diagnostics(
     snapshot = snapshot or Snapshot()
     scope = module_scope(path, module)
     functions = None
-    classes = None
     if previous is not None:
         try:
             old_module = ast.parse(previous)
@@ -727,36 +814,7 @@ def type_diagnostics(
             pass
         else:
             functions = changed_functions(previous, source, old_module, module)
-            classes = changed_classes(old_module, module)
-    yield from scan_declarations(module, scope, AnnotationPolicy(snapshot), functions, classes)
-
-
-def class_declarations(node: ast.AST, scope: str = "") -> Iterator[ClassDeclaration]:
-    if isinstance(node, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
-        scope = f"{scope}/{type(node).__name__}:{node.name}"
-    if isinstance(node, ast.ClassDef):
-        header = ast.ClassDef(
-            name=node.name,
-            bases=node.bases,
-            keywords=node.keywords,
-            type_params=node.type_params,
-            decorator_list=node.decorator_list,
-            body=[],
-        )
-        yield ClassDeclaration(f"{scope}/{ast.dump(header)}", node)
-    for child in ast.iter_child_nodes(node):
-        yield from class_declarations(child, scope)
-
-
-def changed_classes(previous: ast.Module, module: ast.Module) -> set[ast.ClassDef]:
-    remaining = Counter(declaration.header for declaration in class_declarations(previous))
-    selected = set()
-    for declaration in class_declarations(module):
-        if remaining[declaration.header]:
-            remaining[declaration.header] -= 1
-        else:
-            selected.add(declaration.node)
-    return selected
+    yield from scan_functions(module, scope, AnnotationPolicy(snapshot), functions)
 
 
 def line_owners(module: ast.Module, length: int) -> list[Function | None]:
@@ -890,35 +948,40 @@ class IndexSnapshot(Snapshot):
         )
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(
-        description="Check Python declarations against the CheckStock type policy."
-    )
+def run_policy(
+    check: Callable[[Path, bytes, Snapshot, bytes | None], Iterator[Diagnostic]],
+    *,
+    description: str,
+    changed_option: str,
+    changed_help: str,
+) -> int:
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument(
         "paths",
         nargs="*",
         type=Path,
-        help="Python files or directories (default: app scripts run.py .githooks/check_type_policy.py)",
+        help=f"Python files or directories (default: {' '.join(path.as_posix() for path in DEFAULT_PATHS)})",
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--index", action="store_true", help="Audit all selected Python files in the Git index")
     mode.add_argument(
-        "--changed-functions",
+        changed_option,
+        dest="changed",
         action="store_true",
-        help="Audit new and changed functions and class headers versus HEAD (Git index by default)",
+        help=changed_help,
     )
     parser.add_argument(
         "--worktree",
         action="store_true",
-        help="With --changed-functions, audit the working tree, including untracked Python files",
+        help=f"With {changed_option}, audit the working tree, including untracked Python files",
     )
     arguments = parser.parse_args()
-    if arguments.worktree and not arguments.changed_functions:
-        parser.error("--worktree requires --changed-functions")
+    if arguments.worktree and not arguments.changed:
+        parser.error(f"--worktree requires {changed_option}")
     requested = arguments.paths or DEFAULT_PATHS
     snapshot = Snapshot()
     try:
-        if arguments.index or arguments.changed_functions:
+        if arguments.index or arguments.changed:
             checkout = Path.cwd()
             git_paths = [Path(os.path.relpath(path, checkout)) for path in requested]
             if arguments.worktree:
@@ -927,9 +990,7 @@ def main() -> int:
                 indexed = IndexSnapshot(git_paths)
                 snapshot = indexed
                 files = (
-                    list(indexed.changes())
-                    if arguments.changed_functions
-                    else [(path, None) for path in indexed.paths]
+                    list(indexed.changes()) if arguments.changed else [(path, None) for path in indexed.paths]
                 )
         else:
             existing = arguments.paths or [path for path in DEFAULT_PATHS if path.exists()]
@@ -945,7 +1006,7 @@ def main() -> int:
     failed_to_read = False
     for path, previous in files:
         try:
-            diagnostics = sorted(type_diagnostics(path, snapshot.source(path), snapshot, previous))
+            diagnostics = sorted(check(path, snapshot.source(path), snapshot, previous))
         except (OSError, SyntaxError) as error:
             print(f"{path.as_posix()}: {error}", file=sys.stderr)
             failed_to_read = True
@@ -957,6 +1018,15 @@ def main() -> int:
     if failed_to_read:
         return 2
     return int(count > 0)
+
+
+def main() -> int:
+    return run_policy(
+        type_diagnostics,
+        description="Check Python function and method declarations against the CheckStock type policy.",
+        changed_option="--changed-functions",
+        changed_help="Audit new and changed functions and methods versus HEAD (Git index by default)",
+    )
 
 
 if __name__ == "__main__":

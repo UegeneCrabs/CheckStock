@@ -544,13 +544,13 @@ def _jobs(catalog_ready: asyncio.Event) -> tuple[ScheduledJob, ...]:
         ),
         BackgroundJob(
             ya_economics_sync.JOB,
-            ya_economics_sync.sync_all,
+            lambda: ya_economics_sync.sync_all().model_dump(exclude_unset=True),
             _fixed_delay(60 * 60),
             startup_delay_seconds=240,
             is_enabled=lambda: _job_enabled(ya_economics_sync.JOB),
             run_callback=lambda: ya_economics_sync.sync_all(
                 sync_settings.enabled_stores(ya_economics_sync.JOB, "YANDEX MARKET")
-            ),
+            ).model_dump(exclude_unset=True),
         ),
         BackgroundJob(
             "yandex_orders_previous_day_close_00_msk",

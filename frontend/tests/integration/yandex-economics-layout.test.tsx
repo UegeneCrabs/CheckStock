@@ -126,23 +126,30 @@ it('показывает отдельное пустое состояние пр
 })
 
 // allureid: 019fcdb8-e929-47f6-92a8-b4e6bda0df6d
-it('показывает ошибку загрузки и восстанавливает данные при повторе', async () => {
+it('показывает ошибку расчёта и восстанавливает данные при повторе', async () => {
   // Given
   let fail = true
-  network(url => url.pathname === base && fail
-    ? Response.json({ ok: false, error: 'Тестовая ошибка загрузки каталога' }, { status: 500 }) : undefined)
+  const waiting = pending()
+  const requests = network(url => url.pathname === calculationPath
+    ? fail ? Response.json({ ok: false, error: 'Тестовая ошибка расчёта' }, { status: 500 }) : waiting.response
+    : undefined)
 
   // When
   open()
   const alert = within(await screen.findByRole('alert'))
 
   // Then
-  expect(alert.getByText('Тестовая ошибка загрузки каталога')).toBeTruthy()
+  expect(alert.getByText('Тестовая ошибка расчёта')).toBeTruthy()
   expect(screen.queryByText(aName)).toBeNull()
   fail = false
   fireEvent.click(alert.getByRole('button', { name: 'Повторить' }))
+  expect(screen.getByRole('status').textContent).toContain('Загружаем данные Яндекс Маркета…')
+  await waiting.finish(calculated(calculations))
   expect(await screen.findByText(aName)).toBeTruthy()
   expect(screen.queryByRole('alert')).toBeNull()
+  const paths = requests.mock.calls.map(([path]) => path)
+  expect(paths.filter(path => path.startsWith(calculationPath))).toEqual(Array(2).fill(calculationPath + '?period_days=7'))
+  expect(paths.filter(path => path === base || path === base + '/stock')).toHaveLength(2)
 })
 
 // allureid: 2c5f987a-db0a-4ff5-90e1-cd921ea50b57

@@ -8,6 +8,7 @@ from app.repositories import yandex_storefront
 from app.yandex import api, tokens
 from app.yandex import economics_shared as shared
 from app.yandex.economics import context, effective, tariff_signature
+from app.yandex.economics_models import StoreTariffRefresh, TariffQuote
 from app.yandex.unit_economics_sync import resolve_business_id
 
 DELIVERY_TYPES = {
@@ -164,10 +165,17 @@ def parse_quote(values, scheme, parameters, row):
     }
 
 
-def quote(store, article, scheme, *, scenario=None, persist=True):
+def quote(
+    store: str,
+    article: str,
+    scheme: str,
+    *,
+    scenario: EconomicsValues | None = None,
+    persist: bool = True,
+) -> TariffQuote:
     from app.yandex.category_commissions import parse_fee, store_campaigns
 
-    values = effective(store, article, scheme, scenario=scenario)["values"]
+    values = effective(store, article, scheme, scenario=scenario).values.model_dump(exclude_unset=True)
     campaigns, _ = store_campaigns(store, tokens.get_api_key(store))
     parameters, offer = quote_request(store, values, scheme, campaigns=campaigns)
     source_scheme = next(row["scheme"] for row in campaigns if row["id"] == parameters["campaignId"])
@@ -179,14 +187,16 @@ def quote(store, article, scheme, *, scenario=None, persist=True):
     rows = data.get("offers") or []
     if len(rows) != 1:
         raise ValueError("Маркет вернул неполный расчёт тарифа.")
-    result = parse_quote(values, source_scheme, parameters, rows[0])
-    result["components"]["commission_percent"] = parse_fee(offer, rows[0])["commission_percent"]
+    result = TariffQuote(**parse_quote(values, source_scheme, parameters, rows[0]))
+    result.components.commission_percent = parse_fee(offer, rows[0])["commission_percent"]
     if persist:
-        repository.save_source(store, article, "tariff:" + shared.SCHEME, result)
+        repository.save_source(
+            store, article, "tariff:" + shared.SCHEME, result.model_dump(exclude_unset=True)
+        )
     return result
 
 
-def refresh_store(store):
+def refresh_store(store: str) -> StoreTariffRefresh:
     """Batch quotes (API preserves request order), updating only source values."""
     from app.repositories.yandex_assortment import active_articles, storefront_products
     from app.yandex.category_commissions import store_campaigns
@@ -196,13 +206,15 @@ def refresh_store(store):
     articles = active & {article for _, article in storefront_products((store,))}
     selection = {"selected": len(articles), "skipped_inactive": len(active - articles)}
     if not articles:
-        return {"updated": 0, "missing": {}, **selection}
+        return StoreTariffRefresh(updated=0, missing={}, **selection)
     refresh_seller_prices(store, articles=articles)
     campaigns, _ = store_campaigns(store, tokens.get_api_key(store))
     cache, groups, errors = context(store, include_day_inputs=False), defaultdict(list), {}
     for article in sorted(articles):
         for scheme in (shared.SCHEME,):
-            values = effective(store, article, scheme, state_cache=cache)["values"]
+            values = effective(store, article, scheme, state_cache=cache).values.model_dump(
+                exclude_unset=True
+            )
             try:
                 parameters, offer = quote_request(store, values, scheme, campaigns=campaigns)
             except ValueError as error:
@@ -232,4 +244,4 @@ def refresh_store(store):
                     count += 1
                 except ValueError as error:
                     errors[article + ":" + scheme] = str(error)
-    return {"updated": count, "missing": errors, **selection}
+    return StoreTariffRefresh(updated=count, missing=errors, **selection)

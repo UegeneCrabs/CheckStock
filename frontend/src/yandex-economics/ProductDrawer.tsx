@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { ApiError, calculationPath, useYandexResource, valueLabels } from './api'
-import type { Calculations, Calculation } from './api'
+import type { AddressedCalculation, Calculations, Period, Prices } from './api'
 import { format, numeric } from './products'
 import type { Product } from './products'
 import { ProductHistory } from './ProductHistory'
@@ -27,7 +27,15 @@ const costLabels: Record<string, string> = {
   loss: 'Потери', disposal: 'Утилизация', payment: 'Платёж',
 }
 
-function Calculator({ calculation }: { calculation: Calculation }) {
+function priceSource(key: keyof typeof valueLabels, price: Prices | undefined) {
+  if (key !== 'seller_price' && key !== 'buyer_price' && key !== 'pay_price') return undefined
+  if (numeric(price?.[key]) === null) return 'Нет цены или сохранённой скидки'
+  if (key === 'seller_price') return price?.seller_fresh ? 'API: цена продавца' : 'Последняя цена продавца из API'
+  if (key === 'buyer_price') return price?.buyer_estimated ? 'Расчётная: по последнему СПП' : 'Витрина: цена с СПП'
+  return price?.pay_estimated ? 'Расчётная: по последней скидке Пэй' : 'Витрина: цена с Пэй'
+}
+
+function Calculator({ calculation }: { calculation: AddressedCalculation }) {
   const [detailed, setDetailed] = useState(false)
   const config = calculation.ym_economics
   const result = config?.calculator_result ?? config?.result
@@ -48,10 +56,16 @@ function Calculator({ calculation }: { calculation: Calculation }) {
       <div className="ue1c-calculator-inputs" id="yandex-calculator-inputs">
         {(detailed ? [...fields, ...detailedFields] : fields).map(key => {
           const [label, unit] = valueLabels[key]
+          const source = priceSource(key, price)
+          const sourceId = source ? `yandex-price-source-${key}` : undefined
           const estimated = (key === 'buyer_price' && price?.buyer_estimated) || (key === 'pay_price' && price?.pay_estimated)
           return <label className="ue1c-calculator-row" key={key}>
-            <span>{label}{estimated && <small> · оценка</small>}</span>
-            <span className="ue1c-calculator-field"><input aria-label={label} value={format(values?.[key])} readOnly /><b>{unit}</b></span>
+            <span>{label}{estimated && <small> · оценка</small>}
+              {source && <small id={sourceId} className="ym-price-source">{source}</small>}
+            </span>
+            <span className="ue1c-calculator-field">
+              <input aria-label={label} aria-describedby={sourceId} value={format(values?.[key])} readOnly /><b>{unit}</b>
+            </span>
           </label>
         })}
       </div>
@@ -80,7 +94,7 @@ function ParameterGroup({ name, values }: { name: string; values: string[][] }) 
 }
 
 function Parameters({ product, calculation, period }: {
-  product: Product; calculation: Calculation; period: Calculations
+  product: Product; calculation: AddressedCalculation; period: Period
 }) {
   const config = calculation.ym_economics
   const values = config?.values
@@ -118,7 +132,7 @@ type Tab = typeof tabs[number][0]
 
 export function ProductDrawer({ product, period, onClose }: { product: Product; period: string; onClose: () => void }) {
   const [tab, setTab] = useState<Tab>('economics')
-  const { state, retry } = useYandexResource<Calculations>(calculationPath(period, product.calculation))
+  const { state, retry } = useYandexResource<Calculations<AddressedCalculation>>(calculationPath(period, product.calculation))
   const closeButton = useRef<HTMLButtonElement>(null)
   const tabList = useRef<HTMLDivElement>(null)
   const body = useRef<HTMLDivElement>(null)

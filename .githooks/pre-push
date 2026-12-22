@@ -1,0 +1,76 @@
+#!/bin/sh
+set -eu
+
+rebase_in_progress=false
+if ! branch=$(git symbolic-ref --quiet HEAD); then
+    for backend in rebase-merge rebase-apply; do
+        head_name=$(git rev-parse --git-path "$backend/head-name")
+        if [ -f "$head_name" ]; then
+            IFS= read -r branch < "$head_name"
+            rebase_in_progress=true
+            break
+        fi
+    done
+fi
+[ -n "$branch" ] || exit 0
+[ "$branch" != refs/heads/master ] || exit 0
+
+push_oid=
+while IFS=' ' read -r local_ref local_oid remote_ref _remote_oid; do
+    case "$remote_ref" in
+        refs/heads/*)
+            case "$local_ref" in
+                "$branch"|HEAD) push_oid=$local_oid ;;
+            esac
+            ;;
+    esac
+done
+[ -n "$push_oid" ] || exit 0
+
+if [ "$rebase_in_progress" = true ]; then
+    printf '%s\n' 'pre-push: сначала завершите rebase через git rebase --continue или git rebase --abort.' >&2
+    exit 1
+fi
+
+master=refs/remotes/origin/master
+if ! git fetch --no-tags --no-recurse-submodules origin "+refs/heads/master:$master"; then
+    printf '%s\n' 'pre-push: не удалось обновить origin/master. Отправка остановлена.' >&2
+    exit 1
+fi
+
+if git merge-base --is-ancestor "$master" "$push_oid"; then
+    exit 0
+else
+    if [ "$?" -ne 1 ]; then
+        printf '%s\n' 'pre-push: не удалось сравнить отправляемый коммит с origin/master.' >&2
+        exit 1
+    fi
+fi
+
+if [ "$(git symbolic-ref --quiet HEAD)" != "$branch" ] ||
+   [ "$(git rev-parse --verify HEAD)" != "$push_oid" ]; then
+    printf '%s\n' 'pre-push: текущая ветка изменилась во время проверки. Проверьте git status.' >&2
+    exit 1
+fi
+
+changes=$(git status --porcelain --untracked-files=normal)
+if [ -n "$changes" ]; then
+    printf '%s\n' 'pre-push: для rebase на origin/master нужна чистая рабочая копия. Проверьте git status.' >&2
+    exit 1
+fi
+
+printf 'pre-push: обновляю %s через rebase на origin/master.\n' "${branch#refs/heads/}" >&2
+if git -c rebase.backend=merge rebase --no-autostash --no-update-refs "$master"; then
+    printf '%s\n' 'pre-push: rebase завершён. Повторите git push, чтобы отправить обновлённую ветку.' >&2
+    exit 1
+fi
+
+conflicts=$(git diff --name-only --diff-filter=U)
+if [ -n "$conflicts" ]; then
+    printf '%s\n' 'pre-push: конфликт при rebase на origin/master. Отправка остановлена.' "$conflicts" >&2
+    printf '%s\n' 'Разрешите конфликты, добавьте исправленные файлы через git add и выполните git rebase --continue.' >&2
+    printf '%s\n' 'Для отмены выполните git rebase --abort.' >&2
+else
+    printf '%s\n' 'pre-push: rebase не завершился. Проверьте git status перед повторной отправкой.' >&2
+fi
+exit 1

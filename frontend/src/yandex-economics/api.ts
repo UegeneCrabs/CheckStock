@@ -8,7 +8,7 @@ export type Coverage = { complete: boolean; days?: number; expected_days?: numbe
 export type Store = { slug: string; name: string; marketplaces: string[] }
 export type Prices = {
   seller_price?: Amount; buyer_price?: Amount; pay_price?: Amount
-  buyer_estimated?: boolean; pay_estimated?: boolean; status?: string | null
+  seller_fresh?: boolean; buyer_estimated?: boolean; pay_estimated?: boolean; status?: string | null
 }
 export type Catalog = Identity & {
   name?: string | null; store_name?: string; barcode?: string | null; image_url?: string | null
@@ -27,9 +27,18 @@ export type Current = Economics & {
   orders?: Amount; buyout_percent?: Amount; advertising_spend?: Amount; purchase_value?: Amount
   issues?: { margin: string[]; roi: string[] }
 }
-export type Actual = Economics & {
-  purchase_value?: Amount; roi_purchase_value?: Amount; margin_coverage?: Coverage | null
-  turnover_coverage?: Coverage | null; roi_coverage?: Coverage | null
+export type PeriodCoverage = {
+  complete: boolean; days: number; expected_days: number
+  missing_parameters: Record<string, string[]>; unavailable_dates: string[]
+}
+type PeriodTotals = {
+  margin?: Amount; roi?: Amount; turnover?: Amount; turnover_coverage?: Coverage | null
+  purchase_value?: Amount; roi_purchase_value?: Amount
+}
+type Actual = PeriodTotals & { coverage?: PeriodCoverage }
+type AddressedActual = PeriodTotals & {
+  complete?: boolean; messages?: string[]
+  margin_coverage?: Coverage | null; roi_coverage?: Coverage | null
 }
 export type Advertising = {
   drr?: Amount; spend?: Amount; ctr?: Amount; cpc?: Amount; delivered?: Amount; clicks?: Amount; impressions?: Amount
@@ -64,12 +73,16 @@ export type Calculation = Identity & {
   price_check?: Prices
   current_economics?: Current; economics_7d?: Actual; advertising?: Advertising
   stock?: { days?: Amount; orders_21d?: Amount; average_daily_orders?: Amount; coverage?: Coverage | null }
-  ym_economics?: Detail | null; data_errors?: string[]
+  data_errors?: string[]
+}
+export type AddressedCalculation = Omit<Calculation, 'economics_7d'> & {
+  economics_7d?: AddressedActual
+  ym_economics?: Detail | null
 }
 export type Period = {
   period_days: number; period_from: string; period_to: string; period_mode: 'preset' | 'custom'; last_complete_day?: string
 }
-export type Calculations = Period & { calculations: Calculation[] }
+export type Calculations<T extends Identity = Calculation> = Period & { calculations: T[] }
 
 export function productKey(product: Identity) {
   return JSON.stringify([product.store_slug, product.article])

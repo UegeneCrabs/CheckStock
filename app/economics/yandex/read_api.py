@@ -2,7 +2,6 @@ from collections import defaultdict
 from datetime import date
 
 from app import db
-from app.core.export_journal import product_diagnostics
 from app.core.stores import STORES, StoreSlug
 from app.dto.yandex_unit_economics import (
     YandexAddressedCalculation,
@@ -123,23 +122,4 @@ def read_calculations(
     period: EconomicsPeriod,
     today: date,
 ) -> list[YandexAddressedCalculation | YandexCalculationProduct]:
-    products = calculations.load_products(
-        stores,
-        article=article or "",
-        today=today,
-        date_from=period.start,
-        date_to=period.end,
-        include_period_orders=True,
-    )
-    payloads = [product.model_dump(exclude_unset=True) for product in products]
-    product_diagnostics(MARKETPLACE, payloads)
-    model = YandexAddressedCalculation if article is not None else YandexCalculationProduct
-    result = []
-    for product, payload in zip(products, payloads, strict=True):
-        economics = payload["economics_7d"]
-        # Legacy's period margin is the total profit of the days included in the ROI basis.
-        period_profit = product.economics_7d.margin
-        economics["profit"] = period_profit
-        economics["roi_profit"] = period_profit
-        result.append(model.model_validate(payload, extra="ignore"))
-    return result
+    return calculations.load_calculations(stores, article, period, today)

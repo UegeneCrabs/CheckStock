@@ -1,4 +1,4 @@
-import type { Amount, Calculation, Catalog, Current, Stock, Store } from './api'
+import type { Amount, Calculation, Catalog, Current, PeriodCoverage, Stock, Store } from './api'
 import { productKey } from './api'
 
 export type Product = {
@@ -22,6 +22,18 @@ export type Product = {
 const amounts = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 })
 const money = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
+const parameterLabels: Record<string, string> = {
+  seller_price: 'цена продавца', buyer_price: 'цена покупателя', purchase_price: 'закупочная цена',
+  fulfillment_cost: 'фулфилмент', buyout_percent: 'процент выкупа',
+  commission_percent: 'комиссия маркетплейса', payment_acceptance: 'приём платежа', acquiring_percent: 'эквайринг',
+  company_commission_percent: 'комиссия компании', vat_percent: 'ставка НДС', usn_percent: 'ставка УСН',
+  loss_percent: 'процент потерь', disposal_cost: 'утилизация', logistics_total: 'логистика на один выкуп',
+  delivery_cost: 'доставка', middle_mile: 'средняя миля', transit_cost: 'транзит', logistics_returns: 'возвраты',
+  return_cost: 'обратная доставка', repeat_delivery: 'повторная доставка', orders_count: 'число заказов',
+  advertising_spend: 'расходы на рекламу', advertising_per_buyout: 'реклама на выкуп', plan_drr: 'плановый ДРР',
+  snapshot: 'дневной снимок параметров',
+}
+
 export function numeric(value: Amount | undefined) {
   if (value == null || value === '') return null
   const parsed = Number(value)
@@ -44,6 +56,7 @@ export function combine(calculations: Calculation[], catalog: Catalog[], stock: 
     const entry = catalogByKey.get(key)
     const quantities = stockByKey.get(key)
     const { current_economics: now, economics_7d: actual, advertising: ads } = calculation
+    const periodIssue = periodDiagnostic(actual?.coverage)
     const tag = entry?.tag_data
     return {
       key, article: calculation.article, calculation, catalog: entry, stock: quantities,
@@ -56,10 +69,8 @@ export function combine(calculations: Calculation[], catalog: Catalog[], stock: 
       reviews: format(entry?.reviews_count),
       isNew: entry?.is_new ?? null,
       issues: {
-        current: [diagnostic(now?.complete, now?.issues?.margin ?? now?.messages),
-          diagnostic(now?.complete, now?.issues?.roi ?? now?.messages)],
-        actual: [diagnostic(actual?.turnover_coverage?.complete), diagnostic(actual?.margin_coverage?.complete, actual?.messages),
-          diagnostic(actual?.roi_coverage?.complete, actual?.messages), diagnostic(ads?.drr_coverage?.complete)],
+        current: [currentDiagnostic(now, 'margin'), currentDiagnostic(now, 'roi')],
+        actual: [diagnostic(actual?.turnover_coverage?.complete), periodIssue, periodIssue, diagnostic(ads?.drr_coverage?.complete)],
         advertising: [diagnostic(ads?.drr_coverage?.complete),
           ...Array<string | undefined>(3).fill(diagnostic(ads?.coverage?.complete))],
         stock: [undefined, undefined, undefined, undefined, diagnostic(calculation.stock?.coverage?.complete),
@@ -82,6 +93,23 @@ export function combine(calculations: Calculation[], catalog: Catalog[], stock: 
 
 function diagnostic(complete: boolean | undefined, messages?: string[]) {
   return complete === false ? messages?.join('\n') || 'Неполные данные.' : undefined
+}
+
+function currentDiagnostic(economics: Current | undefined, metric: 'margin' | 'roi') {
+  const reasons = economics?.issues?.[metric]
+  return reasons?.join('\n') || diagnostic(economics?.complete, reasons ?? economics?.messages)
+}
+
+function periodDiagnostic(coverage: PeriodCoverage | undefined) {
+  if (!coverage || coverage.complete) return undefined
+  const messages = Object.entries(coverage.missing_parameters).map(([day, keys]) => {
+    const reasons = keys.map(key => `${Object.hasOwn(parameterLabels, key) ? parameterLabels[key] : key} за ${day}`)
+    return 'Не учтены / неизвестны: ' + reasons.join(', ')
+  })
+  if (coverage.unavailable_dates.length) {
+    messages.push('В сумму не вошли дни без основы расчёта: ' + coverage.unavailable_dates.join(', '))
+  }
+  return diagnostic(coverage.complete, messages)
 }
 
 function bought(row: Current) {

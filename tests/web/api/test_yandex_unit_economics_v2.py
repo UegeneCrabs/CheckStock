@@ -1,9 +1,11 @@
+import asyncio
 import json
 import unittest
 from contextlib import AsyncExitStack
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Barrier
 from unittest.mock import patch
 
 from httpx import ASGITransport, AsyncClient, Response
@@ -15,8 +17,9 @@ from app.container import ApplicationContainer
 from app.core.constants import UI_AUTH, UI_ECONOMICS
 from app.core.domain import MOSCOW_TIMEZONE
 from app.core.stores import StoreSlug
-from app.dto.identity import CreateUserCommand
+from app.dto.identity import CreateUserCommand, User
 from app.dto.unit_economics_1c import WbEconomicsPageQuery
+from app.economics.yandex import read_api
 from app.infrastructure.async_database import AsyncDatabase
 from app.infrastructure.async_resources import AsyncResources
 from app.infrastructure.database import database_for_path
@@ -57,6 +60,7 @@ class YandexUnitEconomicsV2Tests(YandexEconomicsDataCases, unittest.IsolatedAsyn
         self.addCleanup(self.database.dispose)
         OrmBase.metadata.create_all(self.database.engine)
         container = ApplicationContainer(lambda: path)
+        self.identity = container.identity
         user = container.identity.create_user(
             CreateUserCommand(
                 full_name="ЯМ API v2",
@@ -137,6 +141,13 @@ class YandexUnitEconomicsV2Tests(YandexEconomicsDataCases, unittest.IsolatedAsyn
         # When: читаем схему приложения.
         schema = (await self.request("/openapi.json")).json()
         # Then: каждый метод описывает свой ответ и параметры.
+        coverage = schema["components"]["schemas"]["YandexCompactCoverage"]["properties"]
+        missing = coverage["missing_parameters"]
+        self.assertEqual(missing["type"], "object")
+        self.assertEqual(missing.get("propertyNames"), {"format": "date"})
+        codes = missing["additionalProperties"]
+        self.assertEqual((codes["type"], codes["items"]["type"]), ("array", "string"))
+        self.assertEqual(coverage["unavailable_dates"]["items"]["format"], "date")
         for path, collection in COLLECTIONS.items():
             with self.subTest(path=path):
                 endpoint = schema["paths"].get(path, {})
@@ -446,6 +457,79 @@ class YandexUnitEconomicsV2Tests(YandexEconomicsDataCases, unittest.IsolatedAsyn
             for store in (HIDDEN, "unknown"):
                 for params in ({"store": store}, {"store": store, "article": "SKU"}):
                     self.assert_contract(await self.request(path, params), 403)
+
+    # Тест-кейс: Параллельные расчёты одинакового SKU с разными правами.
+    # allureid: 35280d85-041f-4c69-8bd3-004ea212bc2a
+    async def test_calculations_isolate_concurrent_sessions(self) -> None:
+        """Тест-кейс: Две сессии с одним общим кабинетом и запрещённый адресный запрос.
+        Ожидается паритет с последовательными ответами и отказ до предметных чтений.
+        """
+        # Given
+        other = self.identity.create_user(
+            CreateUserCommand(
+                full_name="Второй пользователь ЯМ",
+                login="yandex-v2-other",
+                password_hash="local-fixture-password-hash",
+                created_at=TODAY,
+            )
+        )
+        other_cookie = f"{SESSION_COOKIE}={self.identity.start_session(other).value}"
+        allowed = {self.user_id: (STORE, SECOND_STORE), other.root: (SECOND_STORE, HIDDEN)}
+        expected_prices = {}
+        for i, store in enumerate((STORE, SECOND_STORE, HIDDEN), start=1):
+            expected_prices[store] = 1000 * i
+            self._source_1c(store=store, purchase_price=100 * i)
+            self._storefront(store=store, seller_price=expected_prices[store])
+            self._save_orders(
+                store,
+                "2026-10-01",
+                {"article": "SKU", "day": "2026-10-01", "orders_count": 1, "orders_amount": 200 * i},
+            )
+
+        def access(user: User, _marketplace: str) -> tuple[str, ...]:
+            return allowed[user.id]
+
+        self.enterContext(patch("app.web.api.yandex_unit_economics.accessible_stores", side_effect=access))
+        sequential = [
+            self.assert_contract(await self.request(CALCULATIONS, cookie=cookie))
+            for cookie in (self.main_cookie, other_cookie)
+        ]
+        barrier = Barrier(2, timeout=10)
+        read_history = metrics.get_calculation_history
+
+        def overlap(store: str, *args, **kwargs):
+            if store == SECOND_STORE:
+                barrier.wait()
+            return read_history(store, *args, **kwargs)
+
+        # When
+        with (
+            patch.object(metrics, "get_calculation_history", side_effect=overlap),
+            patch.object(read_api, "read_calculations", wraps=read_api.read_calculations) as read,
+        ):
+            first, second, forbidden = await asyncio.gather(
+                self.request(CALCULATIONS),
+                self.request(CALCULATIONS, cookie=other_cookie),
+                self.request(CALCULATIONS, {"store": STORE, "article": "SKU"}, cookie=other_cookie),
+            )
+
+        # Then
+        self.assert_contract(forbidden, 403)
+        self.assertCountEqual(
+            [(call.args[0], call.args[1]) for call in read.call_args_list],
+            [((STORE, SECOND_STORE), None), ((SECOND_STORE, HIDDEN), None)],
+        )
+        for response, fixture, stores in zip((first, second), sequential, allowed.values(), strict=True):
+            body = self.assert_contract(response)
+            self.assertEqual(body, fixture)
+            self.assertEqual(
+                {(row["store_slug"], row["article"]) for row in body["calculations"]},
+                {(store, "SKU") for store in stores},
+            )
+            self.assertEqual(
+                {row["store_slug"]: row["price"]["current"] for row in body["calculations"]},
+                {store: expected_prices[store] for store in stores},
+            )
 
     # Тест-кейс: Отказ для неизвестного и архивного артикула.
     # allureid: 15c7a1ea-55f2-4420-aeac-d5dddaf5ecfa

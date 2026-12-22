@@ -48,6 +48,12 @@
     display: inline-block;
 }
 
+.yandex-economics .ym-price-source {
+    display: block;
+    color: var(--ue-muted);
+    font-weight: normal;
+}
+
 .yandex-economics .ue1c-close:focus-visible {
     outline-offset: 1px;
 }

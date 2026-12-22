@@ -7,8 +7,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import NamedTuple
 
+from check_class_policy import class_diagnostics
+
 SCRIPT = Path(__file__).resolve().with_name("check_type_policy.py")
 type_diagnostics = runpy.run_path(str(SCRIPT))["type_diagnostics"]
+CLASS_SCRIPT = SCRIPT.with_name("check_class_policy.py")
 
 
 HTTP_FIXTURE = (
@@ -50,6 +53,150 @@ class HttpCase(NamedTuple):
 
 
 class TypeDiagnosticsTests(unittest.TestCase):
+    # Тест-кейс: Запрещённые типы в полях класса
+    # allureid: 8c31c338-e139-4c30-9f42-945065384ef3
+    def test_class_fields_reject_signature_types(self) -> None:
+        """Тест-кейс: Поля используют запрещённые в сигнатуре типы.
+
+        Ожидается TP010 с именами типов только на запрещённых полях.
+        """
+        # Given
+        source = (
+            "from collections.abc import Mapping\n"
+            "from pydantic import JsonValue\n"
+            "from typing import Any\n"
+            "type Broad = list[Mapping[str, Any | object]]\n"
+            "class Record:\n"
+            "    count: int\n"
+            "class Payload:\n"
+            "    values: dict[str, JsonValue]\n"
+            "    counts: dict[str, int]\n"
+            "    nested: Broad\n"
+            "    record: Record\n"
+            "    def read(self) -> None:\n"
+            "        local: dict[str, JsonValue] = {}\n"
+        )
+        # When
+        result = sorted(class_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(
+            [(line, message) for line, _, message in result],
+            [
+                (8, "TP010 forbidden types on field 'values' (JsonValue, dict)"),
+                (9, "TP010 forbidden types on field 'counts' (dict)"),
+                (10, "TP010 forbidden types on field 'nested' (Any, Mapping, object)"),
+            ],
+        )
+
+    # Тест-кейс: Наследование от запрещённых контейнеров
+    # allureid: f4dd6a23-851a-489c-84b4-6e9a8ba082e9
+    def test_class_policy_rejects_forbidden_bases(self) -> None:
+        """Тест-кейс: Заголовки используют прямые и косвенные запрещённые базы.
+
+        Ожидается TP007 только на наследниках запрещённых контейнеров.
+        """
+        # Given
+        source = (
+            "from collections.abc import Mapping as ReadOnly, MutableMapping\n"
+            "from typing import NamedTuple\n"
+            "class Dictionary(dict): pass\n"
+            "class Mapped(ReadOnly[str, int]): pass\n"
+            "class Writable(MutableMapping[str, int]): pass\n"
+            "TupleBase = tuple[int, int]\n"
+            "class Positional(TupleBase): pass\n"
+            "class Indirect(Positional): pass\n"
+            "class Point(NamedTuple):\n"
+            "    x: int\n"
+            "def outer() -> None:\n"
+            "    class dict: pass\n"
+            "    class Custom(dict): pass\n"
+        )
+        # When
+        result = sorted(class_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(
+            [(line, message.split()[0]) for line, _, message in result],
+            [(line, "TP007") for line in (3, 4, 5, 7, 8)],
+        )
+
+    # Тест-кейс: Недельный отчёт возвращается словарём под аннотацией Protocol
+    # allureid: 05a1067d-efa0-4f2a-a061-77707a31454f
+    def test_dictionary_literal_returned_as_protocol(self) -> None:
+        """Тест-кейс: Словарь возвращается под аннотацией Protocol.
+
+        Ожидается TP008 на литерале словаря.
+        """
+        # Given
+        source = (
+            "from typing import Literal, Protocol\n"
+            "class WeeklyAdvertisingPayload(Protocol):\n"
+            '    def get(self, key: Literal["period_to"], default: str | None = None, /) -> str | None: ...\n'
+            "class WeeklyAdvertisingHistory:\n"
+            "    def as_legacy(self) -> WeeklyAdvertisingPayload:\n"
+            '        return {"period_to": "2026-12-21"}\n'
+        )
+        # When
+        result = list(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(result, [(6, 15, "TP008 return a named DTO instead of a dictionary as a Protocol")])
+
+    # Тест-кейс: Словарный результат с псевдонимом протокола и условным возвратом
+    # allureid: b5c8965c-996e-4b1e-a1df-a4f679a47eb6
+    def test_dictionary_construction_in_aliased_protocol_returns(self) -> None:
+        """Тест-кейс: Результат с псевдонимом протокола и условным возвратом.
+
+        Ожидается TP008 для конструктора и словарного включения.
+        """
+        # Given
+        source = (
+            "from builtins import dict as make_dict\n"
+            "from typing_extensions import Annotated, Protocol as Interface\n"
+            "class Payload(Interface): pass\n"
+            'type Result = Annotated[Payload | None, "result"]\n'
+            'async def build(enabled: bool) -> "Result":\n'
+            "    if enabled:\n"
+            "        return make_dict(status=1)\n"
+            "    return None if enabled else {key: key for key in range(1)}\n"
+        )
+        # When
+        result = list(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(
+            result,
+            [
+                (line, column, "TP008 return a named DTO instead of a dictionary as a Protocol")
+                for line, column in ((7, 15), (8, 32))
+            ],
+        )
+
+    # Тест-кейс: Именованный DTO, локальный словарь и поведенческий протокол
+    # allureid: 8e0cad6f-aa14-4d6f-b226-9d15fd5c44a1
+    def test_protocol_return_allows_dto_and_local_dictionary(self) -> None:
+        """Тест-кейс: Функция использует словарь локально и возвращает DTO.
+
+        Ожидается отсутствие диагностики, в том числе для локального имени dict.
+        """
+        # Given
+        source = (
+            "from dataclasses import dataclass\n"
+            "from typing import Protocol\n"
+            "class Reader(Protocol):\n"
+            "    def read(self) -> int: ...\n"
+            "@dataclass\n"
+            "class Result:\n"
+            "    count: int\n"
+            "    def read(self) -> int: return self.count\n"
+            "def create() -> Reader:\n"
+            '    values = {"count": 1}\n'
+            "    def dict() -> Result:\n"
+            '        return Result(values["count"])\n'
+            "    return dict()\n"
+        )
+        # When
+        result = list(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(result, [])
+
     # Тест-кейс: Наследование от встроенного словаря
     def test_dict_inheritance_diagnostics(self) -> None:
         """Тест-кейс: Наследование от встроенного словаря.
@@ -71,11 +218,14 @@ class TypeDiagnosticsTests(unittest.TestCase):
             "class Indirect(Multiple): pass\n"
         )
         # When
-        result = list(type_diagnostics(Path("sample.py"), source.encode()))
+        result = list(class_diagnostics(Path("sample.py"), source.encode()))
         # Then
         self.assertEqual(
             result,
-            [(line, 0, "TP007 classes must not inherit from 'dict'") for line in (5, 6, 7, 8, 10, 11)],
+            [
+                (line, 0, "TP007 classes must not inherit from dict, Mapping, MutableMapping or tuple")
+                for line in (5, 6, 7, 8, 10, 11)
+            ],
         )
 
     # Тест-кейс: Допустимое использование словарей и других баз
@@ -86,28 +236,27 @@ class TypeDiagnosticsTests(unittest.TestCase):
         """
         # Given
         source = (
-            "from collections.abc import Mapping\n"
             "from dataclasses import dataclass\n"
             "from pydantic import BaseModel\n"
             "from typing import TypedDict\n"
             "class Box[T]: pass\n"
             "Alias = Box[dict]\n"
             "class Child(Alias): pass\n"
-            "class Row(Mapping[str, int]): pass\n"
+            "class Row(Box[int]): pass\n"
             "class Compact(TypedDict):\n"
             "    count: int\n"
             "@dataclass\n"
             "class Record:\n"
-            "    values: dict[str, int]\n"
+            "    values: list[int]\n"
             "class Payload(BaseModel):\n"
-            "    values: dict[str, int]\n"
+            "    values: list[int]\n"
             "def outer() -> None:\n"
             "    values = dict(x=1)\n"
             "    class dict: pass\n"
             "    class Custom(dict): pass\n"
         )
         # When
-        result = list(type_diagnostics(Path("sample.py"), source.encode()))
+        result = list(class_diagnostics(Path("sample.py"), source.encode()))
         # Then
         self.assertEqual(result, [])
 
@@ -133,12 +282,71 @@ class TypeDiagnosticsTests(unittest.TestCase):
             + "class Added(dict): pass\n"
         )
         # When
-        result = list(type_diagnostics(Path("sample.py"), source.encode(), previous=previous.encode()))
+        result = list(class_diagnostics(Path("sample.py"), source.encode(), previous=previous.encode()))
         # Then
         self.assertEqual(
             result,
-            [(line, 0, "TP007 classes must not inherit from 'dict'") for line in (2, 4, 8)],
+            [
+                (line, 0, "TP007 classes must not inherit from dict, Mapping, MutableMapping or tuple")
+                for line in (2, 4, 8)
+            ],
         )
+
+    # Тест-кейс: Модели на базе словаря, отображения и кортежа в сигнатурах
+    # allureid: 8254c9d2-da61-4f04-a0e4-6bab74a76a72
+    def test_signature_rejects_models_inheriting_from_containers(self) -> None:
+        """Тест-кейс: Параметры и результаты используют наследников контейнеров.
+
+        Ожидается TP009 для всех таких аннотаций.
+        """
+        # Given
+        source = (
+            "from collections.abc import Mapping as ReadOnly\n"
+            "import typing as t\n"
+            "class Mapped(ReadOnly[str, int]): pass\n"
+            "class Writable(t.MutableMapping[str, int]): pass\n"
+            "TupleBase = t.Tuple[int, int]\n"
+            "class Positional(TupleBase): pass\n"
+            "class Derived(Positional): pass\n"
+            "class Dictionary(dict): pass\n"
+            "type Result = list[Derived] | None\n"
+            "def load(param: Mapped) -> Writable: ...\n"
+            'def read() -> "Result": ...\n'
+            "def save(value: Dictionary) -> None: ...\n"
+        )
+        # When
+        result = sorted(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(
+            [(line, column, message.split()[0]) for line, column, message in result],
+            [(10, 16, "TP009"), (10, 27, "TP009"), (11, 14, "TP009"), (12, 16, "TP009")],
+        )
+
+    # Тест-кейс: Именованный DTO с полем-кортежем и именованный кортеж
+    # allureid: 050bdd4b-b885-49a5-9248-cfe0fe41e336
+    def test_signature_allows_named_records_and_container_composition(self) -> None:
+        """Тест-кейс: Именованные модели используют поля или композицию.
+
+        Ожидается отсутствие диагностики для типизированного кортежа и NamedTuple.
+        """
+        # Given
+        source = (
+            "from collections.abc import Mapping\n"
+            "from dataclasses import dataclass\n"
+            "from typing import NamedTuple\n"
+            "class InternalIndex(Mapping[str, int]): pass\n"
+            "class Point(NamedTuple):\n"
+            "    x: int\n"
+            "@dataclass\n"
+            "class Result:\n"
+            "    index: InternalIndex\n"
+            "    points: tuple[Point, ...]\n"
+            "def build(points: tuple[Point, ...]) -> Result: ...\n"
+        )
+        # When
+        result = list(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(result, [])
 
     # Тест-кейс: Строковые и непараметризованные коллекции в сигнатуре
     # allureid: 34ee6633-9e42-4d71-9fe0-4173c44fe2f2
@@ -428,6 +636,99 @@ class TypeDiagnosticsTests(unittest.TestCase):
             'def f(x: L["Any"], y: A[str, dict[str, object]]) -> None: ...\n'
         )
         self.assertEqual(list(type_diagnostics(Path("sample.py"), aliased.encode())), [])
+
+    # Тест-кейс: Словарные поля без конкретных типов
+    # allureid: 4e1725b6-7421-4f2a-8fae-1b7e55f0f93a
+    def test_dto_fields_reject_opaque_mappings(self) -> None:
+        """Тест-кейс: Поля DTO скрывают состав данных в словарях.
+
+        Ожидается TP010 для нетипизированных словарей, вложенного dict и TypedDict.
+        """
+        # Given
+        source = (
+            "from collections.abc import Mapping\n"
+            "from dataclasses import dataclass\n"
+            "from typing import Annotated, Any, TypedDict\n"
+            "type Raw = dict\n"
+            "class Legacy(TypedDict):\n"
+            "    count: int\n"
+            "@dataclass(frozen=True, slots=True)\n"
+            "class CalculationSources:\n"
+            "    prices: dict[str, dict]\n"
+            "    buyout_settings: dict\n"
+            "    by_key: dict[tuple[str, str], Raw]\n"
+            '    row: Annotated[Mapping | None, "snapshot"]\n'
+            "    demand: list[Legacy]\n"
+            "    cache: dict[str, Any]\n"
+            "    data: dict[str, object]\n"
+        )
+        # When
+        result = sorted(class_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(
+            [(line, message.split()[0]) for line, _, message in result],
+            [(line, "TP010") for line in range(9, 16)],
+        )
+
+    # Тест-кейс: Строки БД передаются за пределы адаптера
+    # allureid: ec8db8e4-c644-4250-9356-96faf424cd12
+    def test_database_rows_are_rejected_in_returns_and_fields(self) -> None:
+        """Тест-кейс: Сырая строка БД используется как результат или поле.
+
+        Ожидается TP011 для обоих случаев, включая алиасы драйверов.
+        """
+        # Given
+        source = (
+            "from asyncpg import Record\n"
+            "from dataclasses import dataclass\n"
+            "from sqlalchemy.engine import RowMapping as SqlRow\n"
+            "from sqlite3 import Row as SqliteRow\n"
+            "type Rows = list[SqlRow]\n"
+            "@dataclass\n"
+            "class Payload:\n"
+            "    source: Record\n"
+            "def load() -> Rows: ...\n"
+            "def read() -> SqliteRow | None: ...\n"
+        )
+        # When
+        result = sorted(
+            (
+                *type_diagnostics(Path("sample.py"), source.encode()),
+                *class_diagnostics(Path("sample.py"), source.encode()),
+            )
+        )
+        # Then
+        self.assertEqual(
+            [(line, message.split()[0]) for line, _, message in result],
+            [(8, "TP011"), (9, "TP011"), (10, "TP011")],
+        )
+
+    # Тест-кейс: Адаптер преобразует строку БД в именованный DTO
+    # allureid: ccb0e4cc-5c49-4aff-ae6b-6c4123b868b8
+    def test_database_row_is_allowed_as_mapper_input(self) -> None:
+        """Тест-кейс: Адаптер принимает сырую строку и возвращает DTO.
+
+        Ожидается отсутствие диагностики для строки на входе и типизированного индекса DTO.
+        """
+        # Given
+        source = (
+            "from dataclasses import dataclass\n"
+            "from sqlite3 import Row\n"
+            "from typing import ClassVar\n"
+            "@dataclass\n"
+            "class Item:\n"
+            "    count: int\n"
+            "@dataclass\n"
+            "class Inventory:\n"
+            "    settings: ClassVar[dict] = {}\n"
+            "    by_key: dict[tuple[str, str], Item]\n"
+            "def _to_item(row: Row) -> Item:\n"
+            '    return Item(count=int(row["count"]))\n'
+        )
+        # When
+        result = list(type_diagnostics(Path("sample.py"), source.encode()))
+        # Then
+        self.assertEqual(result, [])
 
     # Тест-кейс: Поле DTO и локальная переменная
     # allureid: 217a8827-52aa-4e71-9b26-67c7e0565cd4
@@ -894,9 +1195,9 @@ class TypePolicyCliTests(unittest.TestCase):
             check=True,
         ).stdout.decode("utf-8")
 
-    def check_policy(self, *args: str) -> subprocess.CompletedProcess[str]:
+    def check_policy(self, *args: str, script: Path = SCRIPT) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [sys.executable, str(SCRIPT), *args],
+            [sys.executable, "-B", str(script), *args],
             cwd=self.directory,
             env=self.env,
             capture_output=True,
@@ -908,6 +1209,115 @@ class TypePolicyCliTests(unittest.TestCase):
         lines = result.stdout.splitlines()
         self.assertEqual(result.returncode, 0, "\n".join(lines[:4] + lines[-3:]))
         self.assertEqual(result.stdout, f"0 type policy violations in {count} Python files.\n")
+
+    # Тест-кейс: Новые поля в индексе и рабочей копии
+    # allureid: 806a7f85-1fa4-4fd0-bb40-15071c9aa667
+    def test_class_policy_uses_selected_git_snapshot(self) -> None:
+        """Тест-кейс: Индекс и рабочая копия содержат разные объявления.
+
+        Ожидается диагностика только в выбранном снимке и охвате.
+        """
+        # Given
+        source = (
+            "from pydantic import JsonValue\n"
+            "class Payload(dict):\n"
+            "    previous: dict\n"
+            "    def read(self) -> int: return 1"
+        )
+        self.commit_sample(source)
+        staged = source.replace("return 1", "return 2") + "\n    values: dict[str, JsonValue]"
+        self.stage_sample(staged)
+        self.write("app/sample.py", staged.replace("dict[str, JsonValue]", "int"))
+        self.write("app/untracked.py", "class Fresh:\n    values: dict[str, int]")
+        # When
+        index_changes = self.check_policy("--changed-classes", script=CLASS_SCRIPT)
+        disk_changes = self.check_policy("--changed-classes", "--worktree", script=CLASS_SCRIPT)
+        full_index = self.check_policy("--index", script=CLASS_SCRIPT)
+        # Then
+        self.assert_diagnostics(
+            index_changes, "app/sample.py:5:13: TP010 forbidden types on field 'values' (JsonValue, dict)"
+        )
+        self.assert_diagnostics(
+            disk_changes, "app/untracked.py:2:13: TP010 forbidden types on field 'values' (dict)"
+        )
+        self.assert_diagnostics(
+            full_index,
+            "app/sample.py:2:1: TP007 classes must not inherit from dict, Mapping, MutableMapping or tuple",
+            "app/sample.py:3:15: TP010 forbidden types on field 'previous' (dict)",
+            "app/sample.py:5:13: TP010 forbidden types on field 'values' (JsonValue, dict)",
+        )
+
+    # Тест-кейс: Словарный результат под импортированным протоколом из индекса
+    # allureid: 48f1d988-c843-4bbc-a986-d12101bfdafa
+    def test_protocol_dictionary_return_uses_selected_git_snapshot(self) -> None:
+        """Тест-кейс: Протокол результата загружается из выбранного снимка Git.
+
+        Ожидается TP008 для изменённой функции в индексе и чистая рабочая копия.
+        """
+        # Given
+        self.write("app/types.py", "from typing import Protocol\nclass Payload(Protocol): pass")
+        source = "from app.types import Payload\ndef load() -> Payload:\n    raise NotImplementedError"
+        self.commit_sample(source, "app/consumer.py")
+        updated = source.replace("raise NotImplementedError", 'return {"count": 1}')
+        self.stage_sample(updated, "app/consumer.py")
+        self.write("app/types.py", "class Payload: pass")
+        self.write("app/consumer.py", updated.replace('return {"count": 1}', "return Payload()"))
+        # When
+        indexed = self.check_policy("--changed-functions", "app/consumer.py")
+        worktree = self.check_policy("--changed-functions", "--worktree", "app/consumer.py")
+        # Then
+        self.assert_diagnostics(
+            indexed,
+            "app/consumer.py:3:12: TP008 return a named DTO instead of a dictionary as a Protocol",
+        )
+        self.assert_clean(worktree, 1)
+
+    # Тест-кейс: Хук проверяет изменённое поле при неизменном заголовке DTO
+    # allureid: f297910c-13d4-47b6-aef5-583650c1b5d7
+    def test_dto_field_policy_checks_only_changed_declarations(self) -> None:
+        """Тест-кейс: Изменилось поле DTO, объявление класса осталось прежним.
+
+        Ожидается TP010 для изменённого поля в индексе и рабочей копии.
+        """
+        # Given
+        source = (
+            "from dataclasses import dataclass\n"
+            "@dataclass\n"
+            "class CalculationSettings:\n"
+            "    previous: dict\n"
+            "    by_key: dict[tuple[str, str], int]"
+        )
+        self.commit_sample(source)
+        self.stage_sample(source.replace("str], int]", "str], dict]"))
+        # When
+        worktree = self.check_policy("--changed-classes", "--worktree", script=CLASS_SCRIPT)
+        index = self.check_policy("--changed-classes", script=CLASS_SCRIPT)
+        # Then
+        for result in (worktree, index):
+            self.assert_diagnostics(
+                result, "app/sample.py:5:13: TP010 forbidden types on field 'by_key' (dict)"
+            )
+
+    # Тест-кейс: Новая сигнатура использует импортированного наследника tuple
+    # allureid: 77ade498-ced8-44e3-a48a-5df77cc6a689
+    def test_signature_rejects_imported_tuple_subclass_from_unchanged_file(self) -> None:
+        """Тест-кейс: В изменённой функции используется класс из другого файла.
+
+        Ожидается TP009 для результата при проверке изменённых функций в индексе.
+        """
+        # Given
+        self.write("app/types.py", "class Base(tuple): pass\nclass Payload(Base): pass")
+        source = "from app.types import Payload\ndef load() -> None: ..."
+        self.commit_sample(source, "app/consumer.py")
+        self.stage_sample(source.replace("-> None", "-> Payload"), "app/consumer.py")
+        # When
+        result = self.check_policy("--changed-functions", "app/consumer.py")
+        # Then
+        self.assert_diagnostics(
+            result,
+            "app/consumer.py:2:15: TP009 models in function signatures must not inherit from "
+            "dict, Mapping, MutableMapping or tuple",
+        )
 
     # Тест-кейс: Наследование от словаря в выбранном снимке
     def test_dict_inheritance_resolves_the_selected_git_snapshot(self) -> None:
@@ -923,19 +1333,19 @@ class TypePolicyCliTests(unittest.TestCase):
         self.write("app/types.py", "class Parent: pass")
         # When
         flags = ("app/consumer.py",)
-        worktree = self.check_policy(*flags)
-        changed_worktree = self.check_policy("--changed-functions", "--worktree", *flags)
-        index = self.check_policy("--index", *flags)
-        changed_index = self.check_policy("--changed-functions", *flags)
+        worktree = self.check_policy(*flags, script=CLASS_SCRIPT)
+        changed_worktree = self.check_policy("--changed-classes", "--worktree", *flags, script=CLASS_SCRIPT)
+        index = self.check_policy("--index", *flags, script=CLASS_SCRIPT)
+        changed_index = self.check_policy("--changed-classes", *flags, script=CLASS_SCRIPT)
         self.write("app/types.py", "class Parent(dict): pass")
-        updated_worktree = self.check_policy("--changed-functions", "--worktree", *flags)
+        updated_worktree = self.check_policy("--changed-classes", "--worktree", *flags, script=CLASS_SCRIPT)
         # Then
         self.assert_clean(worktree, 1)
         self.assert_clean(changed_worktree, 1)
         for result in (index, changed_index, updated_worktree):
             self.assert_diagnostics(
                 result,
-                "app/consumer.py:2:1: TP007 classes must not inherit from 'dict'",
+                "app/consumer.py:2:1: TP007 classes must not inherit from dict, Mapping, MutableMapping or tuple",
             )
 
     # Тест-кейс: Изменение псевдонима при неизменном заголовке
@@ -945,18 +1355,18 @@ class TypePolicyCliTests(unittest.TestCase):
         Ожидается TP007 при полном аудите и чистый результат проверки изменений.
         """
         # Given
-        source = "Base = tuple\nclass Payload(Base): pass"
+        source = "Base = object\nclass Payload(Base): pass"
         self.commit_sample(source)
-        self.stage_sample(source.replace("tuple", "dict"))
+        self.stage_sample(source.replace("object", "dict"))
         # When
-        worktree = self.check_policy()
-        index = self.check_policy("--index")
-        changed_index = self.check_policy("--changed-functions")
+        worktree = self.check_policy(script=CLASS_SCRIPT)
+        index = self.check_policy("--index", script=CLASS_SCRIPT)
+        changed_index = self.check_policy("--changed-classes", script=CLASS_SCRIPT)
         # Then
         for result in (worktree, index):
             self.assert_diagnostics(
                 result,
-                "app/sample.py:2:1: TP007 classes must not inherit from 'dict'",
+                "app/sample.py:2:1: TP007 classes must not inherit from dict, Mapping, MutableMapping or tuple",
             )
         self.assert_clean(changed_index, 1)
 

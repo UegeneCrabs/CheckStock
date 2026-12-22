@@ -1,6 +1,11 @@
 """Current 1C source values for Yandex, including offers not yet in the catalog."""
 
-from app.repositories.core import WRITE_LOCK, get_connection
+from dataclasses import dataclass
+
+from sqlalchemy import select
+
+from app.infrastructure.orm import UnitEconomicsYandexSourceValueRecord
+from app.repositories.core import WRITE_LOCK, get_connection, read_connection
 
 
 def get_values(store_slug: str) -> dict[str, dict]:
@@ -12,6 +17,40 @@ def get_values(store_slug: str) -> dict[str, dict]:
                 (store_slug,),
             )
         }
+
+
+@dataclass(frozen=True, slots=True)
+class ArticleSourceValues:
+    purchase_price: float | None
+    fulfillment_cost: float | None
+
+
+def get_article_values(store_slug: str, article: str) -> ArticleSourceValues | None:
+    source = UnitEconomicsYandexSourceValueRecord
+    statement = select(source.purchase_price, source.fulfillment_cost).where(
+        source.store_slug == store_slug, source.article == article
+    )
+    with read_connection() as conn:
+        row = conn.execute(statement).one_or_none()
+    return ArticleSourceValues(row.purchase_price, row.fulfillment_cost) if row is not None else None
+
+
+@dataclass(frozen=True, slots=True)
+class CalculationSource:
+    article: str
+    source_1c: ArticleSourceValues
+
+
+def get_calculation_values(store_slug: str) -> list[CalculationSource]:
+    source = UnitEconomicsYandexSourceValueRecord
+    statement = select(source.article, source.purchase_price, source.fulfillment_cost).where(
+        source.store_slug == store_slug
+    )
+    with read_connection() as conn:
+        return [
+            CalculationSource(row.article, ArticleSourceValues(row.purchase_price, row.fulfillment_cost))
+            for row in conn.execute(statement)
+        ]
 
 
 def replace_values(rows: list[dict], synced_at: str) -> int:

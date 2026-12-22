@@ -3,7 +3,7 @@ import { act, render, screen, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { vi } from 'vitest'
 import YandexEconomics from '../../src/yandex-economics/YandexEconomics'
-import type { Calculation } from '../../src/yandex-economics/api'
+import type { AddressedCalculation, Calculation } from '../../src/yandex-economics/api'
 
 export const page = '/sales/unit-economics-1c/yandex-market'
 export const base = '/static/checkstock-ui/api/v2' + page
@@ -43,7 +43,7 @@ export const detail = (purchase = 500) => ({
   history: [{ day: '2026-10-03', orders_count: 4, expected_buyouts: 2, advertising_spend: 10, profit: 20 }],
 })
 
-export function calculated(items: Calculation[], params = new URLSearchParams()) {
+export function calculated(items: (Calculation | AddressedCalculation)[], params = new URLSearchParams()) {
   return Response.json({
     ok: true, calculations: items, period_days: params.has('date_from') ? 3 : Number(params.get('period_days') ?? 7),
     period_mode: params.has('date_from') ? 'custom' : 'preset',

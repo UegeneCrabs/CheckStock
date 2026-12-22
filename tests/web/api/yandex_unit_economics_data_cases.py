@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from contextlib import ExitStack, contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
@@ -10,6 +11,7 @@ from sqlalchemy import event, insert, select, update
 
 from app.core.domain import MOSCOW_TIMEZONE
 from app.dto.inbound_supplies import InboundItem, InboundStage, InboundSupply
+from app.economics.yandex import calculations
 from app.infrastructure.database import Database
 from app.infrastructure.orm import (
     CatalogBarcodeRecord,
@@ -18,13 +20,20 @@ from app.infrastructure.orm import (
     MarketplaceStockRecord,
     MarketplaceWarehouseStockRecord,
     OrmBase,
+    SalesOrderLineRecord,
+    SalesSyncStateRecord,
     StockItemRecord,
     UnitEconomicsYandexSnapshotRecord,
     UnitEconomicsYandexSourceValueRecord,
     YandexStorefrontPriceRecord,
 )
 from app.repositories import unit_economics_yandex as metrics
-from app.repositories import yandex_economics, yandex_product_statuses
+from app.repositories import (
+    yandex_economics,
+    yandex_product_statuses,
+    yandex_source_values,
+    yandex_storefront,
+)
 from app.yandex.api import warehouse_stock_quantities
 
 if TYPE_CHECKING:
@@ -160,37 +169,51 @@ class YandexEconomicsDataCases:
                 )
             )
 
-    def _storefront(self, article: str = SKU, store: str = ALPHA) -> None:
-        stale = "2026-09-20T08:00:00+00:00"
+    def _storefront(
+        self,
+        article: str = SKU,
+        store: str = ALPHA,
+        *,
+        seller_price: float = 1000,
+        spp: float = 10,
+        checked_at: str = "2026-09-20T08:00:00+00:00",
+    ) -> None:
         with self.database.engine.begin() as conn:
             conn.execute(
                 insert(YandexStorefrontPriceRecord).values(
                     store_slug=store,
                     article=article,
-                    seller_price=1000,
+                    seller_price=seller_price,
                     buyer_price=850,
                     pay_price=800,
-                    spp_percent=10,
+                    spp_percent=spp,
                     pay_discount_percent=5,
                     status="ok",
-                    checked_at=stale,
-                    seller_checked_at=stale,
-                    price_checked_at=stale,
-                    pay_checked_at=stale,
-                    spp_checked_at=stale,
-                    pay_discount_checked_at=stale,
+                    checked_at=checked_at,
+                    seller_checked_at=checked_at,
+                    price_checked_at=checked_at,
+                    pay_checked_at=checked_at,
+                    spp_checked_at=checked_at,
+                    pay_discount_checked_at=checked_at,
                     target_json='{"internal":"INTERNAL_SOURCE_SENTINEL"}',
                 )
             )
 
-    def _source_1c(self, article: str = SKU, store: str = ALPHA) -> None:
+    def _source_1c(
+        self,
+        article: str = SKU,
+        store: str = ALPHA,
+        *,
+        purchase_price: float | None = 120,
+        fulfillment_cost: float | None = 25,
+    ) -> None:
         with self.database.engine.begin() as conn:
             conn.execute(
                 insert(UnitEconomicsYandexSourceValueRecord).values(
                     store_slug=store,
                     article=article,
-                    purchase_price=120,
-                    fulfillment_cost=25,
+                    purchase_price=purchase_price,
+                    fulfillment_cost=fulfillment_cost,
                     goal_week=5,
                     goal_day=0,
                     stock_status="Достаточно",
@@ -212,11 +235,13 @@ class YandexEconomicsDataCases:
         metrics.save_advertising_day(store, list(ads), day, STAMP)
 
     @contextmanager
-    def _record_sql(self) -> Iterator[list[str]]:
+    def _record_sql(self, *, parameters: list[tuple] | None = None) -> Iterator[list[str]]:
         statements: list[str] = []
 
-        def observe(_conn, _cursor, statement, _parameters, _context, _executemany) -> None:
+        def observe(_conn, _cursor, statement, arguments, _context, _executemany) -> None:
             statements.append(" ".join(statement.lower().split()))
+            if parameters is not None:
+                parameters.append(tuple(arguments.values()) if isinstance(arguments, Mapping) else arguments)
 
         event.listen(self.database.engine, "before_cursor_execute", observe)
         try:
@@ -233,6 +258,35 @@ class YandexEconomicsDataCases:
         response = await self.request(LEGACY, {"data": "1", **params})
         self.assertEqual(response.status_code, 200, response.text[:300])
         return response.json()
+
+    def _save_calculation_day(self, store: str, day: str) -> None:
+        inputs = {
+            "seller_price": 1000,
+            "buyer_price": 900,
+            "buyout_percent": 80,
+            "commission_percent": 12,
+            "vat_percent": 0,
+            "usn_percent": 0,
+            "loss_percent": 0,
+            "payment_acceptance": 5,
+            "acquiring_percent": 1.6,
+            "fulfillment_cost": 25,
+            "company_commission_percent": 0,
+            "delivery_cost": 20,
+            "transit_cost": 10,
+            "middle_mile": 10,
+        }
+        if store == ALPHA:
+            inputs["purchase_price"] = 120
+        yandex_economics.save_day(store, SKU, "COMMON", day, {"day": day, "inputs": inputs})
+        yandex_economics.save_day(store, SKU, "FBS", day, {"day": day, "inputs": {"seller_price": 1}})
+
+    def _complete_calculation_period(self) -> None:
+        day = "2026-10-03"
+        for store in (ALPHA, BETA):
+            self._save_orders(store, day)
+            self._save_ads(store, day)
+            self._save_calculation_day(store, day)
 
     def _seed_calculations(self) -> None:
         for store, amount in ((ALPHA, 300), (BETA, 700)):
@@ -262,27 +316,8 @@ class YandexEconomicsDataCases:
                 yandex_economics.save_settings(store, SKU, "FBS", {"commission_percent": 99}, 0, "fixture")
             with patch("app.repositories.yandex_economics.now", return_value=STAMP):
                 yandex_economics.save_settings(store, SKU, "FBY", {"commission_percent": 12}, 0, "fixture")
-            inputs = {
-                "seller_price": 1000,
-                "buyer_price": 900,
-                "buyout_percent": 80,
-                "commission_percent": 12,
-                "vat_percent": 0,
-                "usn_percent": 0,
-                "loss_percent": 0,
-                "payment_acceptance": 5,
-                "acquiring_percent": 1.6,
-                "fulfillment_cost": 25,
-                "company_commission_percent": 0,
-                "delivery_cost": 20,
-                "transit_cost": 10,
-                "middle_mile": 10,
-            }
-            if store == ALPHA:
-                inputs["purchase_price"] = 120
             for day in ("2026-10-01", "2026-10-02"):
-                yandex_economics.save_day(store, SKU, "COMMON", day, {"day": day, "inputs": inputs})
-                yandex_economics.save_day(store, SKU, "FBS", day, {"day": day, "inputs": {"seller_price": 1}})
+                self._save_calculation_day(store, day)
 
     # Тест-кейс: Каталог возвращает сохранённый ассортимент и публичные поля.
     # allureid: b1ebccd2-478b-4139-8c72-9e5e491012c2
@@ -699,10 +734,7 @@ class YandexEconomicsDataCases:
                             "margin",
                             "roi",
                             "roi_purchase_value",
-                            "complete",
-                            "messages",
                             "turnover_coverage",
-                            "margin_coverage",
                         ),
                     ),
                     (
@@ -725,6 +757,20 @@ class YandexEconomicsDataCases:
                     for field in fields:
                         self.assertEqual(row[block][field], before[block][field], (block, field))
                 self.assertEqual(row["data_errors"], before["data_errors"])
+                coverage = before["economics_7d"]["margin_coverage"]
+                self.assertEqual(
+                    row["economics_7d"]["coverage"],
+                    {
+                        field: coverage[field]
+                        for field in (
+                            "complete",
+                            "days",
+                            "expected_days",
+                            "missing_parameters",
+                            "unavailable_dates",
+                        )
+                    },
+                )
                 self.assertEqual(row["economics_7d"]["profit"], before["ym_economics"]["period"]["margin"])
                 self.assertEqual(row["economics_7d"]["roi_profit"], row["economics_7d"]["profit"])
                 self.assertEqual(row["economics_7d"]["orders"], 2)
@@ -746,6 +792,34 @@ class YandexEconomicsDataCases:
             ],
             [10, 150, 20, 160, 10, 100],
         )
+
+        # Given: точечный рекламный снимок периода и пробел в дневном покрытии.
+        self._snapshot("advertising", [{"article": SKU, "spend": 70}], start="2026-10-01", end="2026-10-03")
+        # When: читаем период со снимком до и после подтверждения последнего дня.
+        for complete, spend in ((False, 70), (True, 30)):
+            with self.subTest(complete=complete):
+                if complete:
+                    self._complete_calculation_period()
+                packet_row = next(
+                    item
+                    for item in await self.get_collection(CALCULATIONS, **PERIOD)
+                    if (item["store_slug"], item["article"]) == (ALPHA, SKU)
+                )
+                legacy_row = next(
+                    item
+                    for item in (await self._legacy_rows(**PERIOD))["products"]
+                    if (item["store_slug"], item["article"]) == (ALPHA, SKU)
+                )
+                # Then: обе версии используют выбранный источник расходов и совпадают по покрытию.
+                for field, value in packet_row["advertising"].items():
+                    self.assertEqual(value, legacy_row["advertising"][field], field)
+                self.assertEqual(packet_row["advertising"]["spend"], spend)
+                self.assertTrue(packet_row["advertising"]["coverage"]["complete"])
+                self.assertEqual(packet_row["advertising"]["drr_coverage"]["complete"], complete)
+                self.assertEqual(packet_row["economics_7d"]["coverage"]["complete"], complete)
+                self.assertEqual(packet_row["economics_7d"]["turnover_coverage"]["complete"], complete)
+                for field in ("turnover", "margin", "purchase_value", "roi_purchase_value", "roi"):
+                    self.assertEqual(packet_row["economics_7d"][field], legacy_row["economics_7d"][field])
 
     # Тест-кейс: Адресный расчёт включает параметры, расходы и дневную историю.
     # allureid: 3ee92b8a-aafd-4dd0-8c7a-dfd31c0ead4a
@@ -776,6 +850,30 @@ class YandexEconomicsDataCases:
             self.assertEqual(day["expected_buyouts"], before["expected_buyouts"])
             self.assertEqual(day["messages"], before["messages"])
         self.assertEqual(row["current_economics"]["orders"], 3)
+
+        # Given: третий день закрыт с известным нулём заказов и рекламы.
+        self._complete_calculation_period()
+        # When: повторяем адресные запросы на полном периоде.
+        complete = await self._addressed(CALCULATIONS, **PERIOD)
+        legacy_complete = (await self._legacy_rows(store=ALPHA, article=SKU, **PERIOD))["product"]
+        # Then: обе версии сохраняют порядок, показатели и покрытие полного периода.
+        full_history = complete["ym_economics"]["history"]
+        self.assertEqual([day["day"] for day in full_history], [day["day"] for day in history])
+        self.assertEqual([day["net_orders_count"] for day in full_history], [2, 0, 0])
+        self.assertEqual([day["advertising_spend"] for day in full_history], [30, 0, 0])
+        for day, old_day in zip(full_history, legacy_complete["ym_economics"]["history"], strict=True):
+            self.assertTrue(day["complete"])
+            for field in ("day", "profit", "expected_buyouts", "advertising_spend", "messages"):
+                self.assertEqual(day[field], old_day[field], field)
+        self.assertTrue(complete["economics_7d"]["complete"])
+        for field in ("margin", "roi", "roi_purchase_value", "turnover_coverage"):
+            self.assertEqual(complete["economics_7d"][field], legacy_complete["economics_7d"][field])
+        for field in ("advertising_spend", "advertising_per_buyout", "plan_drr"):
+            self.assertEqual(
+                complete["ym_economics"]["calculator_values"][field],
+                legacy_complete["ym_economics"]["calculator_values"][field],
+                field,
+            )
 
         # Given: отрицательная корректировка стоимости фулфилмента в сохранённой 1С.
         with self.database.engine.begin() as conn:
@@ -813,6 +911,626 @@ class YandexEconomicsDataCases:
         self.assertEqual(preset["stock"], custom["stock"])
         self.assertEqual(preset["stock"]["average_daily_orders"], 1.75)
         self.assertIsNotNone(preset["stock"]["days"])
+
+    # Тест-кейс: Расчёт читает каждый набор дневных данных один раз на кабинет.
+    # allureid: 30e60d66-da77-43c6-a60e-040d9e64dd6f
+    async def test_calculations_reuse_store_reads(self) -> None:
+        """Тест-кейс: Повторное использование источников в двух кабинетах.
+        Ожидается один запрос дневных строк и подтверждений на кабинет.
+        """
+        # Given
+        self._seed_calculations()
+        self.stores = (ALPHA, BETA)
+        # When
+        parameters = []
+        with self._record_sql(parameters=parameters) as statements:
+            rows = await self.get_collection(CALCULATIONS, period_days="7")
+        # Then
+        self.assertEqual(
+            {row["store_slug"]: row["economics_7d"]["turnover"] for row in rows}, {ALPHA: 200, BETA: 466.67}
+        )
+        history_reads = [
+            sql
+            for sql in statements
+            if "unit_economics_yandex_daily_metrics" in sql and "unit_economics_yandex_loaded_days" in sql
+        ]
+        self.assertEqual(len(history_reads), 2)
+        for table in (
+            "unit_economics_yandex_daily_metrics",
+            "unit_economics_yandex_loaded_days",
+            "unit_economics_yandex_source_values",
+            "yandex_storefront_prices",
+        ):
+            with self.subTest(table=table):
+                reads = [
+                    (sql, args) for sql, args in zip(statements, parameters, strict=True) if table in sql
+                ]
+                self.assertCountEqual(
+                    [{ALPHA, BETA}.intersection(args) for _, args in reads], [{ALPHA}, {BETA}]
+                )
+                if table in ("unit_economics_yandex_source_values", "yandex_storefront_prices"):
+                    self.assertCountEqual([tuple(args) for _, args in reads], [(ALPHA,), (BETA,)])
+                    for query, _ in reads:
+                        self.assertNotIn("*", query.partition(" from ")[0])
+                        self.assertRegex(query, r"where\s+\S*store_slug\s*=")
+                        self.assertNotRegex(query, r"article\s*=")
+        self._save_orders(ALPHA, "2026-10-01", _order(SKU, "2026-10-01", 80))
+        (updated,) = await self.get_collection(CALCULATIONS, store=ALPHA, period_days="7")
+        self.assertEqual(updated["economics_7d"]["turnover"], 80)
+
+    # Тест-кейс: У периода, текущего дня, спроса и выкупа свои границы.
+    # allureid: bbc5984b-eb16-4301-939a-99abae6537d7
+    async def test_calculation_windows_cross_moscow_midnight(self) -> None:
+        """Тест-кейс: Повтор расчёта по разные стороны полуночи МСК.
+        Ожидается переход текущего дня в пресет при сохранении границ своего периода.
+        """
+        # Given
+        self._seed_calculations()
+        self.now = TODAY.replace(hour=23, minute=59)
+        # When
+        old = self.assert_contract(await self.request(CALCULATIONS, {"store": ALPHA, "period_days": "7"}))
+        self.now += timedelta(minutes=1)
+        new = self.assert_contract(await self.request(CALCULATIONS, {"store": ALPHA, "period_days": "7"}))
+        (custom,) = await self.get_collection(CALCULATIONS, store=ALPHA, **PERIOD)
+        # Then
+        past, present = old["calculations"][0], new["calculations"][0]
+        self.assertEqual((old["period_to"], new["period_to"]), ("2026-10-03", "2026-10-04"))
+        self.assertEqual(
+            (past["current_economics"]["orders"], present["current_economics"]["orders"]), (3, None)
+        )
+        self.assertEqual((past["economics_7d"]["turnover"], present["economics_7d"]["turnover"]), (200, 1100))
+        self.assertEqual(custom["economics_7d"]["turnover"], 200)
+        self.assertEqual(custom["stock"], present["stock"])
+        self.assertEqual(present["stock"]["period_to"], "2026-10-05")
+        self.assertEqual(present["advertising"]["buyout_period_to"], "2026-10-03")
+
+    # Тест-кейс: Дневная загрузка и снимок перекрывают старые заказы.
+    # allureid: a5df1f93-fa00-4119-9b8f-500103b968c9
+    async def test_orders_source_priority_including_confirmed_zero(self) -> None:
+        """Тест-кейс: Пересекающиеся данные трёх источников.
+        Ожидаются 600 за пять дней и подтверждённый ноль в отдельном запросе.
+        """
+        # Given
+        days = metrics.days_between("2026-09-29", "2026-10-03")
+        self._snapshot(
+            "orders",
+            [_order(SKU, day, amount) for day, amount in zip(days[:3], (900, 900, 200), strict=True)],
+            store=ALPHA,
+            start=days[0],
+            end=days[3],
+        )
+        self._save_orders(ALPHA, days[0], _order(SKU, days[0], 100))
+        self._save_orders(ALPHA, days[1])
+        with self.database.engine.begin() as conn:
+            conn.execute(
+                insert(SalesSyncStateRecord).values(
+                    store_slug=ALPHA,
+                    marketplace=MARKETPLACE,
+                    last_attempt_at=STAMP,
+                    last_success_at=days[-1] + "T12:00:00+03:00",
+                    lookback_days=1,
+                )
+            )
+            conn.execute(
+                insert(SalesOrderLineRecord),
+                [
+                    {
+                        "store_slug": ALPHA,
+                        "marketplace": MARKETPLACE,
+                        "article": SKU,
+                        "order_key": day,
+                        "line_key": "1",
+                        "scheme": "FBY",
+                        "ordered_at": day + "T12:00:00+03:00",
+                        "quantity": 1,
+                        "order_amount": amount,
+                        "synced_at": STAMP,
+                    }
+                    for day, amount in zip(days, (9000, 9000, 2000, 800, 300), strict=True)
+                ],
+            )
+        # When
+        (span,) = await self.get_collection(CALCULATIONS, store=ALPHA, date_from=days[0], date_to=days[-1])
+        (zero,) = await self.get_collection(CALCULATIONS, store=ALPHA, date_from=days[1], date_to=days[1])
+        # Then
+        self.assertEqual(span["economics_7d"]["turnover"], 600)
+        self.assertEqual(span["economics_7d"]["turnover_coverage"]["dates"], days)
+        self.assertEqual(zero["economics_7d"]["turnover"], 0)
+        self.assertTrue(zero["economics_7d"]["turnover_coverage"]["complete"])
+
+    # Тест-кейс: Подтверждение дня публикуется вместе с метриками.
+    # allureid: 00bfd6ed-4a2f-4c51-89e6-d01e37db27aa
+    async def test_calculation_sees_atomically_published_day(self) -> None:
+        """Тест-кейс: Запросы до и после публикации нового дня.
+        Ожидаются неполные 100 до записи и полные 150 после записи.
+        """
+        # Given
+        self._save_orders(ALPHA, "2026-10-01", _order(SKU, "2026-10-01", 100))
+        self._save_orders(ALPHA, "2026-10-02")
+        # When
+        (before,) = await self.get_collection(CALCULATIONS, store=ALPHA, **PERIOD)
+        self._save_orders(ALPHA, "2026-10-03", _order(SKU, "2026-10-03", 50))
+        (after,) = await self.get_collection(CALCULATIONS, store=ALPHA, **PERIOD)
+        # Then
+        self.assertEqual(before["economics_7d"]["turnover"], 100)
+        self.assertFalse(before["economics_7d"]["turnover_coverage"]["complete"])
+        self.assertEqual(after["economics_7d"]["turnover"], 150)
+        self.assertTrue(after["economics_7d"]["turnover_coverage"]["complete"])
+
+    # Тест-кейс: Адресный расчёт ограничивает тяжёлые чтения артикулом.
+    # allureid: 202fc643-1e14-46a9-832b-4bdaf9b35c4c
+    async def test_addressed_calculation_limits_heavy_reads(self) -> None:
+        """Тест-кейс: У товара и его соседа разные заказы и общий кабинет.
+        Ожидается адресный фильтр метрик, 1С, цен и старых заказов.
+        """
+        # Given
+        self._seed_calculations()
+        self.add_product(ALPHA, "OTHER")
+        with self.database.engine.begin() as conn:
+            conn.execute(
+                update(StockItemRecord)
+                .where(
+                    StockItemRecord.store_slug == ALPHA,
+                    StockItemRecord.article.in_((SKU, "OTHER")),
+                )
+                .values(mp_sku="shared-sku")
+            )
+        self._inbound(_supply("shared", InboundItem(sku="shared-sku", quantity=8)))
+        self._save_orders(ALPHA, "2026-10-03", _order("OTHER", "2026-10-03", 900))
+        # When
+        parameters = []
+        with self._record_sql(parameters=parameters) as statements:
+            product = await self._addressed(CALCULATIONS, **PERIOD)
+        # Then
+        self.assertEqual(product["economics_7d"]["turnover"], 200)
+        self.assertIsNone(product["ym_economics"]["history"][-1]["profit"])
+        stock = await self._addressed(STOCK)
+        self.assertTrue(stock["inbound_partial"])
+        self.assertIsNone(stock["inbound"])
+        self.assertIn(stock["inbound_message"], product["data_errors"])
+        for table in (
+            "unit_economics_yandex_daily_metrics",
+            "unit_economics_yandex_source_values",
+            "yandex_storefront_prices",
+            "sales_order_lines",
+        ):
+            matching = [
+                (statement, args)
+                for statement, args in zip(statements, parameters, strict=True)
+                if table in statement
+            ]
+            self.assertEqual(len(matching), 1, table)
+            ((query, args),) = matching
+            self.assertRegex(query, r"article\s*=\s*(?:\?|%s|%\(\w+\)s)(?:::varchar)?(?:\s|\)|$)")
+            self.assertIn(SKU, args)
+            if table in ("unit_economics_yandex_source_values", "yandex_storefront_prices"):
+                self.assertNotIn("*", query.partition(" from ")[0])
+                self.assertRegex(query, r"store_slug\s*=")
+                self.assertCountEqual(args, (ALPHA, SKU))
+
+    # Тест-кейс: Полный период имеет одно компактное покрытие и общие даты в корне.
+    # allureid: 6910efb3-7ebd-4f25-82d0-574852b2097e
+    async def test_compact_full_period_with_independent_source_windows(self) -> None:
+        """Тест-кейс: Подтверждённый период из трёх дней.
+        Ожидаются три известных дня и отдельные периоды спроса и выкупа.
+        """
+        # Given
+        self._seed_calculations()
+        self._save_orders(ALPHA, "2026-10-03")
+        metrics.save_daily(ALPHA, "advertising", [], "2026-10-03", "2026-10-03", STAMP)
+        # When
+        packet = self.assert_contract(await self.request(CALCULATIONS, {"store": ALPHA, **PERIOD}))
+        (row,) = packet["calculations"]
+        # Then
+        self.assertEqual(
+            (packet["period_from"], packet["period_to"], packet["period_days"]),
+            (PERIOD["date_from"], PERIOD["date_to"], 3),
+        )
+        self.assertEqual(
+            row["economics_7d"]["coverage"],
+            {
+                "complete": True,
+                "days": 3,
+                "expected_days": 3,
+                "missing_parameters": {},
+                "unavailable_dates": [],
+            },
+        )
+        self.assertTrue(row["advertising"]["coverage"]["complete"])
+        self.assertFalse(row["advertising"]["drr_coverage"]["complete"])
+        self.assertTrue({"period_from", "period_to", "period_days"}.isdisjoint(row["advertising"]))
+        self.assertEqual(row["advertising"]["buyout_period_from"], "2026-09-20")
+        self.assertEqual(row["stock"]["period_days"], 21)
+
+    # Тест-кейс: Прибыль и причины ROI разделены при нуле выкупов.
+    # allureid: 2102d9e0-1c45-4777-b1b4-cb69f7cd53f6
+    async def test_current_profit_with_advertising_and_zero_orders(self) -> None:
+        """Тест-кейс: Известная реклама и ноль заказов при неизвестной закупке.
+        Ожидается прибыль −30 и отдельная причина недоступности ROI.
+        """
+        # Given
+        self._seed_calculations()
+        self._save_orders(BETA, "2026-10-04")
+        self._save_ads(BETA, "2026-10-04", _advertising(SKU, "2026-10-04", spend=30))
+        # When
+        (packet,) = await self.get_collection(CALCULATIONS, store=BETA)
+        (detail,) = await self.get_collection(CALCULATIONS, store=BETA, article=SKU)
+        # Then
+        today = packet["current_economics"]
+        self.assertEqual(today, detail["current_economics"])
+        self.assertEqual(
+            (today["day_profit"], today["roi"], today["purchase_value"], today["day_purchase_value"]),
+            (-30, None, None, 0),
+        )
+        self.assertTrue(any("нет выкупленных товаров" in message for message in today["issues"]["roi"]))
+        self.assertFalse(any("нет выкупленных товаров" in message for message in today["issues"]["margin"]))
+
+    # Тест-кейс: Именованные причины неполного покрытия.
+    # allureid: d5071435-dfb2-4e82-a63e-9088c5163123
+    async def test_named_missing_parameters(self) -> None:
+        """Тест-кейс: Частичный период с неизвестной закупкой.
+        Ожидается список дат и кодов с прежней сериализацией по датам.
+        """
+        # Given
+        from app.economics.period import parse_economics_period
+        from app.economics.yandex.read_api import read_calculations
+
+        self._seed_calculations()
+        today = TODAY.date()
+        period = parse_economics_period(today, None, **PERIOD)
+        # When
+        (row,) = read_calculations((BETA,), None, period, today)
+        coverage = row.economics_7d.coverage
+        data = coverage.model_dump(mode="json")
+        # Then
+        self.assertEqual((coverage.days, coverage.expected_days), (2, 3))
+        self.assertEqual(data["unavailable_dates"], ["2026-10-03"])
+        self.assertIsNotNone(row.economics_7d.margin)
+        self.assertIsNone(row.economics_7d.roi)
+        reasons = {item.day.isoformat(): item.codes for item in coverage.missing_parameters}
+        self.assertIn("purchase_price", reasons["2026-10-01"])
+        self.assertEqual(data["missing_parameters"], reasons)
+        data["missing_parameters"] = {"2026-10-01": ["future_fee"]}
+        self.assertEqual(type(coverage).model_validate(data).model_dump(mode="json"), data)
+
+    # Тест-кейс: Пакет сохраняет вычислимую прибыль и коды причин частичного периода.
+    # allureid: 5507b377-53c9-46ca-8a7e-ff3a8df3e1e8
+    async def test_compact_partial_period(self) -> None:
+        """Тест-кейс: День с неизвестной закупкой, подтверждённый ноль и пропуск.
+        Ожидается одно покрытие пакета и подробное покрытие в карточке.
+        """
+        # Given
+        self._seed_calculations()
+        # When
+        (packet,) = await self.get_collection(CALCULATIONS, store=BETA, **PERIOD)
+        (addressed,) = await self.get_collection(CALCULATIONS, store=BETA, article=SKU, **PERIOD)
+        # Then
+        compact, detailed = packet["economics_7d"], addressed["economics_7d"]
+        self.assertIn("coverage", compact)
+        coverage = compact["coverage"]
+        self.assertEqual(
+            set(coverage), {"complete", "days", "expected_days", "missing_parameters", "unavailable_dates"}
+        )
+        self.assertEqual((coverage["complete"], coverage["days"], coverage["expected_days"]), (False, 2, 3))
+        self.assertEqual(coverage["unavailable_dates"], ["2026-10-03"])
+        self.assertIn("purchase_price", coverage["missing_parameters"]["2026-10-01"])
+        self.assertEqual(coverage["missing_parameters"], detailed["margin_coverage"]["missing_parameters"])
+        self.assertTrue(
+            {
+                "messages",
+                "margin_coverage",
+                "roi_coverage",
+                "period_from",
+                "period_to",
+                "period_days",
+            }.isdisjoint(compact)
+        )
+        self.assertIsNotNone(compact["margin"])
+        self.assertEqual(compact["margin"], detailed["margin"])
+        self.assertIsNone(compact["roi_purchase_value"])
+        self.assertIsNone(compact["roi"])
+
+    # Тест-кейс: Источники цен передаются признаками и описаны в OpenAPI.
+    # allureid: 2eec0a6f-14e9-41d0-8aef-6e95b083da2b
+    async def test_calculation_price_flags(self) -> None:
+        """Тест-кейс: Цена в пакете, карточке и опубликованной схеме.
+        Ожидается признак свежести продавца без поля origins.
+        """
+        # Given
+        self._storefront()
+        self.add_product(ALPHA, "FRESH", 1)
+        self._storefront("FRESH", checked_at=STAMP)
+        with self.database.engine.begin() as conn:
+            conn.execute(
+                update(YandexStorefrontPriceRecord)
+                .where(
+                    YandexStorefrontPriceRecord.store_slug == ALPHA,
+                    YandexStorefrontPriceRecord.article == "FRESH",
+                )
+                .values(buyer_seller_price=1000, pay_seller_price=1000, pay_buyer_price=850)
+            )
+        self.add_product(ALPHA, "NO-PRICE", 1)
+        fresh = yandex_storefront.fresh
+        # When
+        with patch.object(yandex_storefront, "fresh", side_effect=lambda timestamp: fresh(timestamp, TODAY)):
+            packet = {row["article"]: row for row in await self.get_collection(CALCULATIONS, store=ALPHA)}
+            addressed = {
+                article: await self._addressed(CALCULATIONS, article)
+                for article in ("FRESH", SKU, "NO-PRICE")
+            }
+        catalog = await self._addressed(CATALOG)
+        schema = (await self.request("/openapi.json")).json()
+
+        def schema_properties(ref: str) -> dict:
+            return schema["components"]["schemas"][ref.split("/")[-1]]["properties"]
+
+        # Then
+        for article, values, flags in (
+            ("FRESH", (1000, 850, 800), (True, False, False)),
+            (SKU, (1000, 900, 855), (False, True, True)),
+            ("NO-PRICE", (None, None, None), (False, False, False)),
+        ):
+            with self.subTest(article=article):
+                row = addressed[article]
+                self.assertEqual(packet[article]["price"], row["price"])
+                self.assertEqual(packet[article]["price_check"], row["price_check"])
+                self.assertEqual(
+                    row["price"], dict(zip(("current", "with_spp", "with_wallet"), values, strict=True))
+                )
+                self.assertNotIn("origins", row["price_check"])
+                self.assertEqual(
+                    tuple(
+                        row["price_check"][key]
+                        for key in ("seller_fresh", "buyer_estimated", "pay_estimated")
+                    ),
+                    flags,
+                )
+        self.assertEqual(
+            tuple(catalog["price_check"][key] for key in ("seller_price", "buyer_price", "pay_price")),
+            (1000, 850, 800),
+        )
+        response = schema["paths"][CALCULATIONS]["get"]["responses"]["200"]["content"]["application/json"]
+        rows = schema_properties(response["schema"]["$ref"])["calculations"]["items"]["anyOf"]
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            price_check = schema_properties(schema_properties(row["$ref"])["price_check"]["$ref"])
+            self.assertNotIn("origins", price_check)
+            self.assertLessEqual(
+                {
+                    "seller_price",
+                    "buyer_price",
+                    "pay_price",
+                    "seller_fresh",
+                    "buyer_estimated",
+                    "pay_estimated",
+                },
+                price_check.keys(),
+            )
+
+    # Тест-кейс: Именованные источники 1С и цен для конкретного товара.
+    # allureid: 02e8e9c8-4250-407a-b469-01a23f6f2e6e
+    async def test_calculation_receives_article_sources(self) -> None:
+        """Тест-кейс: Выбор источников для двух артикулов и двух кабинетов.
+        Ожидается передача моделей репозитория и расчётного выкупа в сборку строки.
+        """
+        # Given
+        self.add_product(ALPHA, "SKU-B", 1)
+        expected = (
+            (ALPHA, SKU, 120, 25, 1000, 10, 900, 80),
+            (ALPHA, "SKU-B", 210, 37, 1500, 12, 1320, 40),
+            (BETA, SKU, 310, 49, 2000, 15, 1700, None),
+        )
+        for store, article, purchase, fulfillment, seller, spp, _, _ in expected:
+            self._source_1c(article, store, purchase_price=purchase, fulfillment_cost=fulfillment)
+            self._storefront(article, store, seller_price=seller, spp=spp)
+            self._save_orders(store, "2026-10-04", _order(article, "2026-10-04", 1000))
+        self._save_ads(ALPHA, "2026-10-04", *(_advertising(a, "2026-10-04") for a in (SKU, "SKU-B")))
+        metrics.save_buyout_settings(ALPHA, 14, 40, STAMP, self.user_id, "fixture")
+        self._snapshot(
+            "buyout", [{"article": SKU, "buyout_percent": 80}], start="2026-09-20", end="2026-10-03"
+        )
+
+        # When
+        with (
+            patch.object(
+                calculations, "build_calculation_rows", wraps=calculations.build_calculation_rows
+            ) as build,
+            patch.object(yandex_storefront, "fresh", return_value=False),
+        ):
+            packet = {row["article"]: row for row in await self.get_collection(CALCULATIONS, store=ALPHA)}
+            addressed = await self._addressed(CALCULATIONS)
+
+        # Then
+        for _, article, purchase, _, seller, _, buyer, buyout in expected[:2]:
+            row = packet[article]
+            self.assertEqual(row["price"]["current"], seller)
+            self.assertEqual(row["price"]["with_spp"], buyer)
+            self.assertEqual(row["current_economics"]["purchase_value"], purchase)
+            self.assertEqual(row["current_economics"]["buyout_percent"], buyout)
+        self.assertEqual(addressed["current_economics"], packet[SKU]["current_economics"])
+        self.assertEqual(addressed["price"], packet[SKU]["price"])
+        self.assertEqual(addressed["ym_economics"]["values"]["fulfillment_cost"], 25)
+
+        batch, single = (call.args[1] for call in build.call_args_list)
+        self.assertEqual({row.article for row in batch}, {SKU, "SKU-B"})
+        self.assertEqual([row.article for row in single], [SKU])
+        for item in [*batch, *single]:
+            with self.subTest(article=item.article):
+                row = next(row for row in expected[:2] if row[1] == item.article)
+                _, article, purchase, fulfillment, seller, spp, _, buyout = row
+                source = yandex_source_values.get_article_values(ALPHA, article)
+                price = yandex_storefront.get_article_price(ALPHA, article)
+                self.assertIsInstance(
+                    getattr(item, "source_1c", None), yandex_source_values.ArticleSourceValues
+                )
+                self.assertIsInstance(item.price, yandex_storefront.ArticlePrice)
+                self.assertEqual(item.source_1c, source)
+                self.assertEqual(item.price, price)
+                self.assertEqual((source.purchase_price, source.fulfillment_cost), (purchase, fulfillment))
+                self.assertEqual((price.seller_price, price.spp_percent), (seller, spp))
+                self.assertEqual(item.buyout_percent, buyout)
+
+        batch_1c = yandex_source_values.get_calculation_values(ALPHA)
+        batch_prices = yandex_storefront.get_calculation_prices(ALPHA)
+        self.assertEqual(
+            {row.article: row.source_1c for row in batch_1c}, {row.article: row.source_1c for row in batch}
+        )
+        self.assertEqual(
+            {row.article: row.price for row in batch_prices}, {row.article: row.price for row in batch}
+        )
+        other_source = yandex_source_values.get_article_values(BETA, SKU)
+        other_price = yandex_storefront.get_article_price(BETA, SKU)
+        self.assertEqual((other_source.purchase_price, other_source.fulfillment_cost), (310, 49))
+        self.assertEqual((other_price.seller_price, other_price.spp_percent), (2000, 15))
+
+    # Тест-кейс: Ноль, NULL и отсутствие записи 1С в расчёте.
+    # allureid: c54bc2d6-1d74-4ee2-b277-90bf21ab546a
+    async def test_calculation_distinguishes_zero_and_missing_source_values(self) -> None:
+        """Тест-кейс: Три товара с разной полнотой данных 1С.
+        Ожидается сохранение нулевых значений и диагностика только применимых причин.
+        """
+        # Given
+        self._source_1c("ZERO", purchase_price=0, fulfillment_cost=0)
+        self._source_1c("NULL", purchase_price=None, fulfillment_cost=None)
+        articles = ("ZERO", "NULL", "NO-1C")
+        for article in articles:
+            self.add_product(ALPHA, article, 1)
+            self._storefront(article)
+            yandex_economics.save_settings(ALPHA, article, "FBY", {"commission_percent": 12}, 0, "fixture")
+        self._save_orders(ALPHA, "2026-10-04", *(_order(a, "2026-10-04", 200) for a in articles))
+        self._save_ads(ALPHA, "2026-10-04", *(_advertising(a, "2026-10-04") for a in articles))
+        self._snapshot(
+            "buyout",
+            [{"article": a, "buyout_percent": 50} for a in articles],
+            start="2026-09-20",
+            end="2026-10-03",
+        )
+
+        # When
+        packet = {row["article"]: row for row in await self.get_collection(CALCULATIONS, store=ALPHA)}
+        for article in articles:
+            addressed = await self._addressed(CALCULATIONS, article)
+            # Then
+            with self.subTest(article=article):
+                current = addressed["current_economics"]
+                self.assertEqual(current, packet[article]["current_economics"])
+                self.assertEqual(addressed["data_errors"], packet[article]["data_errors"])
+                self.assertEqual(current["expected_buyouts"], 1)
+                self.assertIsNone(current["roi"])
+                value = 0 if article == "ZERO" else None
+                self.assertEqual(current["purchase_value"], value)
+                self.assertEqual(current["day_purchase_value"], value)
+                for field in ("purchase_price", "fulfillment_cost"):
+                    self.assertEqual(field in current["missing"], article != "ZERO")
+                    for key in ("values", "calculator_values"):
+                        self.assertEqual(addressed["ym_economics"][key][field], value)
+                self.assertEqual(
+                    "Не загружены данные 1С для товара ЯМ" in addressed["data_errors"], article == "NO-1C"
+                )
+                self.assertEqual(
+                    any("Закупочная стоимость равна 0" in issue for issue in current["issues"]["roi"]),
+                    article == "ZERO",
+                )
+
+    def _seed_buyout_calculation(self) -> None:
+        self._source_1c()
+        self._storefront()
+        self._save_orders(ALPHA, "2026-10-01", _order(SKU, "2026-10-01", 200))
+        self._save_ads(ALPHA, "2026-10-01", _advertising(SKU, "2026-10-01"))
+        self._save_orders(ALPHA, "2026-10-04", _order(SKU, "2026-10-04", 500, count=5))
+        self._save_ads(ALPHA, "2026-10-04", _advertising(SKU, "2026-10-04"))
+        metrics.save_buyout_settings(ALPHA, 14, 40, STAMP, self.user_id, "fixture")
+
+    async def _assert_calculation_buyout(
+        self, *, raw: float | None, effective: float, basis: float, expected_buyouts: float
+    ) -> dict:
+        packet = self.assert_contract(await self.request(CALCULATIONS, {"store": ALPHA, "period_days": "7"}))
+        detail = self.assert_contract(
+            await self.request(CALCULATIONS, {"store": ALPHA, "article": SKU, "period_days": "7"})
+        )
+        (batch_row,) = packet["calculations"]
+        (addressed,) = detail["calculations"]
+        self.assertEqual(batch_row["advertising"], addressed["advertising"])
+        self.assertEqual(batch_row["current_economics"], addressed["current_economics"])
+        self.assertEqual(batch_row["data_errors"], addressed["data_errors"])
+        ad = addressed["advertising"]
+        self.assertEqual(ad["raw_buyout_percent"], raw)
+        self.assertEqual(ad["buyout_percent"], effective)
+        self.assertIs(ad["buyout_default_applied"], not raw)
+        self.assertEqual(ad["impressions_order_basis"], basis)
+        self.assertEqual(ad["buyout_period_from"], "2026-09-20" if raw is not None else None)
+        self.assertEqual(ad["buyout_period_to"], "2026-10-03" if raw is not None else None)
+        self.assertEqual(addressed["current_economics"]["buyout_percent"], effective)
+        self.assertEqual(addressed["current_economics"]["expected_buyouts"], expected_buyouts)
+        for field in ("values", "calculator_values"):
+            self.assertEqual(addressed["ym_economics"][field]["buyout_percent"], effective)
+        self.assertEqual(
+            "Не загружен процент выкупа ЯМ за выбранный период" in addressed["data_errors"], raw is None
+        )
+        return detail
+
+    # Тест-кейс: Отсутствие наблюдения выкупа при заданном значении по умолчанию.
+    # allureid: 06a59e8c-3799-4dd9-9321-c94d9268779e
+    async def test_calculation_buyout_without_observation(self) -> None:
+        """Тест-кейс: Нет снимка, затем подтверждено окно без товара.
+        Ожидается тот же расчётный выкуп с разным исходным значением и окном.
+        """
+        # Given
+        self._seed_buyout_calculation()
+        # When: читаем расчёт без снимка, затем подтверждаем окно без строки товара.
+        # Then: проверяем исходный выкуп и границы после каждого чтения.
+        await self._assert_calculation_buyout(raw=None, effective=40, basis=80, expected_buyouts=2)
+        self._snapshot("buyout", [], start="2026-09-20", end="2026-10-03")
+        await self._assert_calculation_buyout(raw=0, effective=40, basis=80, expected_buyouts=2)
+
+    # Тест-кейс: Снимок выкупа другой длины после изменения настроек кабинета.
+    # allureid: 7764f7a8-a9bf-476c-a3e1-46ce71f33c44
+    async def test_calculation_buyout_ignores_snapshot_with_wrong_window(self) -> None:
+        """Тест-кейс: Переход с 14 на 7 дней без нового снимка.
+        Ожидается выкуп по умолчанию для текущей экономики с сохранением прошлых дней.
+        """
+        # Given
+        self._seed_buyout_calculation()
+        self._save_calculation_day(ALPHA, "2026-10-01")
+        self._snapshot(
+            "buyout", [{"article": SKU, "buyout_percent": 80}], start="2026-09-20", end="2026-10-03"
+        )
+        # When
+        before = await self._assert_calculation_buyout(raw=80, effective=80, basis=160, expected_buyouts=4)
+        metrics.save_buyout_settings(ALPHA, 7, 40, STAMP, self.user_id, "fixture")
+        after = await self._assert_calculation_buyout(raw=None, effective=40, basis=80, expected_buyouts=2)
+        # Then
+        history = before["calculations"][0]["ym_economics"]["history"]
+        saved = next(day for day in history if day["day"] == "2026-10-01")
+        self.assertEqual(saved["expected_buyouts"], 1.6)
+        self.assertEqual(after["calculations"][0]["ym_economics"]["history"], history)
+        for field in ("period_from", "period_to", "period_days"):
+            self.assertEqual(after[field], before[field])
+
+    # Тест-кейс: Пакетный расчёт сохраняет экономику без работы калькулятора.
+    # allureid: f4e85b48-a5de-49b6-b8ff-9d252e0e022b
+    async def test_batch_does_not_build_calculator(self) -> None:
+        """Тест-кейс: Активный товар с заказами, рекламой и дневными расчетами.
+        Ожидаются прежние числа без расчёта калькуляторного ДРР и legacy DTO.
+        """
+        # Given
+        self._seed_calculations()
+        baseline = (await self._legacy_rows(store=ALPHA, **PERIOD))["products"][0]
+        # When
+        with (
+            patch("app.yandex.economics.apply_calculator_drr", side_effect=AssertionError("calculator work")),
+            patch(
+                "app.dto.yandex_unit_economics.YandexLoadedProduct.model_dump",
+                side_effect=AssertionError("legacy serialization"),
+            ),
+        ):
+            (packet,) = await self.get_collection(CALCULATIONS, store=ALPHA, **PERIOD)
+        # Then
+        self.assertEqual(packet["data_errors"], baseline["data_errors"])
+        self.assertEqual(packet["economics_7d"]["margin"], baseline["economics_7d"]["margin"])
+        self.assertEqual(
+            packet["current_economics"]["day_profit"], baseline["current_economics"]["day_profit"]
+        )
 
     # Тест-кейс: Три GET не запускают синхронизацию и не изменяют данные.
     # allureid: e764d9fc-f3d5-432f-b655-c42de9ec0833
