@@ -26,3 +26,9 @@ type: automated
 `total_rows` равен 2, первая страница содержит только `SKU-A`, `next_offset` указывает на вторую страницу с `SKU-B`. `context` содержит `marketplace: YANDEX MARKET` и `basis: period_orders_not_confirmed_sales`. Для неполного `SKU-A` `margin` и `roi` равны `null`, частичные значения сохраняются в `report_margin` и `report_roi`. Поля соответствуют каталогу отчёта, `daily_calculations` и недоступный товар в результат не попадают.
 
 Автотест — [`test_agent`](../../../../tests/web/routers/test_yandex_reports.py).
+
+## Повторное использование при типизации загрузки
+
+[План типизации](../../../tasks/codex/yandex-agent-typed-report-load/plan.md#критерии-приёмки) · [Краткие сценарии](../../../tasks/codex/yandex-agent-typed-report-load/test-cases.md).
+
+В прямом вызове передать предметное имя `profit` и проверить выходные `YandexReportData`, `AgentProfit` и `ReportContext`. На обеих страницах явно запросить менеджера из фикстуры и проверить, что товар другого менеджера исключён из `total_rows`. У неполного товара проверить даты из `margin_missing_days` и сохранить числовые показатели сайта в `report_margin` и `report_roi`. На последней странице проверить `next_offset=null`, в контексте обеих страниц проверить отсутствие ключа `missing_days`, который относится к рекламе.

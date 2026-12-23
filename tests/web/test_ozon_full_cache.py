@@ -6,7 +6,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -640,6 +640,8 @@ class FullCacheTests(unittest.IsolatedAsyncioTestCase):
             capacity=self.service.capacity,
             entry_limit=40 << 20,
         )
+        # unittest выполняет очистку в обратном порядке: сначала кэши, затем БД и каталог.
+        self.db_resources = await self.enterAsyncContext(AsyncExitStack())
         self.addAsyncCleanup(self.service.close)
         self.addAsyncCleanup(self.standard.pending.close)
         self.addCleanup(self.standard.close)
@@ -1087,83 +1089,79 @@ class FullCacheTests(unittest.IsolatedAsyncioTestCase):
     async def test_committed_store_versions(self):
         """Тест-кейс: транзакционные версии. Ожидается обновление затронутых выборок и откат при конфликте."""
         # Given
-        with tempfile.TemporaryDirectory() as tmp:
-            db = AsyncDatabase(url="", path=Path(tmp) / "test.db")
-            try:
-                tables = (
-                    STATES,
-                    table_for(OzonEconomicsRevisionRecord),
-                    table_for(InboundSupplySnapshotRecord),
-                    table_for(OzonCabinetRecord),
-                    table_for(UnitEconomics1CProductSettingRecord),
-                )
-                async with db.engine.begin() as conn:
-                    for table in tables:
-                        await conn.run_sync(table.create)
-                read = OzonListRevisionReader(db, None)
-                self.service._read = read
+        tmp = self.db_resources.enter_context(tempfile.TemporaryDirectory())
+        db = AsyncDatabase(url="", path=Path(tmp) / "test.db")
+        self.db_resources.push_async_callback(db.close)
+        tables = (
+            STATES,
+            table_for(OzonEconomicsRevisionRecord),
+            table_for(InboundSupplySnapshotRecord),
+            table_for(OzonCabinetRecord),
+            table_for(UnitEconomics1CProductSettingRecord),
+        )
+        async with db.engine.begin() as conn:
+            for table in tables:
+                await conn.run_sync(table.create)
+        read = OzonListRevisionReader(db, None)
+        self.service._read = read
 
-                async def business(*args, **kwargs):
-                    goals = await OzonReportsRepository(db).targets(("a",))
-                    row = goals.get(("a", "one"))
-                    cabinet = (await OzonCabinetRepository(db).settings(("a",)))[0]
-                    self.roi = Decimal(
-                        str((row and row.target_roi_percent) or cabinet.values.goals.target_roi_percent)
-                    )
-                    return await self.report(*args, **kwargs)
+        async def business(*args, **kwargs):
+            goals = await OzonReportsRepository(db).targets(("a",))
+            row = goals.get(("a", "one"))
+            cabinet = (await OzonCabinetRepository(db).settings(("a",)))[0]
+            self.roi = Decimal(
+                str((row and row.target_roi_percent) or cabinet.values.goals.target_roi_percent)
+            )
+            return await self.report(*args, **kwargs)
 
-                self.load.side_effect = business
-                paths = ("store=b", "store=a&article=one", "period_days=14", "")
-                for q in paths:
-                    await self.get(q)
-                other_version = (await self.get(paths[0])).headers["x-ozon-report-version"]
-                # When
-                for operation, expected in (("cabinet", 61), ("set", 42), ("reset", 61)):
-                    count = self.load.await_count
-                    await asyncio.to_thread(
-                        subprocess.run,
-                        [sys.executable, "-m", "tests.web.test_ozon_full_cache", str(db.path), operation],
-                        check=True,
-                    )
-                    await self.service._refresh_reports()
-                    self.assertEqual(
-                        (await self.get(paths[0])).headers["x-ozon-report-version"], other_version
-                    )
-                    for q in paths[1:]:
-                        res = await self.get(q)
-                        if "article" in q:
-                            await wait_for_background_cache(self.service.detail_cache)
-                            res = await self.get(q)
-                        item = res.json()["product"] if "article" in q else res.json()["products"][0]
-                        self.assertEqual(float(item["economics_7d"]["roi"]), expected)
-                    self.assertEqual(self.load.await_count, count + 3)
-                # Then
-                rev = await read()
-                bad = OzonTargetSave(
-                    store_slug="a",
-                    change=OzonTargetChange(article="one", revision="obsolete", target_roi_percent=20),
-                    user_id=1,
-                    user_name="local",
-                    saved_at=datetime.now(UTC),
-                )
-                with self.assertRaises(OzonTargetConflict):
-                    await OzonReportsRepository(db).save_target(bad)
-                saved = (await OzonReportsRepository(db).targets(("a",)))[("a", "one")]
-                changed = bad.model_copy(
-                    update={"change": bad.change.model_copy(update={"revision": saved.revision})}
-                )
-                with (
-                    patch(
-                        "app.infrastructure.ozon_reports_repository.advance_store_revision",
-                        side_effect=RuntimeError,
-                    ),
-                    self.assertRaises(RuntimeError),
-                ):
-                    await OzonReportsRepository(db).save_target(changed)
-                self.assertEqual((await OzonReportsRepository(db).targets(("a",)))[("a", "one")], saved)
-                self.assertEqual(await read(), rev)
-            finally:
-                await db.close()
+        self.load.side_effect = business
+        paths = ("store=b", "store=a&article=one", "period_days=14", "")
+        for q in paths:
+            await self.get(q)
+        other_version = (await self.get(paths[0])).headers["x-ozon-report-version"]
+        # When
+        for operation, expected in (("cabinet", 61), ("set", 42), ("reset", 61)):
+            count = self.load.await_count
+            await asyncio.to_thread(
+                subprocess.run,
+                [sys.executable, "-m", "tests.web.test_ozon_full_cache", str(db.path), operation],
+                check=True,
+            )
+            await self.service._refresh_reports()
+            self.assertEqual((await self.get(paths[0])).headers["x-ozon-report-version"], other_version)
+            for q in paths[1:]:
+                res = await self.get(q)
+                if "article" in q:
+                    await wait_for_background_cache(self.service.detail_cache)
+                    res = await self.get(q)
+                item = res.json()["product"] if "article" in q else res.json()["products"][0]
+                self.assertEqual(float(item["economics_7d"]["roi"]), expected)
+            self.assertEqual(self.load.await_count, count + 3)
+        # Then
+        rev = await read()
+        bad = OzonTargetSave(
+            store_slug="a",
+            change=OzonTargetChange(article="one", revision="obsolete", target_roi_percent=20),
+            user_id=1,
+            user_name="local",
+            saved_at=datetime.now(UTC),
+        )
+        with self.assertRaises(OzonTargetConflict):
+            await OzonReportsRepository(db).save_target(bad)
+        saved = (await OzonReportsRepository(db).targets(("a",)))[("a", "one")]
+        changed = bad.model_copy(
+            update={"change": bad.change.model_copy(update={"revision": saved.revision})}
+        )
+        with (
+            patch(
+                "app.infrastructure.ozon_reports_repository.advance_store_revision",
+                side_effect=RuntimeError,
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            await OzonReportsRepository(db).save_target(changed)
+        self.assertEqual((await OzonReportsRepository(db).targets(("a",)))[("a", "one")], saved)
+        self.assertEqual(await read(), rev)
 
     # Тест-кейс: общий слот при фоновом обновлении, HIT карточки и аналогичный MISS.
     async def test_background_refresh_and_lightweight(self):
