@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { MouseEvent } from 'react'
+import { Photo } from '../ozon/ui'
 import type { Period } from './api'
 import { columnGroups, metricGroups } from './columns'
 import { format, totals } from './products'
@@ -57,7 +58,7 @@ function ProductRow({ product, selected, onOpen }: {
   return <tr className={selected ? 'is-selected' : undefined}>
     <td>
       <div className="ue1c-product">
-        <span className="ue1c-product-thumb" aria-hidden="true">{product.image ? <img src={product.image} alt="" loading="lazy" /> : product.title[0]}</span>
+        <Photo className="ue1c-product-thumb" src={product.image} name={product.title} />
         <div>
           <button className="ue1c-product-name" type="button" title={product.title}
             data-product-key={product.key} onClick={open}>{product.title}</button>

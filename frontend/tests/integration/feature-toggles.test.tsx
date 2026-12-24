@@ -498,7 +498,7 @@ describe('Управление фичами в React', () => {
     await login(user, 'b')
 
     // Then
-    expect(await screen.findByText('Пользователь B')).toBeTruthy()
+    expect((await screen.findByRole('link', { name: 'Открыть профиль пользователя' })).title).toBe('Пользователь B')
     await waitFor(() => expect(network.personalReads()).toBeGreaterThan(readsBeforeLogin))
     expect(probe.textContent).toBe('выключена')
   })

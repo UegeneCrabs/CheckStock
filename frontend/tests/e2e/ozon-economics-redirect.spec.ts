@@ -98,7 +98,7 @@ test('после входа в React восстанавливает адрес �
 })
 
 // allureid: afcaea95-2f60-40d0-8619-9d3ad5e39eb7
-test('шапка React открывает FastAPI напрямую при любом назначении', async ({ browser, baseURL, page }) => {
+test('шапка React открывает юнит-экономику Ozon по персональному флагу', async ({ browser, baseURL, page }) => {
   // Given
   const ui = baseURL!
   const admin = await browser.newPage({ baseURL })
@@ -119,12 +119,15 @@ test('шапка React открывает FastAPI напрямую при люб
 
       // Then
       const target = ozon + '?ui=legacy'
-      await expectLegacyOzon(tab, target)
-      expect(documents).toEqual([legacy + target])
+      const expectDestination = () => account === 'a'
+        ? expectReactOzon(tab, ui + ozon)
+        : expectLegacyOzon(tab, target)
+      await expectDestination()
+      expect(documents).toEqual(account === 'a' ? [] : [legacy + target])
       await tab.goBack()
       await expect(tab).toHaveURL(ui + stock)
       await tab.goForward()
-      await expectLegacyOzon(tab, target)
+      await expectDestination()
     }
   } finally {
     await admin.close()
