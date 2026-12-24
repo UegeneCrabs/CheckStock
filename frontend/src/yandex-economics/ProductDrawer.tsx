@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import { Photo } from '../ozon/ui'
+import { Photo } from '../unit-economics/ui'
 import { ApiError, calculationPath, useYandexResource, valueLabels } from './api'
 import type { AddressedCalculation, Calculations, Period, Prices } from './api'
 import { format, numeric } from './products'

@@ -1,0 +1,111 @@
+select:where(.economics-toolbar-filter) {
+    max-width: 224px;
+    text-overflow: ellipsis;
+}
+
+.content--unit-1c .ue1c-page.has-totals .ue1c-toolbar.economics-toolbar {
+    --toolbar-height: 22px;
+    display: flex;
+    flex-wrap: wrap;
+    position: relative;
+    align-items: center;
+    gap: 3px;
+    z-index: 31;
+    container: economics-toolbar / inline-size;
+
+    & :is(input[type="search"], .ue1c-ghost-button, .ue1c-select, .cs-trigger, .report-date input[type="text"], .ue1c-period-apply, .ue1c-segments) {
+        box-sizing: border-box;
+        min-height: 0;
+        height: var(--toolbar-height);
+        border-radius: 6px;
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 500;
+    }
+    & :focus-visible { outline: 2px solid #5874ce; outline-offset: 1px; }
+    & > .ue1c-column-settings { position: static; margin-left: auto; }
+    & .ue1c-column-settings .ue1c-ghost-button { padding: 0; }
+    & .ue1c-search-field { flex: 1 1 110px; }
+    & .ue1c-search-field > span { display: flex; left: 6px; }
+    & .ue1c-search-field svg { width: 13px; height: 13px; }
+    & .ue1c-search-field input { padding-inline: 22px 4px; text-overflow: ellipsis; }
+    & > select { width: clamp(110px, 13%, 152px); min-width: 0; padding-inline: 5px 0; }
+    & > .economics-toolbar-filter:where(select) { width: clamp(115px, 14%, 202px); }
+    & .ue1c-segments { padding: 1px; }
+    & .ue1c-segment { flex: 1 0 auto; padding: 0 6px; font: inherit; border-radius: 4px; }
+    & .ue1c-period-select { flex: 0 0 128px; }
+    & .ue1c-period-select > span, & .ue1c-period-range label > span:first-child {
+        top: 50%;
+        left: 6px;
+        font-size: 10px;
+        transform: translateY(-50%);
+    }
+    & .ue1c-period-select .cs-wrap { margin: 0; }
+    & .ue1c-period-select .cs-trigger { padding: 0 4px 0 44px; gap: 2px; white-space: nowrap; }
+    & .ue1c-period-select .cs-panel { min-width: max-content; }
+    & .ue1c-period-select .cs-option.active { outline: 2px solid #5874ce; outline-offset: -2px; }
+    & .ue1c-period-range {
+        flex: 0 0 304px;
+        gap: 2px;
+        grid-template-columns: minmax(0, 1fr) 8px minmax(0, 1fr) max-content;
+    }
+    & .ue1c-period-separator { display: block; }
+    & .report-date input[type="text"] { padding: 0 21px; font-size: 11px; }
+    & .report-date button[type="button"] { width: 18px; }
+    & .ue1c-period-apply.btn-primary {
+        border-color: transparent;
+        background: var(--blue);
+        color: #fff;
+        padding: 0 6px;
+        box-shadow: none;
+    }
+    & .ue1c-period-apply.btn-primary:hover:not(:disabled) { background: #234fe8; }
+    & .ue1c-period-apply.btn-primary:disabled {
+        border-color: var(--ue-line-strong);
+        background: var(--ue-surface);
+        color: var(--ue-muted);
+        cursor: default;
+    }
+    & .period-error { order: 1; flex-basis: 100%; color: #a63833; }
+
+    @container economics-toolbar (max-width: 900px) {
+        & .ue1c-period-select { flex-basis: 88px; }
+        & .ue1c-period-select > span, & .ue1c-period-range label > span:first-child {
+            top: 1px; left: 5px; transform: none; font-size: 8px; line-height: 1;
+        }
+        & .ue1c-period-select .cs-trigger { padding: 6px 4px 0; font-size: 11px; }
+        & .ue1c-period-range { flex-basis: 268px; }
+        & .report-date input[type="text"] { padding: 7px 20px 0 4px; }
+    }
+
+    @media (max-width: 760px) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(54px, 24%) var(--toolbar-height);
+        grid-template-areas:
+            "search store store"
+            "filter period period"
+            "range range columns";
+        @media (min-width: 600px) {
+            grid-template-columns: minmax(0, 1fr) 88px clamp(248px, 42%, 304px) var(--toolbar-height);
+            grid-template-areas:
+                "search search store store"
+                "filter period range columns";
+        }
+        & .ue1c-search-field { grid-area: search; }
+        & > .ue1c-select { width: 100%; max-width: none; padding-inline: 8px 4px; }
+        & > .economics-toolbar-store { grid-area: store; }
+        & > .economics-toolbar-filter { grid-area: filter; min-width: 0; }
+        & .ue1c-segment { padding-inline: 4px; }
+        & .ue1c-period-select { grid-area: period; }
+        & .ue1c-period-range {
+            grid-area: range;
+            grid-template-columns: repeat(2, minmax(0, 1fr)) max-content;
+        }
+        & .ue1c-period-separator { display: none; }
+        & .report-date input[type="text"] { display: block; }
+        & .ue1c-period-apply { grid-column: auto; }
+        & > .ue1c-column-settings { grid-area: columns; }
+        & .period-error { grid-column: 1 / -1; }
+        & .ue1c-column-panel { right: 0; }
+    }
+}

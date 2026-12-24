@@ -790,11 +790,16 @@
         return text + ' Всего ' + nullable(stock.orders_21d, integer, ' шт.') +
             ' В среднем ' + nullable(stock.average_daily_orders, decimal, ' шт. в день.');
     }
+    function stockStatusCategory(label) {
+        var status = String(label ?? '').trim().toLowerCase();
+        if (status === 'good' || status === 'normal') return 'normal';
+        if (status === 'low' || status === 'мало' || /^short\d*$/.test(status)) return 'low';
+        return status === 'over' ? 'over' : 'unknown';
+    }
     function renderProduct(product) {
         var tag = tagData(product);
         var rowClasses = [];
         if (state.selected === product.id) rowClasses.push('is-selected');
-        var status = tag.status ? String(tag.status).toLowerCase() : 'unknown';
         var drr = finite(product.advertising.drr, null);
         var drrClass = drr !== null && drr >= 18 ? ' is-high' : drr !== null && drr >= 12 ? ' is-medium' : '';
         var advertisingTitle =
@@ -967,8 +972,8 @@
         cells.tag = window.CheckStockUI.render('economics/shared/dashboard/render-product-9', {
             goal_week: nullText(tag.goal_week),
             goal_day: nullText(tag.goal_day),
-            status: status,
-            status_2: nullText(tag.status),
+            status: stockStatusCategory(tag.status),
+            status_2: nullText(tag.status === '' ? null : tag.status),
             ends: nullText(tag.ends),
             code: nullText(tag.code),
             fact: nullText(tag.fact),

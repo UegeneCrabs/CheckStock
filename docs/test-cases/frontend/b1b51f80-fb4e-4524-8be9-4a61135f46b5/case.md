@@ -1,6 +1,6 @@
 ---
 allureid: b1b51f80-fb4e-4524-8be9-4a61135f46b5
-task: codex/yandex-unit-economics-api-v2
+task: codex/unit-economics-toolbar
 type: automated
 ---
 
@@ -9,6 +9,8 @@ type: automated
 [План v2 и критерии](../../../tasks/codex/yandex-unit-economics-api-v2/plan.md#критерии-приёмки) · [Краткие сценарии v2](../../../tasks/codex/yandex-unit-economics-api-v2/test-cases.md)
 
 [Автотест Vitest](../../../../frontend/tests/integration/yandex-economics-v2.test.tsx).
+
+[План панели](../../../tasks/codex/unit-economics-toolbar/plan.md) · [Сценарии панели](../../../tasks/codex/unit-economics-toolbar/test-cases.md) · К3, К6
 
 ## Предусловия
 
@@ -25,3 +27,5 @@ type: automated
 ## Ожидаемый результат
 
 Таблица и открытая карточка используют 30 дней. В карточке только новая история и параметры выбранного расчёта. Старый ответ не возвращает 71 ₽. Каталог и склад не перечитываются.
+
+Сверить period_days=30 в обоих GET calculations и store, article строки A в адресном запросе. Даты на панели соответствуют применённому ответу.

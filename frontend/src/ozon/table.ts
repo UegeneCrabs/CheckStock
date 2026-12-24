@@ -1,12 +1,7 @@
+import type { Cell } from '../unit-economics/format'
 import type { Amount, Coverage, Metrics, Product } from './api'
 import { coverageText, format, reason } from './format'
 
-export interface Cell {
-  value: Amount | null
-  partial?: boolean
-  title?: string
-  prefix?: string
-}
 export interface Column {
   id: number
   label: string
@@ -38,18 +33,18 @@ const tagColumn = (id: number, label: string, width: number, field: string): Col
   ({id, label, width, read: (p) => ({value: p.tag_data[field] ?? null})})
 
 export const groups: {key: string; label: string; columns: Column[]}[] = [
-  {key: 'product', label: 'Товар', columns: [{id: 0, label: 'Товар', width: 300}]},
+  {key: 'product', label: 'Товар', columns: [{id: 0, label: 'Товар', width: 194}]},
   {key: 'newness', label: 'Новинка', columns: [
-    {id: 23, label: 'Новинка', width: 90, read: (p) => ({
+    {id: 23, label: 'Новинка', width: 78, read: (p) => ({
       value: p.is_new == null ? null : p.is_new ? 'Новинка' : 'Обычный',
       title: p.sales_days == null ? 'Возраст продаж неизвестен' : 'Дней продаж — ' + p.sales_days,
     })},
   ]},
-  {key: 'comments', label: 'Комментарии', columns: [{id: 1, label: 'Комментарии', width: 220}]},
+  {key: 'comments', label: 'Комментарии', columns: [{id: 1, label: 'Комментарии', width: 118}]},
   {key: 'actual', label: 'Экономика', columns: [
-    {id: 4, label: 'ТО, ₽', width: 105, read: (p) => covered(p.economics_7d.turnover, p.economics_7d.turnover_coverage)},
-    {id: 5, label: 'Маржа, ₽', width: 105, read: (p) => covered(p.economics_7d.margin, p.economics_7d.margin_coverage, periodNotes(p))},
-    {id: 6, label: 'ROI, %', width: 85, suffix: '%', read: (p) => covered(p.economics_7d.roi, p.economics_7d.roi_coverage, periodNotes(p))},
+    {id: 4, label: 'ТО, ₽', width: 102, read: (p) => covered(p.economics_7d.turnover, p.economics_7d.turnover_coverage)},
+    {id: 5, label: 'Маржа, ₽', width: 86, read: (p) => covered(p.economics_7d.margin, p.economics_7d.margin_coverage, periodNotes(p))},
+    {id: 6, label: 'ROI, %', width: 68, suffix: '%', read: (p) => covered(p.economics_7d.roi, p.economics_7d.roi_coverage, periodNotes(p))},
   ]},
   {key: 'tag', label: 'Тег', columns: [
     tagColumn(11, 'Цель неделя', 66, 'goal_week'), tagColumn(12, 'Цель день', 58, 'goal_day'),
@@ -104,21 +99,39 @@ export function matchingRows(rows: Row[], query: string, store: string, status: 
   })
 }
 
-export function tableRows(rows: Row[], filters: Record<number, string>, comments: ReadonlySet<string> | null, sort: number, direction: number) {
-  return rows.filter((row) => (!comments || comments.has(row.comment)) && Object.entries(filters).every(([key, value]) =>
-    String(sortValue(row, Number(key)) ?? '').toLocaleLowerCase('ru').includes(value.toLocaleLowerCase('ru')))).sort((left, right) => {
-    const a = sortValue(left, sort)
-    const b = sortValue(right, sort)
-    if (a == null || b == null) return Number(a == null) - Number(b == null)
-    const order = typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), 'ru', {numeric: true})
-    return direction * order
-  })
+export type Filters = Record<string, ReadonlySet<string> | null>
+
+function columnValue(row: Row, id: number) {
+  if (id === 0) return row.product.name
+  if (id === 1) return row.comment
+  return String((row.metrics && columns.find(column => column.id === id)?.read?.(row.metrics).value) ?? '')
 }
 
-function sortValue(row: Row, sort: number) {
-  if (sort === 0) return row.product.name
-  if (sort === 1) return row.comment
-  return row.metrics ? columns.find((column) => column.id === sort)?.read?.(row.metrics).value : null
+function filteredRows(rows: Row[], filters: Filters, except?: number) {
+  const active = Object.entries(filters).flatMap(([key, selection]) =>
+    selection && Number(key) !== except ? [{id: Number(key), selection}] : [])
+  return rows.filter(row => active.every(({id, selection}) => selection.has(columnValue(row, id))))
+}
+
+const collator = new Intl.Collator('ru', {numeric: true})
+
+function compareValues(a: string, b: string, id: number, direction: number) {
+  if (!a || !b) return Number(!a) - Number(!b)
+  const numeric = ![0, 1, 13, 14, 15, 23].includes(id)
+  const order = numeric && Number.isFinite(Number(a)) && Number.isFinite(Number(b))
+    ? Number(a) - Number(b) : collator.compare(a, b)
+  return direction * order
+}
+
+export function filterValues(rows: Row[], filters: Filters, id: number) {
+  const values = filteredRows(rows, filters, id).map(row => columnValue(row, id))
+  return [...new Set(values)].sort((a, b) => compareValues(a, b, id, 1))
+}
+
+export function tableRows(rows: Row[], filters: Filters, sort: number, direction: number) {
+  const result = filteredRows(rows, filters)
+  if (sort < 0) return result
+  return result.sort((a, b) => compareValues(columnValue(a, sort), columnValue(b, sort), sort, direction))
 }
 
 export function totals(rows: Row[]) {

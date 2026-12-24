@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { Browser, Locator, Page, Response } from '@playwright/test'
-import { assignToggle, legacy, login, personalApi, saveAssignments, startSession, stock, yandexFlag } from './redirect-fixtures'
+import { assignToggle, choosePeriod, legacy, login, personalApi, saveAssignments, startSession, stock, yandexFlag } from './redirect-fixtures'
 
 const economics = '/sales/unit-economics-1c/yandex-market'
 const api = '/static/checkstock-ui/api/v2' + economics
@@ -183,7 +183,7 @@ test('прямой переход FastAPI сохраняет период, query
   await page.reload()
   await expectReact(page, ui + target)
   expect(await page.getByRole('table').getByRole('row').allTextContents()).toEqual(rows)
-  await expect(page.getByRole('combobox', { name: 'Период экономики' })).toHaveValue('custom')
+  await expect(page.getByRole('combobox', { name: 'Период экономики' })).toHaveText('Свои даты')
   await expectCustomPeriod(page)
   await expect(page.getByRole('columnheader', { name: 'Экономика 2026-10-01 — 2026-10-03' })).toBeVisible()
 })
@@ -230,7 +230,7 @@ test('таблица и карточка ЯМ используют прокси�
   await page.goto(target)
   await expectReact(page, target)
   const table = page.getByRole('table')
-  await page.getByRole('combobox', { name: 'Период экономики' }).selectOption('30')
+  await choosePeriod(page, '30')
   await expect(page.getByRole('columnheader', { name: 'Экономика за 30 дней' })).toBeVisible()
   await expect(table.getByRole('textbox', { name: /комментарий/i }).first()).toBeDisabled()
   await table.getByRole('button', { name: item }).click()

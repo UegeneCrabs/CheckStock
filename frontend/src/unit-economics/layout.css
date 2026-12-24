@@ -1,0 +1,36 @@
+.content:has(> .content--unit-1c) {
+    width: 100%;
+    max-width: none;
+    padding: 0;
+}
+
+.app-shell > .workspace:has(.content--unit-1c) {
+    box-sizing: border-box;
+    height: 100dvh;
+    min-height: 100dvh;
+}
+
+.content > .content--unit-1c {
+    box-sizing: border-box;
+    height: calc(100dvh - var(--app-header-height));
+}
+
+@media (max-width: 1050px) {
+    .content--unit-1c .ue1c-page.has-detail {
+        padding-right: 0;
+        overflow: auto;
+        & .ue1c-overlay { display: none; }
+        & .economics-toolbar { order: -2; }
+        & .ue1c-drawer {
+            order: -1;
+            position: relative;
+            inset: auto;
+            z-index: auto;
+            flex: 0 0 min(48dvh, 500px);
+            width: 100%;
+            max-width: 100%;
+            margin: 0;
+        }
+        & .ue1c-table-card { flex: 1 0 220px; }
+    }
+}

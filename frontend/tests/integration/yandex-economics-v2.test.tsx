@@ -1,3 +1,4 @@
+import { checkRange, choosePeriod } from '../fixtures/period'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -13,7 +14,6 @@ afterEach(() => {
 })
 
 const address = () => screen.getByLabelText('Текущий адрес').textContent
-const choosePeriod = (value: string) => fireEvent.change(screen.getByRole('combobox', { name: 'Период экономики' }), { target: { value } })
 const card = () => within(screen.getByRole('complementary', { name: /Маяк|Фонарь/ }))
 const addressed = (url: URL) => url.pathname === calculationPath && url.searchParams.has('article')
 const apiFailure = (status: number) => Response.json({ ok: false, error: 'Ошибка расчёта' }, { status })
@@ -413,24 +413,42 @@ it('восстанавливает выбранный период в истор
 it('применяет обе собственные даты после подтверждения и удаляет их при выборе пресета', async () => {
   // Given
   const requests = network()
-  open()
+  const initial = page + '?period_days=14&tag=a%2Bb&tag=#details'
+  open(initial)
   await screen.findByText(aName)
+  const start = screen.getByRole('textbox', { name: 'Начало периода' })
+  const end = screen.getByRole('textbox', { name: 'Конец периода' })
+  const apply = screen.getByRole('button', { name: 'Применить' })
+  expect(end).toHaveProperty('value', '03.10.2026')
 
   // When
   choosePeriod('custom')
-  fireEvent.change(screen.getByLabelText('Начало периода'), { target: { value: '01.10.2026' } })
-  expect(screen.getByRole('button', { name: 'Применить' })).toHaveProperty('disabled', true)
-  fireEvent.change(screen.getByLabelText('Конец периода'), { target: { value: '03.10.2026' } })
+  fireEvent.change(end, { target: { value: '' } })
+  fireEvent.change(start, { target: { value: '01.10.2026' } })
+  expect(apply).toHaveProperty('disabled', true)
+  fireEvent.change(end, { target: { value: '03.10.2026' } })
 
   // Then
-  expect(address()).toBe(page)
-  expect(requests.mock.calls.filter(([path]) => path.startsWith(calculationPath))).toHaveLength(1)
-  fireEvent.click(screen.getByRole('button', { name: 'Применить' }))
+  expect(address()).toBe(initial)
+  const calls = () => requests.mock.calls.filter(([path]) => path.startsWith(calculationPath))
+  expect(calls()).toHaveLength(1)
+  fireEvent.click(apply)
+  const custom = page + '?tag=a%2Bb&tag=&date_from=2026-10-01&date_to=2026-10-03#details'
   await screen.findByRole('columnheader', { name: 'Экономика 2026-10-01 — 2026-10-03' })
-  expect(address()).toBe(page + '?date_from=2026-10-01&date_to=2026-10-03')
-  choosePeriod('14')
-  await screen.findByRole('columnheader', { name: 'Экономика за 14 дней' })
-  expect(address()).toBe(page + '?period_days=14')
+  expect(address()).toBe(custom)
+  expect(calls().at(-1)?.[0]).toBe(calculationPath + '?date_from=2026-10-01&date_to=2026-10-03')
+  choosePeriod('30')
+  await screen.findByRole('columnheader', { name: 'Экономика за 30 дней' })
+  const preset = page + '?tag=a%2Bb&tag=&period_days=30#details'
+  expect(address()).toBe(preset)
+  fireEvent.click(screen.getByRole('button', { name: 'Назад' }))
+  await screen.findByRole('columnheader', { name: 'Экономика 2026-10-01 — 2026-10-03' })
+  expect(address()).toBe(custom)
+  expect(screen.getByLabelText('Начало периода')).toHaveProperty('value', '01.10.2026')
+  fireEvent.click(screen.getByRole('button', { name: 'Вперёд' }))
+  await screen.findByRole('columnheader', { name: 'Экономика за 30 дней' })
+  expect(address()).toBe(preset)
+  expect(screen.getByLabelText('Конец периода')).toHaveProperty('value', '03.10.2026')
 })
 
 // allureid: 8fc37461-c9b9-4d69-b98c-494b3828c0c5
@@ -607,4 +625,57 @@ it('отменяет адресное чтение при уходе со стр
   expect(screen.queryByRole('complementary')).toBeNull()
   expect(screen.queryByRole('alert')).toBeNull()
   expect(requests.mock.calls.find(([path]) => path.includes('&article='))?.[1]?.signal?.aborted).toBe(true)
+})
+
+function delayedPeriod() {
+  const delayed = pending()
+  const calls = network(url => url.pathname === calculationPath ? delayed.response : undefined)
+  open()
+  const queries = () => calls.mock.calls.filter(([path]) => path.startsWith(calculationPath)).map(([path]) => path.split('?')[1])
+  async function ready() {
+    await delayed.finish(Response.json({ ok: true, calculations: [calculations[0]], period_days: 7, period_mode: 'preset',
+      period_from: '2026-12-11', period_to: '2026-12-17', last_complete_day: '2026-12-17' }))
+    await screen.findByDisplayValue('17.12.2026')
+  }
+  return { queries, ready }
+}
+
+// allureid: 5f5e25a9-292e-4148-8823-7c3c3fc18d51
+it('заполняет видимые даты семи дней из первого ответа', async () => {
+  // Given
+  const { queries, ready } = delayedPeriod()
+  const start = await screen.findByRole('textbox', { name: 'Начало периода' })
+  const end = screen.getByRole('textbox', { name: 'Конец периода' })
+  expect(start).toHaveProperty('value', '')
+  expect(end).toHaveProperty('value', '')
+  expect(screen.getByRole('combobox', { name: 'Период экономики' }).textContent).toBe('7 дней')
+
+  // When
+  await ready()
+
+  // Then
+  expect(start).toHaveProperty('value', '11.12.2026')
+  expect(end).toHaveProperty('value', '17.12.2026')
+  expect(queries()).toEqual(['period_days=7'])
+})
+
+it.each([
+  // allureid: 62c538e4-52cf-42e4-8086-bbe47494e0bb
+  ['', '17.12.2026', 'начал'],
+  // allureid: f1875c46-c2b5-49b9-83f3-8c6d42112d04
+  ['09.12.2026', '', 'конец'],
+  // allureid: a484c675-f04a-4323-9fc5-416b25cf78b4
+  ['29.02.2025', '01.03.2025', 'дат'],
+  // allureid: 4a77fe67-d2ed-443a-9e62-d8facd250b58
+  ['16.12.2026', '15.12.2026', 'позже'],
+  // allureid: 17db1545-c203-4a5a-bab5-10cf032f58a6
+  ['31.12.2023', '31.12.2024', '366'],
+  // allureid: c8305102-5f9b-4d0f-8ebb-61bdf042c367
+  ['09.12.2026', '18.12.2026', '17.12.2026'],
+  // allureid: 8cc83772-f4d9-4357-a434-f00ddaf2e526
+  ['01.01.2024', '31.12.2024', ''],
+  // allureid: 6e314d1a-d1d9-41dd-8f21-799c8affc3a7
+  ['17.12.2026', '17.12.2026', ''],
+])('проверяет диапазон %s — %s перед отправкой', async (from, to, error) => {
+  await checkRange(delayedPeriod(), from, to, error)
 })

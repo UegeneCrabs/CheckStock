@@ -12,7 +12,7 @@ const original = Object.getOwnPropertyDescriptors(HTMLDialogElement.prototype)
 
 beforeEach(() => {
   vi.stubGlobal('matchMedia', () => ({matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
-  HTMLDialogElement.prototype.showModal = function () {this.open = true}
+  HTMLDialogElement.prototype.show = HTMLDialogElement.prototype.showModal = function () {this.open = true}
   HTMLDialogElement.prototype.close = function () {this.open = false}
   localStorage.setItem(preferences, JSON.stringify({
     days: 14, bars: ['orders_count'], series: ['margin_percent', 'margin'], priceSeriesVersion: 1,
@@ -22,7 +22,7 @@ afterEach(() => {
   cleanup()
   resetOzon()
   localStorage.removeItem(preferences)
-  for (const key of ['showModal', 'close'] as const) {
+  for (const key of ['show', 'showModal', 'close'] as const) {
     if (original[key]) Object.defineProperty(HTMLDialogElement.prototype, key, original[key])
     else Reflect.deleteProperty(HTMLDialogElement.prototype, key)
   }

@@ -417,12 +417,12 @@ function setupDrawer() {
   vi.stubGlobal('OzonHistoryBars', {defaultHeight: 200, layout: () => ({axis: null})})
   const original = Object.getOwnPropertyDescriptors(HTMLDialogElement.prototype)
   onTestFinished(() => {
-    for (const key of ['showModal', 'close'] as const) {
+    for (const key of ['show', 'showModal', 'close'] as const) {
       if (original[key]) Object.defineProperty(HTMLDialogElement.prototype, key, original[key])
       else Reflect.deleteProperty(HTMLDialogElement.prototype, key)
     }
   })
-  HTMLDialogElement.prototype.showModal = function () {this.open = true}
+  HTMLDialogElement.prototype.show = HTMLDialogElement.prototype.showModal = function () {this.open = true}
   HTMLDialogElement.prototype.close = function () {this.open = false}
 }
 

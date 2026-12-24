@@ -1,0 +1,222 @@
+.economics-table {
+    --ue-stock-status-neutral-color: #43516a;
+    --ue-stock-status-neutral-background: #e2e8f0;
+
+    & .ue1c-redesign-table > tbody > tr > td,
+    & .ue1c-redesign-table > thead > .ue1c-totals-row > th {
+        text-align: left !important;
+    }
+}
+
+.ue1c-page .economics-table.ue1c-table-card .ue1c-redesign-table {
+    min-width: 0;
+    & th {
+        padding-inline: var(--economics-gap);
+        overflow-wrap: anywhere;
+        letter-spacing: .02em;
+    }
+    & .ue1c-group-row th { height: 1.3em; }
+    & .ue1c-header-group {
+        overflow-wrap: normal;
+        text-wrap: balance;
+    }
+    & .ue1c-group-row th[rowspan], & .ue1c-subhead-row th {
+        height: 2.5em;
+        padding: 0 1px;
+        letter-spacing: 0;
+        text-transform: none;
+    }
+    & th .tf-th-inner {
+        height: auto;
+        flex-flow: row wrap;
+        align-content: center;
+        gap: 0 2px;
+    }
+    & th .tf-th-label, & .economics-column-help {
+        width: fit-content;
+        min-width: 0;
+        text-wrap: balance;
+        overflow-wrap: normal;
+    }
+    & .economics-column-actions {
+        display: inline-flex;
+        flex: none;
+        align-items: center;
+    }
+    & .economics-column-actions .column-icon {
+        width: .95em;
+        height: .95em;
+    }
+    & .economics-column-help, & .economics-column-sort, & th .tf-btn {
+        background: transparent;
+        color: inherit;
+        border: 0;
+        padding: 0;
+        font: inherit;
+        cursor: pointer;
+        box-shadow: none;
+    }
+    & .economics-column-help {
+        text-decoration: underline dashed;
+        text-underline-offset: 2px;
+    }
+    & .economics-column-sort, & th .tf-btn {
+        display: inline-grid;
+        place-items: center;
+        width: max(18px, 1em);
+        height: max(16px, 1em);
+        border-radius: 5px;
+        color: var(--ue-muted);
+    }
+    & .economics-column-sort::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+    }
+    & .economics-column-help, & th .tf-btn { position: relative; z-index: 1; }
+    & th[aria-sort]:not([aria-sort="none"]) {
+        background: #e9efff;
+        color: #2048c8;
+        box-shadow: inset 0 -2px #244ed9;
+    }
+    & th[aria-sort]:is(:hover, :focus-within):has(.economics-column-sort:enabled) {
+        background: #dfe9ff;
+        color: #163daf;
+    }
+    & th[aria-sort]:has(.economics-column-sort:active) { background: #cbdcff; }
+    & .economics-column-help:hover, & th .tf-btn:hover, & th .tf-btn--menu-open {
+        background: #244ed91a;
+        color: #163daf;
+    }
+    & th[aria-sort]:not([aria-sort="none"]) .economics-column-sort, & .economics-column-sort:hover { color: inherit; }
+    & th .tf-btn.tf-btn--active {
+        background: #244ed9;
+        color: white;
+    }
+    & th button:focus-visible { outline: 2px solid #244ed9; outline-offset: -1px; }
+    & .economics-column-explanation {
+        width: min(320px, 85vw);
+        padding: 16px;
+        border: 1px solid var(--ue-line-strong);
+        border-radius: 10px;
+        background: var(--ue-surface);
+        color: var(--ue-text);
+        box-shadow: 0 8px 36px #172a5040;
+        white-space: normal;
+        text-align: left;
+        font: 400 14px/1.5 system-ui;
+    }
+    & .ue1c-totals-row th {
+        background: #f3f4f6;
+        height: 1.3em;
+    }
+    & th[data-column-group='product'] { font-size: var(--ue-table-heading-size); }
+    & .ue1c-group-row th[data-column-group='product'] { line-height: 1.06; }
+    & .ue1c-totals-row th[data-column-group='product'] { line-height: 1.1; }
+    & tbody {
+        --economics-caption: calc(10 * var(--economics-cell-unit));
+        --economics-input: calc(12 * var(--economics-cell-unit));
+    }
+    & tbody tr { background: white; }
+    & tbody tr:nth-child(even) { background: #f3f4f6; }
+    & tbody tr:hover { background: #e9eef6; }
+    & tbody tr.is-selected { background: var(--ue-accent-soft); }
+    &.data-table tbody tr td,
+    &.data-table tbody tr:is(:hover, .is-selected) td { background: inherit; }
+    & td {
+        height: auto;
+        padding: 1px var(--economics-gap);
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+    & td:first-child { font-size: calc(11 * var(--economics-cell-unit)); }
+    & :is(td.ue1c-num, .ue1c-totals-row th) strong { text-wrap: balance; }
+    & .metric-badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        vertical-align: middle;
+        box-sizing: border-box;
+        max-width: 100%;
+        border-radius: 5px;
+        padding-inline: 3px;
+        min-width: calc(19.8 * var(--economics-cell-unit));
+        min-height: calc(19.8 * var(--economics-cell-unit));
+    }
+    & .metric-badge:not(.ue1c-tag-status) {
+        background: #e2e8f0;
+        color: #43516a;
+    }
+    & .metric-badge.ue1c-code-pill { color: #244ed9; background: #dfe7ff; }
+    & .metric-badge.is-new { color: #146747; background: #d9f4e7; }
+    & td:not(:first-child), & .ue1c-totals-row th { padding-left: 3px; }
+    & td:is(.ue1c-newness, .ue1c-col-tag, .ue1c-num), & .ue1c-totals-row th { padding-right: 1px; }
+    & .economics-column-resize {
+        position: absolute;
+        inset: 0 0 0 auto;
+        z-index: 2;
+        width: 10px;
+        padding: 0;
+        border: 0;
+        background: linear-gradient(var(--ue-muted) 0 0) center / 2px 50% no-repeat;
+        cursor: col-resize;
+        touch-action: none;
+    }
+    & .economics-column-resize:is(:hover, :focus-visible, :active) { background-color: #244ed924; }
+    & .ue1c-product {
+        grid-template-columns: auto minmax(0, 1fr);
+        align-items: start;
+        gap: 5px;
+        cursor: pointer;
+    }
+    & .ue1c-product:hover:not(:has(.ue1c-copy-value:hover)) .ue1c-product-name {
+        color: var(--ue-accent);
+        text-decoration: underline;
+        text-underline-offset: 3px;
+    }
+    & .ue1c-product > div { min-width: 0; }
+    & .ue1c-product-thumb { width: calc(48px * var(--economics-table-scale)); height: calc(46 * var(--economics-cell-unit)); }
+    & .ue1c-product-thumb:has(img) { background: transparent; border: 0; border-radius: 0; }
+    & .ue1c-product-thumb img { object-fit: contain; }
+    & .ue1c-product-name { font-size: var(--economics-input); line-height: 1.1; }
+    & .ue1c-product-meta { display: flex; margin-top: 0; gap: 0 3px; line-height: 1.05; }
+    & :is(.ue1c-product-id, .economics-missing-barcode) { flex-basis: 100%; }
+    & :is(.ue1c-product-id, .ue1c-product-id .ue1c-copy-value) {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+        min-width: 0;
+        text-align: left;
+        line-height: inherit;
+    }
+    & .ue1c-product-id .ue1c-copy-value strong { min-width: 0; }
+    & .ue1c-copy-value svg { flex: none; }
+    & .ue1c-copy-value:is(:hover, :focus-visible) :is(strong, svg) { color: var(--ue-accent); }
+    & :is(.ue1c-product-meta, .ue1c-copy-value) { font-size: var(--economics-caption); }
+    & .ue1c-comment-input { min-height: calc(30px * var(--economics-table-scale)); padding: 2px 3px; }
+}
+
+.ue1c-page .economics-table.ue1c-table-card .ue1c-table-footer {
+    min-height: 28px;
+    padding: 2px 4px;
+    gap: var(--economics-gap);
+    font-size: var(--economics-data);
+    & :is(.ue1c-page-size select, .ue1c-page-button) { min-width: var(--economics-row); height: var(--economics-row); }
+}
+
+.ue1c-page .economics-table.ue1c-table-card .ue1c-table-wrap > :is(.ue1c-empty, .ue1c-load-state) {
+    position: sticky;
+    left: 0;
+    overflow-wrap: anywhere;
+}
+
+@media (min-width: 1601px) {
+    .ue1c-page .economics-table.ue1c-table-card .ue1c-redesign-table .ue1c-product-thumb {
+        width: calc(68 * var(--economics-cell-unit));
+    }
+}
+
+@media (max-width: 760px) {
+    .ue1c-page .economics-table.ue1c-table-card .ue1c-redesign-table .ue1c-product-thumb { width: min(56px * var(--economics-table-scale), 15vw); }
+}

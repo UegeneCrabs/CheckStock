@@ -1,12 +1,8 @@
-import type { Amount, Coverage } from './api'
+import type { Coverage } from './api'
+export { format } from '../unit-economics/format'
+export { readPreference, savePreference } from '../preferences'
 
-const number = new Intl.NumberFormat('ru-RU', {maximumFractionDigits: 2})
 const dateTime = new Intl.DateTimeFormat('ru-RU', {dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Moscow'})
-
-export function format(value: Amount | null | undefined, suffix = '') {
-  if (value == null) return '—'
-  return (value !== '' && Number.isFinite(Number(value)) ? number.format(Number(value)) : String(value)) + suffix
-}
 
 export function formatTime(value: string | null) {
   return value ? dateTime.format(new Date(value)) + ' МСК' : 'Время не сохранено'
@@ -53,13 +49,4 @@ export const marginLabels: Record<string, string> = {
 }
 export function reason(code: string) {
   return reasons[code] ?? marginLabels[code] ?? code
-}
-
-export function readPreference<T>(key: string, fallback: T): T {
-  try { return JSON.parse(localStorage.getItem(key) ?? 'null') as T ?? fallback }
-  catch { return fallback }
-}
-
-export function savePreference(key: string, value: unknown) {
-  try { localStorage.setItem(key, JSON.stringify(value)) } catch { return }
 }
