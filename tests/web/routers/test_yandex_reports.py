@@ -1,3 +1,4 @@
+import asyncio
 import io
 import json
 import runpy
@@ -5,24 +6,36 @@ import sys
 import unittest
 from contextlib import redirect_stdout
 from datetime import date, datetime
+from enum import StrEnum
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Barrier, get_ident, local
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
+from fastapi.encoders import jsonable_encoder
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
+from app.agents import extended_reports, yandex_price_history
 from app.agents import yandex_reports as agent
+from app.agents.catalog import documentation
+from app.agents.schema import build_analytics_schema
+from app.core.stores import STORES
 from app.dto.agent_query import ReportQuery
+from app.dto.identity import User
+from app.dto.yandex_economics import EconomicsOrigins, EconomicsResult, StoredValues
 from app.dto.yandex_unit_economics import YandexLoadedProduct
 from app.economics.yandex import reports as ym
 from app.economics.yandex import target_prices as targets
 from app.infrastructure.database import database_for_path
 from app.infrastructure.orm import OrmBase
 from app.repositories import yandex_storefront
+from app.web.routers import agent_full
 from app.web.routers import yandex_reports as web
+from app.web.routers.agent_analytics import employee
+from app.yandex.economics_history import ChartPoint, ProductEconomicsHistory
 from app.yandex.economics_models import CalculatorAdvertising, EconomicsState, EconomicsTariff
 
 DAY = "2026-10-01"
@@ -78,9 +91,11 @@ class ReportTests(unittest.TestCase):
             request.state.user = None
             return await call_next(request)
 
-        @app.get("/api/agent/v1/{name}")
-        async def read(name: str, request: Request):
-            return await agent.execute(name, ReportQuery.model_validate(dict(request.query_params)), None)
+        app.include_router(agent_full.router, prefix="/api/agent/v1")
+        self.app = app
+        self.employee = User(id=1, full_name="Ирина", login="test", created_at=datetime(2025, 6, 1))
+        app.dependency_overrides[employee] = lambda: self.employee
+        self.enterContext(patch.dict(STORES, {"alpha": STORES["rimili"]}))
 
         self.client = self.enterContext(TestClient(app))
         self.mock(web, "coerce_user", None)
@@ -91,7 +106,7 @@ class ReportTests(unittest.TestCase):
     def mock(self, module, key, value):
         return self.enterContext(patch.object(module, key, return_value=value))
 
-    def products(self, amounts):
+    def products(self, amounts, *, mock_catalog=True):
         catalog = []
         products = []
         orders = []
@@ -161,8 +176,10 @@ class ReportTests(unittest.TestCase):
             )
             history.append(dict(article=sku, day=DAY, scheme="COMMON", data=dict(day=DAY, inputs=VALUES)))
         self.mock(web, "stores_for", ("alpha",))
-        self.mock(ym, "catalog", catalog)
-        self.mock(ym, "load_products", [YandexLoadedProduct.model_validate(p) for p in products])
+        if mock_catalog:
+            self.mock(ym, "catalog", catalog)
+        loaded = [YandexLoadedProduct.model_validate(p) for p in products]
+        self.mock(ym, "load_products", loaded)
         self.mock(ym, "get_products_with_stock_history", set())
         self.mock(ym.economics, "context", SimpleNamespace(settings=[]))
         self.mock(ym.economics, "effective", state())
@@ -171,6 +188,588 @@ class ReportTests(unittest.TestCase):
             orders if kind == "orders" else [],
             {DAY, "2026-10-02"},
         )
+        return catalog, loaded
+
+    def agent_response(self, name, **params):
+        return self.client.get(
+            f"/api/agent/v1/{name}", params={"store": "alpha", "marketplace": "YANDEX MARKET", **params}
+        )
+
+    def agent_report(self, name, **params):
+        response = self.agent_response(name, **params)
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def calculator_detail(self):
+        data = SimpleNamespace(
+            calculator_values=StoredValues(fulfillment_cost=0, disposal_cost=None),
+            calculator_origins=EconomicsOrigins(fulfillment_cost="manual"),
+            calculator_result=EconomicsResult(margin=None),
+            calculator_pricing=yandex_storefront.resolved_prices(None),
+            calculator_tariff=EconomicsTariff(
+                valid=True, approximate=False, services=[{"type": "DELIVERY", "amount": 0}]
+            ),
+            calculator_advertising=CalculatorAdvertising.model_construct(spend=0),
+        )
+        self.mock(ym.economics, "detail", data)
+        return data
+
+    # Тест-кейс: Публичная диспетчеризация экономических отчётов Яндекса.
+    # allureid: f0b962ed-186a-401e-9626-6ce139321b0e
+    def test_typed_agent_dispatch(self):
+        """Тест-кейс: Публичная диспетчеризация экономических отчётов Яндекса.
+        Ожидается предметное имя внутри загрузчика и прежний HTTP-контракт.
+        """
+        # Given
+        _, products = self.products([100])
+        product = products[0]
+        products[0] = product.model_copy(
+            update=dict(
+                is_new=True,
+                rating=4.5,
+                reviews_count=3,
+                tag_data=product.tag_data.model_copy(update={"ends": "22 неделя"}),
+            )
+        )
+        self.mock(agent.calculations, "load_products", products)
+        self.target_report(self.target("alpha", "SKU-A", 100))
+        calculator = self.calculator_detail()
+        point = ChartPoint(
+            date=DAY,
+            label="1 окт",
+            orders_count=1,
+            turnover_rub=100,
+            price_with_spp_rub=None,
+            price_with_spp_estimated=False,
+            buyout_percent=None,
+            advertising_rub=0,
+            drr_percent=None,
+            delivered_count=None,
+            sales_boost_rub=None,
+            impressions_boost_rub=None,
+            margin_rub=None,
+            margin_complete=False,
+            messages=[],
+            fbs_units=1,
+            fbo_units=0,
+            fulfillment_units=0,
+            stock_units=1,
+        )
+        self.mock(
+            agent.economics_history, "product_history", ProductEconomicsHistory([], [point], DAY, "FBY")
+        )
+        self.mock(
+            agent.yandex_source_values, "get_values", {"SKU-A": {"purchase_price": 40, "synced_at": DAY}}
+        )
+        self.mock(yandex_storefront, "get_calculation_prices", [])
+        self.mock(agent.reports, "stocks", [dict(article="SKU-A", quantity=2, warehouse_breakdown=[])])
+        history = ym.metrics.get_history.side_effect
+        ym.metrics.get_history.side_effect = lambda store, kind, start, end: (
+            ([dict(article="SKU-A", day=DAY, spend=0, impressions=10, clicks=0)], {DAY})
+            if kind == "advertising" and start == end == DAY
+            else history(store, kind, start, end)
+        )
+        self.mock(agent.reports, "read", [])
+        self.mock(extended_reports, "stock_history", [])
+        original_load = agent.load
+        calls = []
+
+        def capture(name, query, user):
+            data = original_load(name, query, user)
+            calls.append((name, data))
+            return data
+
+        self.enterContext(patch.object(agent, "load", side_effect=capture))
+        cases = {
+            "product-newness": (
+                agent.ProductReportRow,
+                {"is_new": True, "sales_days": None, "age_known": False},
+                {},
+            ),
+            "product-reputation": (agent.ProductReportRow, {"rating": 4.5, "reviews_count": 3}, {}),
+            "product-tags": (
+                agent.ProductReportRow,
+                {"goal_week": None, "status": None, "ends": "22 неделя"},
+                {},
+            ),
+            "current-economics": (
+                agent.ProductReportRow,
+                {"margin_per_unit_rub": None, "spp_percent": 10, "calculation_available": False},
+                {},
+            ),
+            "profit-calculator": (
+                agent.AgentCalculator,
+                {"advertising": {"spend": 0}},
+                {"basis": "one_unit", "mode": "saved_calculator"},
+            ),
+            "costs": (
+                agent.ProductReportRow,
+                {"purchase_price": 40, "fulfillment_cost": None, "synced_at": DAY},
+                {},
+            ),
+            "prices": (
+                agent.ProductReportRow,
+                {"seller_price": None, "buyer_price": None, "pay_price": None},
+                {"basis": "current_storefront_prices"},
+            ),
+            "yandex-price-history": (
+                agent.ProductReportRow,
+                {"day": DAY, "captured_at": None, "seller_price": 500, "buyer_price_origin": None},
+                {"basis": "saved_daily_economics_snapshots", "coverage": "unknown"},
+            ),
+            "stock-value": (
+                agent.ProductReportRow,
+                {"quantity": 2, "stock_value_rub": 80, "warehouse_breakdown": []},
+                {},
+            ),
+            "profit": (
+                agent.AgentProfit,
+                {"margin_complete": False, "margin": None, "roi": None},
+                {"basis": "period_orders_not_confirmed_sales"},
+            ),
+            "target-prices": (
+                agent.AgentTarget,
+                {
+                    "target_spp_price": self.target("alpha", "SKU-A", 100).target_spp_price,
+                    "target_warnings": [],
+                },
+                {"period_from": DAY, "period_to": END.isoformat()},
+            ),
+            "economics-history": (
+                agent.ProductReportRow,
+                {"day": DAY, "date": DAY, "orders_count": 1},
+                {"basis": "website_product_chart", "max_days": 21, "current_day_incomplete": True},
+            ),
+            "advertising": (
+                agent.ProductReportRow,
+                {"spend": 0, "impressions": 10, "clicks": 0},
+                {"missing_days": [], "complete": True, "impressions_basis": "advertising_only"},
+            ),
+        }
+
+        # When
+        schema = build_analytics_schema(
+            [route for route in agent_full.router.routes if getattr(route, "methods", None) == {"GET"}]
+        )
+        results = {}
+        for name in cases:
+            params = {}
+            if name in {"profit", "advertising", "yandex-price-history"}:
+                params.update(date_from=DAY, date_to=END if name == "profit" else DAY)
+            if name in {"profit-calculator", "economics-history"}:
+                params["article"] = "SKU-A"
+            results[name] = self.agent_report(name, **params)
+
+        # Then
+        self.assertEqual(set(cases), agent.ECONOMIC)
+        for (name, data), (expected, (model, fields, context)) in zip(calls, cases.items(), strict=True):
+            with self.subTest(report=expected):
+                self.assertEqual(name, expected)
+                self.assertIsInstance(data, agent.YandexReportData)
+                self.assertIsInstance(data.context, agent.ReportContext)
+                self.assertIsInstance(data.rows[0], model)
+                row = results[expected]["rows"][0]
+                self.assertEqual(row["article"], "SKU-A")
+                for key, value in fields.items():
+                    self.assertEqual(row[key], value, key)
+                self.assertEqual(
+                    results[expected]["context"],
+                    {"basis": "website_yandex", "marketplace": "YANDEX MARKET", **context},
+                )
+                guide = documentation(expected)["marketplace_guides"]["YANDEX MARKET"]
+                self.assertEqual(
+                    schema["paths"][f"/{expected}"]["get"]["x-marketplace-guides"]["YANDEX MARKET"],
+                    guide,
+                )
+                keys = {field["name"].split(".")[0] for field in guide["fields"]}
+                self.assertEqual(row, data.rows[0].model_dump(mode="json", exclude_unset=True, include=keys))
+        row = results["profit-calculator"]["rows"][0]
+        for key, model in (
+            ("inputs", calculator.calculator_values),
+            ("results", calculator.calculator_result),
+            ("origins", calculator.calculator_origins),
+            ("pricing", calculator.calculator_pricing),
+            ("tariff", calculator.calculator_tariff),
+            ("advertising", calculator.calculator_advertising),
+        ):
+            self.assertEqual(row[key], jsonable_encoder(model, exclude_unset=True))
+        self.assertIn("report_margin", results["profit"]["rows"][0])
+        self.assertIn("report_roi", results["profit"]["rows"][0])
+        self.assertIn("target_price", results["target-prices"]["rows"][0])
+        self.assertEqual(self.agent_response("stock-history", date_from=DAY, date_to=DAY).status_code, 200)
+        for name, message in (
+            ("advertising-campaigns", "Метод не поддерживает выбранную площадку"),
+            ("profit-calculator", "Укажите article"),
+            ("economics-history", "Укажите article"),
+            ("prices", "Укажите store или точный article"),
+        ):
+            response = (
+                self.client.get("/api/agent/v1/prices", params={"marketplace": "YANDEX MARKET"})
+                if name == "prices"
+                else self.agent_response(name)
+            )
+            self.assertEqual((response.status_code, response.json()["detail"]), (422, message))
+        self.assertEqual(len(calls), len(cases))
+        self.assertTrue(all(isinstance(name, StrEnum) for name, _ in calls))
+        self.assertEqual({name.value for name in type(calls[0][0])}, set(cases))
+
+    # Тест-кейс: Видимость, поиск и фильтры товарных отчётов.
+    # allureid: 766648dc-5113-4909-9862-b0ce72730544
+    def test_agent_catalog_filters(self):
+        """Тест-кейс: Видимость, поиск и фильтры товарных отчётов.
+        Ожидается фильтрация доступных карточек с сохранением нулей и неизвестных значений.
+        """
+        # Given
+        catalog, products = self.products([100, 100, 100, 100], mock_catalog=False)
+        catalog[0].update(name="Кружка", barcode="4600000000001")
+        references = {
+            "SKU-A": {"manager": "Ирина"},
+            "SKU-B": {"manager": "Ирина"},
+            "SKU-C": {"manager": "Олег"},
+        }
+        # Exercise the actual economic catalog with a local assortment, including an inactive card.
+        self.mock(ym.yandex_assortment, "active_articles", {"SKU-A", "SKU-B", "SKU-C"})
+        self.mock(ym.yandex_source_values, "get_values", references)
+        self.mock(ym.repository, "current_sources", {})
+        self.mock(ym.db, "get_catalog_items", catalog).side_effect = lambda store, mp: (
+            catalog if store == "alpha" else [dict(article="SKU-X", name="Недоступный товар")]
+        )
+        a, b = products[:2]
+        products[0] = a.model_copy(
+            update=dict(
+                name="Кружка",
+                is_new=True,
+                reviews_count=0,
+                tag_data=a.tag_data.model_copy(update=dict(goal_week=0, status="В Пути")),
+                current_economics=a.current_economics.model_copy(update=dict(margin=0, roi=0)),
+                price=a.price.model_copy(update=dict(current=100, with_spp=80, pay_price=72)),
+            )
+        )
+        products[1] = b.model_copy(
+            update=dict(
+                is_new=False,
+                tag_data=b.tag_data.model_copy(update=dict(goal_week=10, status="В наличии")),
+                price=b.price.model_copy(update=dict(current=0)),
+                data_errors=["Источник недоступен"],
+            )
+        )
+        self.mock(agent.calculations, "load_products", products)
+
+        # When / Then
+        for is_new, article in ((True, "SKU-A"), (False, "SKU-B")):
+            (row,) = self.agent_report("product-newness", manager="иРиНа", is_new=is_new)["rows"]
+            self.assertEqual(
+                (row["article"], row["is_new"], row["sales_days"], row["age_known"]),
+                (article, is_new, None, False),
+            )
+        for params in ({"search": "РУЖ"}, {"search": "000000001"}, {"search": "sku-a"}, {"article": "SKU-A"}):
+            (row,) = self.agent_report("product-reputation", **params)["rows"]
+            self.assertEqual((row["article"], row["rating"], row["reviews_count"]), ("SKU-A", None, 0))
+        for params in ({"article": "SKU"}, {"article": "SKU-D"}, {"article": "SKU-C", "manager": "Ирина"}):
+            response = self.agent_response("product-reputation", **params)
+            self.assertEqual(
+                (response.status_code, response.json()["detail"]), (404, "Товар не найден или недоступен")
+            )
+        response = self.agent_response("product-reputation", store="beta")
+        self.assertEqual(
+            (response.status_code, response.json()["detail"]),
+            (403, "Нет доступа к разделу, магазину или площадке"),
+        )
+        comparisons = (
+            ("goal_week", "gte", "10", "SKU-B"),
+            ("goal_week", "lte", "0", "SKU-A"),
+            ("goal_week", "eq", "0", "SKU-A"),
+            ("status", "eq", "в пути", "SKU-A"),
+        )
+        invalid = (
+            {"tag_column": "goal_week"},
+            {"tag_column": "status", "tag_operator": "gte", "tag_value": "в пути"},
+            {"tag_column": "goal_week", "tag_value": "NaN"},
+            {"tag_column": "goal_week", "tag_value": "abc"},
+        )
+        for column, operator, value, article in comparisons:
+            (row,) = self.agent_report(
+                "product-tags", tag_column=column, tag_operator=operator, tag_value=value
+            )["rows"]
+            self.assertEqual(row["article"], article)
+        for params in invalid:
+            response = self.agent_response("product-tags", **params)
+            self.assertEqual(
+                (response.status_code, response.json()["detail"]), (422, "Некорректные параметры отчёта")
+            )
+        a, b = self.agent_report("current-economics", manager="Ирина", order="asc")["rows"]
+        self.assertEqual(
+            (a["margin_per_unit_rub"], a["roi_percent"], a["spp_percent"], a["calculation_available"]),
+            (0, 0, 20, True),
+        )
+        self.assertEqual(
+            (b["margin_per_unit_rub"], b["spp_percent"], b["calculation_available"], b["has_source_errors"]),
+            (None, None, False, True),
+        )
+
+    # Тест-кейс: Цены, затраты и стоимость остатков из сохранённых данных.
+    # allureid: c9f7c56e-b95f-49c7-845f-c5dee305bf7c
+    def test_agent_prices_costs_and_stock(self):
+        """Тест-кейс: Цены, затраты и стоимость остатков из сохранённых данных.
+        Ожидается сохранение нулей, пропусков и детализации по складам.
+        """
+        # Given
+        self.products([100, 100])
+        stamp = "2025-06-01T10:00:00+00:00"
+        self.mock(
+            agent.yandex_source_values,
+            "get_values",
+            {
+                "SKU-A": {
+                    "purchase_price": 40,
+                    "fulfillment_cost": 0,
+                    "source_sheet_id": "internal",
+                    "synced_at": stamp,
+                },
+            },
+        )
+        clock = self.enterContext(patch.object(yandex_storefront, "datetime", wraps=datetime))
+        clock.now.return_value = datetime.fromisoformat(stamp)
+        self.mock(
+            yandex_storefront,
+            "get_calculation_prices",
+            [
+                yandex_storefront.CalculationPrice(
+                    "SKU-A",
+                    yandex_storefront.ArticlePrice(
+                        seller_price=120,
+                        seller_checked_at=stamp,
+                        buyer_price=100,
+                        price_checked_at=stamp,
+                        buyer_seller_price=120,
+                        pay_price=90,
+                        pay_checked_at=stamp,
+                        pay_seller_price=120,
+                        pay_buyer_price=100,
+                        status="ok",
+                        checked_at=stamp,
+                    ),
+                )
+            ],
+        )
+        self.mock(
+            yandex_price_history.yandex_economics,
+            "history",
+            [
+                dict(
+                    article="SKU-A",
+                    day="2025-06-01",
+                    scheme="COMMON",
+                    captured_at=stamp,
+                    data=dict(
+                        inputs=dict(seller_price=110, buyer_price=0), origins=dict(buyer_price="Снимок")
+                    ),
+                ),
+                dict(
+                    article="SKU-A", day="2025-06-01", scheme="FBS", data=dict(inputs=dict(seller_price=999))
+                ),
+                dict(
+                    article="SKU-A", day="2025-06-02", scheme="FBS", data=dict(inputs=dict(seller_price=130))
+                ),
+                dict(
+                    article="SKU-A", day="2025-06-02", scheme="FBY", data=dict(inputs=dict(seller_price=140))
+                ),
+            ],
+        )
+        warehouse_rows = [
+            dict(article="SKU-A", scheme="fbs", warehouse="A", quantity=2, updated_at=stamp),
+            dict(article="SKU-A", scheme="fbs", warehouse="B", quantity=1, updated_at=stamp),
+        ]
+        stock_sources = {
+            "mp_stock": [
+                dict(article="SKU-A", scheme="fbs", warehouse=None, quantity=3, updated_at=stamp),
+                dict(article="SKU-B", scheme="fbo", warehouse=None, quantity=0, updated_at=stamp),
+            ],
+            "mp_warehouse_stock": warehouse_rows,
+            "ff_stock": [dict(article="SKU-A", warehouse="ФФ", quantity=0, updated_at=stamp)],
+            "ff_transit_items": [],
+        }
+        self.mock(agent.reports, "read", []).side_effect = lambda sql, params: [
+            row.copy() for row in stock_sources[sql.split(" FROM ", 1)[1].split()[0]]
+        ]
+
+        # When / Then
+        prices = self.agent_report("prices", order="asc")["rows"]
+        for row, expected in zip(prices, [(120, 100, 90), (None, None, None)], strict=True):
+            self.assertEqual(tuple(row[k] for k in ("seller_price", "buyer_price", "pay_price")), expected)
+            self.assertNotIn("day", row)
+            self.assertNotIn("captured_at", row)
+        dates = dict(date_from="2025-06-01", date_to="2025-06-03")
+        response = self.agent_response("prices", **dates)
+        self.assertEqual(
+            (response.status_code, response.json()["detail"]),
+            (422, "Для Яндекс Маркета доступны текущие цены; история цен этим методом не предоставляется"),
+        )
+        history = self.agent_report("yandex-price-history", **dates, article="SKU-A", order="asc")
+        first, second = history["rows"]
+        self.assertEqual(
+            (
+                first["day"],
+                first["seller_price"],
+                first["buyer_price"],
+                first["buyer_price_origin"],
+                first["pay_price"],
+                first["captured_at"],
+            ),
+            ("2025-06-01", 110, 0, "Снимок", None, stamp),
+        )
+        self.assertEqual(
+            (second["day"], second["seller_price"], second["seller_price_origin"]), ("2025-06-02", None, None)
+        )
+        self.assertEqual(history["context"]["coverage"], "unknown")
+        self.assertTrue(any("не подтверждает время наблюдения" in warning for warning in history["warnings"]))
+        for params, message in (
+            ({}, "Укажите date_from и date_to"),
+            ({"date_from": "2025-06-01"}, "Укажите обе даты"),
+        ):
+            response = self.agent_response("yandex-price-history", **params)
+            self.assertEqual((response.status_code, response.json()["detail"]), (422, message))
+        a, b = self.agent_report("costs", order="asc")["rows"]
+        self.assertEqual(
+            (a["purchase_price"], a["fulfillment_cost"], b["purchase_price"], b["fulfillment_cost"]),
+            (40, 0, None, None),
+        )
+        self.assertNotIn("source_sheet_id", a)
+        # Оба чтения должны пересечься, а пагинация каждого запроса остаться в его рабочем потоке.
+        barrier = Barrier(2, timeout=5)
+        worker = local()
+        loop_thread = get_ident()
+        load_report = agent.load
+        page = agent.reports.page
+
+        def read_costs(name, query, user):
+            self.assertNotEqual(get_ident(), loop_thread)
+            worker.article = query.article
+            barrier.wait()
+            return load_report(name, query, user)
+
+        def checked_page(rows, query, **kwargs):
+            self.assertNotEqual(get_ident(), loop_thread)
+            self.assertEqual(worker.article, query.article)
+            return page(rows, query, **kwargs)
+
+        async def concurrent_costs():
+            return await asyncio.gather(
+                *(
+                    agent.execute(
+                        "costs",
+                        ReportQuery(store="alpha", marketplace="YANDEX MARKET", article=article),
+                        self.employee,
+                    )
+                    for article in ("SKU-A", "SKU-B")
+                )
+            )
+
+        with (
+            patch.object(agent, "load", side_effect=read_costs),
+            patch.object(agent.reports, "page", side_effect=checked_page),
+        ):
+            first_costs, second_costs = asyncio.run(concurrent_costs())
+        self.assertEqual(first_costs.rows, [a])
+        self.assertEqual(second_costs.rows, [b])
+        self.assertIsNot(first_costs.context, second_costs.context)
+        rows = {row["scheme"]: row for row in self.agent_report("stock-value")["rows"]}
+        self.assertEqual((rows["fbs"]["warehouse"], rows["fbs"]["stock_value_rub"]), (None, 120))
+        self.assertEqual(
+            rows["fbs"]["warehouse_breakdown"],
+            [
+                {"warehouse": row["warehouse"], "quantity": row["quantity"], "updated_at": stamp}
+                for row in warehouse_rows
+            ],
+        )
+        self.assertEqual(rows["ff"]["stock_value_rub"], 0)
+        self.assertNotIn("warehouse_breakdown", rows["ff"])
+        self.assertEqual(
+            (
+                rows["fbo"]["quantity"],
+                rows["fbo"]["warehouse_breakdown"],
+                rows["fbo"]["purchase_price"],
+                rows["fbo"]["stock_value_rub"],
+            ),
+            (0, [], None, None),
+        )
+        for params in ({"warehouse": "A"}, {"scheme": "fbs"}):
+            result = self.agent_report("stock-value", **params)
+            self.assertEqual((result["rows"], result["total_rows"]), ([], 0))
+            response = self.agent_response("stock-value", **params, article="SKU-A")
+            self.assertEqual(
+                (response.status_code, response.json()["detail"]), (404, "Товар не найден или недоступен")
+            )
+
+    # Тест-кейс: Группировка сохранённой рекламы с пропусками и нулями.
+    # allureid: 2d3c4e57-fbbf-4acc-a7f2-e5866607ddde
+    def test_agent_advertising_groups(self):
+        """Тест-кейс: Группировка сохранённой рекламы с пропусками и нулями.
+        Ожидается фильтрация до группировки и пагинация рассчитанных групп.
+        """
+        # Given
+        self.products([100, 100, 100])
+        first, second, missing = "2025-06-01", "2025-06-02", "2025-06-03"
+        self.mock(
+            ym.metrics,
+            "get_history",
+            (
+                [
+                    dict(day=first, article="SKU-A", spend=20, impressions=100, clicks=5),
+                    dict(day=second, article="SKU-A", spend=0, impressions=0, clicks=0),
+                    dict(day=first, article="SKU-B", spend=None, impressions=50, clicks=0),
+                    dict(day=second, article="SKU-C", spend=100, impressions=500, clicks=10),
+                ],
+                {first, second},
+            ),
+        )
+        params = dict(date_from=first, date_to=missing, manager="иРина", order="asc")
+
+        # When
+        a, b = [
+            self.agent_report("advertising", **params, group_by="article", limit=1, offset=i) for i in (0, 1)
+        ]
+        by_day = self.agent_report("advertising", **params, group_by="day")
+        complete = self.agent_report("advertising", **{**params, "date_to": second}, group_by="day")
+
+        # Then
+        self.assertEqual(
+            (a["total_rows"], a["next_offset"], b["total_rows"], b["next_offset"]), (2, 1, 2, None)
+        )
+        self.assertEqual(
+            a["rows"],
+            [
+                dict(article="SKU-A", spend=20, impressions=100, clicks=5, ctr_percent=5, cpc_rub=4),
+            ],
+        )
+        self.assertEqual(
+            b["rows"],
+            [
+                dict(article="SKU-B", spend=None, impressions=50, clicks=0, ctr_percent=0, cpc_rub=None),
+            ],
+        )
+        self.assertEqual(
+            by_day["rows"],
+            [
+                dict(
+                    day=first, spend=None, impressions=150, clicks=5, ctr_percent=5 / 150 * 100, cpc_rub=None
+                ),
+                dict(day=second, spend=0, impressions=0, clicks=0, ctr_percent=None, cpc_rub=None),
+            ],
+        )
+        for report in (a, b, by_day):
+            self.assertEqual(
+                report["context"],
+                dict(
+                    marketplace="YANDEX MARKET",
+                    basis="website_yandex",
+                    missing_days=[missing],
+                    complete=False,
+                    impressions_basis="advertising_only",
+                ),
+            )
+        self.assertEqual(complete["rows"], by_day["rows"])
+        self.assertEqual((complete["context"]["missing_days"], complete["context"]["complete"]), ([], True))
 
     def profit(self, **params):
         result = self.client.get(web.API + "/unit-profit", params={**PERIOD, **params})
@@ -308,7 +907,7 @@ class ReportTests(unittest.TestCase):
             sort_by="article",
         )
         # When
-        result = agent.load("profit", query, None)
+        result = agent.load(agent.YandexEconomicReport.PROFIT, query, self.employee)
         a, b = [
             self.client.get(
                 "/api/agent/v1/profit", params={**query.model_dump(exclude_unset=True), "offset": i}
@@ -317,12 +916,26 @@ class ReportTests(unittest.TestCase):
         ]
         # Then
         self.assertEqual((a["total_rows"], a["next_offset"], b["rows"][0]["article"]), (2, 1, "SKU-B"))
+        self.assertEqual((b["total_rows"], b["next_offset"]), (2, None))
+        for page in (a, b):
+            self.assertEqual(
+                page["context"],
+                {
+                    "marketplace": "YANDEX MARKET",
+                    "basis": "period_orders_not_confirmed_sales",
+                },
+            )
         row = a["rows"][0]
         self.assertEqual((row["article"], row["margin"], row["roi"]), ("SKU-A", None, None))
         self.assertNotIn("daily_calculations", row)
         self.assertIsNotNone(row["report_margin"])
         self.assertIsNotNone(row["report_roi"])
         self.assertEqual(row["report_margin"], self.profit(article="SKU-A")["rows"][0]["margin"])
+        self.assertEqual(row["report_roi"], self.profit(article="SKU-A")["rows"][0]["roi"])
+        self.assertEqual(row["margin_missing_days"], [DAY, END.isoformat()])
+        self.assertIsInstance(result, agent.YandexReportData)
+        self.assertIsInstance(result.context, agent.ReportContext)
+        self.assertIsInstance(result.rows[0], agent.AgentProfit)
         self.assertEqual(result.context.basis, "period_orders_not_confirmed_sales")
         self.assertEqual(result.rows[0].article, "SKU-B")
 

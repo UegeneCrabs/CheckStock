@@ -6,6 +6,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.core.constants import AGENT_WB_RATING
 from app.dto.common import DtoModel
 
+TagColumn = Literal["goal_week", "goal_day", "status", "ends", "code", "fact", "plan"]
+
 
 class ReportQuery(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -75,7 +77,7 @@ class ReportQuery(BaseModel):
     is_new: bool | None = None
     active_only: bool = True
     ctr_below: float | None = Field(default=None, ge=0, le=100, allow_inf_nan=False)
-    tag_column: Literal["goal_week", "goal_day", "status", "ends", "code", "fact", "plan"] | None = None
+    tag_column: TagColumn | None = None
     tag_value: str | None = Field(default=None, min_length=1, max_length=100)
     tag_operator: Literal["eq", "gte", "lte"] = "eq"
 
