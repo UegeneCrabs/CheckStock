@@ -1,6 +1,6 @@
 ---
 allureid: 8fc37461-c9b9-4d69-b98c-494b3828c0c5
-task: codex/yandex-unit-economics-api-v2
+task: codex/unit-economics-toolbar
 type: automated
 ---
 
@@ -9,6 +9,8 @@ type: automated
 [План v2 и критерии](../../../tasks/codex/yandex-unit-economics-api-v2/plan.md#критерии-приёмки) · [Краткие сценарии v2](../../../tasks/codex/yandex-unit-economics-api-v2/test-cases.md)
 
 [Автотест Vitest](../../../../frontend/tests/integration/yandex-economics-v2.test.tsx).
+
+[План панели](../../../tasks/codex/unit-economics-toolbar/plan.md) · [Сценарии панели](../../../tasks/codex/unit-economics-toolbar/test-cases.md) · К3, К4
 
 ## Предусловия
 
@@ -25,3 +27,5 @@ type: automated
 ## Ожидаемый результат
 
 После завершения остаются 30 дней, оборот и итоги для них. Поздний результат не рисует старые данные и не приводит к ошибке на странице. Каталог и склад не запрашиваются повторно.
+
+Оба поля остаются заполнены границами ответа за 30 дней.

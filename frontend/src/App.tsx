@@ -90,7 +90,7 @@ function PageContent({ page, profile, routeReady }: {
         key={profile.id} path={page.path} toggle={yandexReactToggle}
         routeReady={routeReady} loadingLabel="Загружаем юнит-экономику Яндекс Маркета"
       >
-        <YandexEconomics />
+        <YandexEconomics key={profile.id} userId={profile.id} />
       </FeatureToggleRoute>
     )
   }

@@ -9,6 +9,11 @@ export const analyzer = '/analytics/ozon/analyzer'
 export const personalApi = '/static/checkstock-ui/api/ui/feature-toggles'
 const adminApi = '/static/checkstock-ui/api/admin/feature-toggles'
 
+export async function choosePeriod(page: Page, days: string) {
+  await page.getByRole('combobox', { name: 'Период экономики' }).click()
+  await page.getByRole('option', { name: `${days} дней` }).click()
+}
+
 export async function login(page: Page, account: 'admin' | 'a' | 'b') {
   await page.getByLabel('Логин').fill(account)
   await page.getByLabel('Пароль').fill('feature-test-password')

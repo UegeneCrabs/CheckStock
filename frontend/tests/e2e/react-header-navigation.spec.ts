@@ -562,7 +562,7 @@ test('переход на FastAPI сохраняет размеры прежне
 
 for (const item of [
   // allureid: 1811231c-ef7e-4763-acd8-43fc7f63e631
-  { key: flag, path: '/ozon', product: 'Термокружка QA', sizes: [1000, 1440] },
+  { key: flag, path: '/ozon', product: 'Термокружка QA', sizes: [879, 800, 801, 1000, 1001, 1440] },
   // allureid: ad4c1715-f80f-4691-9847-3b9a25f88d91
   { key: yandexFlag, path: '/yandex-market', product: 'Тестовый товар ЯМ', sizes: [800, 801, 1440] },
 ]) {
@@ -571,9 +571,27 @@ for (const item of [
     await assignToggle(browser, baseURL!, item.key, [2])
     await startSession(page, baseURL!, 'a')
     await page.goto(baseURL + economics + item.path)
-    if (item.key === flag) await page.getByRole('combobox', { name: 'Фильтр товаров' }).selectOption('all')
+    const ozon = item.key === flag
+    if (ozon) await page.getByRole('combobox', { name: 'Фильтр товаров' }).selectOption('all')
     for (const width of item.sizes) {
-      await resize(page, { width, height: 900 })
+      await resize(page, { width, height: width === 879 ? 1176 : 900 })
+
+      if (ozon) {
+        const header = page.getByRole('banner')
+        const bounds = await rect(header)
+        expect(bounds.height, String(width)).toBe(48)
+        const groups = await header.locator('.bar-brand:visible, .bar-nav:visible, .bar-tools:visible').all()
+        expect(groups).toHaveLength(width <= 800 ? 2 : 3)
+        for (const group of groups) {
+          const box = await rect(group)
+          expect(Math.abs(box.y + box.height / 2 - bounds.y - bounds.height / 2), String(width)).toBeLessThanOrEqual(1)
+        }
+        if (width <= 800) {
+          await openMenu(page, 'Меню')
+          await page.keyboard.press('Escape')
+          await expect(button(page, 'Меню')).toBeFocused()
+        }
+      }
 
       // When
       await button(page, item.product).click()
@@ -581,10 +599,22 @@ for (const item of [
       // Then
       const drawer = page.locator('.ue1c-drawer')
       await expect(drawer).toBeVisible()
-      await expect.poll(async () => (await rect(drawer)).top).toBe(48)
+      if (width <= 1050) {
+        const toolbar = await rect(page.locator('.economics-toolbar'))
+        await expect.poll(async () => (await rect(drawer)).top).toBeGreaterThanOrEqual(toolbar.bottom)
+      } else {
+        await expect.poll(async () => (await rect(drawer)).top).toBe(48)
+      }
       await drawer.getByRole('button', { name: 'Закрыть', exact: true }).click()
       await expect(drawer).toBeHidden()
       expect((await rect(page.getByRole('main'))).top).toBe(48)
+    }
+    if (ozon) {
+      await startSession(page, legacy, 'a')
+      await resize(page, { width: 879, height: 1176 })
+      await page.goto(legacy + economics + item.path + '?ui=legacy')
+      await expect(page.locator('.ue1c-page.is-ozon-preview')).toBeVisible()
+      await expect(page.locator('#app-header')).toHaveCSS('height', '60px')
     }
   })
 }

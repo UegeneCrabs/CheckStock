@@ -1,0 +1,35 @@
+.economics-skeleton {
+    display: grid;
+    gap: 12px;
+    min-width: 36px;
+    padding: 4px 0;
+}
+
+.economics-skeleton i {
+    width: 100%;
+    min-height: 14px;
+    border-radius: 6px;
+    background: linear-gradient(100deg, #e8edf4 25%, #f6f8fb 47%, #e8edf4 70%);
+    background-size: 220% 100%;
+    animation: economics-skeleton 1.45s ease-in-out infinite;
+}
+
+@keyframes economics-skeleton {
+    from { background-position: 100% 0; }
+    to { background-position: -100% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .economics-skeleton i { animation: none; }
+}
+
+.economics-error {
+    color: #a63833;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    margin: 8px 0;
+}
+
+.economics-partial { font-size: 12px; color: #9b6a0e; }

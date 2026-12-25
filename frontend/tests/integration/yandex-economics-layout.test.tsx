@@ -8,10 +8,43 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+// allureid: 543b0e8e-58fb-499f-9ea4-713c85672374
+it('после возврата к периоду без выбранной строки Escape переводит фокус в поиск', async () => {
+  // Given
+  network(url => {
+    if (url.pathname === calculationPath && !url.searchParams.has('article') &&
+        url.searchParams.get('period_days') !== '14') return calculated(calculations.slice(1))
+  })
+  const user = userEvent.setup()
+  open()
+  await screen.findByText(bName)
+  await user.click(screen.getByRole('combobox', { name: 'Период экономики' }))
+  await user.click(screen.getByRole('option', { name: '14 дней' }))
+  await user.click(await screen.findByText(aName))
+  await screen.findByText('Расчёт чистой прибыли')
+
+  // When
+  await user.click(screen.getByText('Назад'))
+  await screen.findByText(bName)
+  expect(screen.queryByRole('button', { name: aName })).toBeNull()
+  expect(screen.getByRole('heading', { name: aName })).toBeTruthy()
+  await user.keyboard('{Escape}')
+
+  // Then
+  const search = screen.getByRole('searchbox')
+  expect(document.activeElement).toBe(search)
+  await user.keyboard(article)
+  expect(search).toHaveProperty('value', article)
+  expect(screen.getByText(bName)).toBeTruthy()
+  expect(screen.queryByText(inboundName)).toBeNull()
+  expect(screen.getByRole('combobox', { name: 'Период экономики' }).textContent).toBe('7 дней')
+})
+
 // allureid: ad8ed480-803e-46d7-a0bb-712dcd76dc7e
 it('объединяет строки по полному ключу и различает ноль, пропуск и частичное значение', async () => {
   // Given
   const waiting = pending()
+  const user = userEvent.setup()
   network(url => url.pathname === calculationPath ? waiting.response : undefined)
 
   // When
@@ -23,6 +56,17 @@ it('объединяет строки по полному ключу и разл
   await waiting.finish(calculated(calculations))
   expect(await screen.findByText(aName)).toBeTruthy()
   const row = within(screen.getByRole('row', { name: /Маяк/ }))
+  const copyArticle = row.getByRole('button', { name: 'Скопировать артикул ' + article })
+  expect(copyArticle.lastElementChild?.tagName).toBe('svg')
+  await user.click(copyArticle)
+  expect(await navigator.clipboard.readText()).toBe(article)
+  const copyBarcode = row.getByRole('button', { name: 'Скопировать баркод 2000000000005' })
+  await user.click(copyBarcode.querySelector('svg')!)
+  expect(await navigator.clipboard.readText()).toBe('2000000000005')
+  expect(screen.queryByRole('complementary')).toBeNull()
+  for (const cell of document.querySelectorAll('tbody td.ue1c-num, .ue1c-totals-row th.ue1c-num')) {
+    expect(cell.querySelector('strong')?.textContent).toBe(cell.textContent)
+  }
   expect(row.getByText('Новинка')).toBeTruthy()
   expect(row.getByText(/870,00\s₽/)).toBeTruthy()
   expect(row.getByRole('cell', { name: /-125[,.]50\s*₽/ })).toBeTruthy()
@@ -43,21 +87,59 @@ it('раскрывает диапазон дат и настройки коло�
   open()
   const period = screen.getByRole('combobox', { name: 'Период экономики' })
   const columns = screen.getByRole('button', { name: 'Колонки' })
+  await screen.findByText(aName)
 
   // When
-  await user.selectOptions(period, 'custom')
-  fireEvent.change(screen.getByLabelText('Начало периода'), { target: { value: '01.10.2026' } })
+  const start = screen.getByLabelText('Начало периода')
+  await user.clear(start)
+  await user.type(start, '01')
+  expect(start).toHaveProperty('value', '01.')
+  await user.type(start, '102026')
   fireEvent.change(screen.getByLabelText('Конец периода'), { target: { value: '03.10.2026' } })
   await user.click(columns)
 
   // Then
   expect(screen.getByLabelText('Начало периода')).toHaveProperty('value', '01.10.2026')
   expect(screen.getByLabelText('Конец периода')).toHaveProperty('value', '03.10.2026')
-  expect(screen.getByRole('checkbox', { name: 'Остатки' })).toHaveProperty('disabled', true)
-  await user.selectOptions(period, '7')
+  const percent = screen.getByRole('spinbutton', { name: 'Масштаб шапки в процентах' })
+  await user.clear(percent)
+  await user.type(percent, '160{Enter}')
+  expect(percent).toHaveProperty('value', '160')
+  await user.click(screen.getByRole('button', { name: 'Уменьшить масштаб шапки' }))
+  expect(percent).toHaveProperty('value', '150')
+  await user.click(screen.getByRole('button', { name: 'Увеличить масштаб шапки' }))
+  expect(percent).toHaveProperty('value', '160')
+  const turnover = screen.getByRole('columnheader', { name: 'ТО, ₽' })
+  const sort = within(turnover).getByRole('button', { name: 'Сортировка · ТО, ₽' })
+  for (const state of ['descending', 'ascending', 'none']) {
+    await user.click(sort)
+    expect(turnover.getAttribute('aria-sort')).toBe(state)
+  }
+  const stock = screen.getByRole('checkbox', { name: 'Остатки' })
+  await user.click(stock)
+  expect(screen.queryByText('FBS')).toBeNull()
+  await user.click(stock)
+  expect(screen.getByText('FBS')).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: 'Показатели · Текущая экономика' }))
+  const current = () => Array.from(document.querySelectorAll('.ue1c-subhead-row th[data-column-group="current"]'),
+    cell => cell.getAttribute('aria-label'))
+  await user.click(screen.getByRole('button', { name: 'Ниже · Маржа на шт., ₽' }))
+  expect(current()).toEqual(['ROI, %', 'Маржа на шт., ₽'])
+  const margin = screen.getByRole('checkbox', { name: 'Маржа на шт., ₽' })
+  await user.click(margin)
+  expect(current()).toEqual(['ROI, %'])
+  await user.click(screen.getByRole('checkbox', { name: 'ROI, %' }))
+  expect(current()).toEqual([])
+  await user.click(screen.getByRole('checkbox', { name: 'Текущая экономика' }))
+  expect(current()).toEqual(['ROI, %', 'Маржа на шт., ₽'])
+  await user.click(period)
+  expect(screen.getByRole('option', { name: 'Свои даты', selected: true })).toBeTruthy()
+  await user.click(screen.getByRole('option', { name: '7 дней' }))
   columns.focus()
   await user.keyboard('{Enter}')
-  expect(screen.queryByRole('textbox', { name: 'Начало периода' })).toBeNull()
+  expect(screen.getByRole('textbox', { name: 'Начало периода' })).toHaveProperty('value', '27.09.2026')
+  expect(screen.getByRole('textbox', { name: 'Конец периода' })).toHaveProperty('value', '03.10.2026')
+  expect(screen.getByRole('button', { name: 'Применить' })).toBeTruthy()
   expect(columns.getAttribute('aria-expanded')).toBe('false')
 })
 

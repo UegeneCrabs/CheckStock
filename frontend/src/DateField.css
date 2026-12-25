@@ -1,0 +1,16 @@
+.date-field-hint {
+    position: absolute;
+    z-index: 3;
+    top: calc(100% + 4px);
+    left: 0;
+    width: max-content;
+    max-width: 13em;
+    box-sizing: border-box;
+    padding: 4px 6px;
+    border: 1px solid var(--border, #dce1e8);
+    border-radius: 6px;
+    background: var(--card, #fff);
+    color: #a63833;
+    font-size: 11px;
+    pointer-events: none;
+}

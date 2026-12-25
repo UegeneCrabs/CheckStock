@@ -1,14 +1,61 @@
+/* Серверный шаблон Ozon устанавливает data-section на body. */
+body:where([data-section]):has(.ue1c-page.is-ozon-preview) {
+    --app-header-height: calc(36 * var(--ozon-density-unit));
+
+    #app-header {
+        padding: 0 clamp(8px, 1vw, 16px);
+        font-size: calc(12 * var(--ozon-density-unit));
+    }
+    #app-header .sidebar-brand-row { flex-direction: row; gap: 5px; }
+    #app-header .brand { min-height: calc(26 * var(--ozon-density-unit)); padding: 0; gap: 5px; font-size: calc(12 * var(--ozon-density-unit)); }
+    #app-header .brand-mark { width: calc(24 * var(--ozon-density-unit)); height: calc(24 * var(--ozon-density-unit)); border-radius: 6px; }
+    #app-header .side-nav { margin-inline: 5px; gap: 2px; }
+    #app-header .side-nav > .nav-group { min-width: 0; }
+    #app-header .nav-item {
+        min-height: calc(26 * var(--ozon-density-unit));
+        height: calc(26 * var(--ozon-density-unit));
+        padding: 0 5px;
+        gap: 4px;
+        border-radius: 6px;
+        font-size: calc(11 * var(--ozon-density-unit));
+    }
+    #app-header .nav-group-trigger { max-width: 100%; padding-right: calc(17 * var(--ozon-density-unit)); }
+    #app-header .nav-icon { width: calc(14 * var(--ozon-density-unit)); height: calc(14 * var(--ozon-density-unit)); }
+    #app-header .nav-group-trigger .nav-chevron { width: calc(10 * var(--ozon-density-unit)); height: calc(10 * var(--ozon-density-unit)); right: 3px; }
+    #app-header :is(.sidebar-bottom, .nav-utility) { gap: 3px; }
+    #app-header :is(.nav-utility .nav-item, .profile) {
+        width: calc(26 * var(--ozon-density-unit));
+        min-width: calc(26 * var(--ozon-density-unit));
+        height: calc(26 * var(--ozon-density-unit));
+        min-height: calc(26 * var(--ozon-density-unit));
+        padding: 0;
+        border-radius: 6px;
+    }
+    #app-header .profile .avatar { width: calc(22 * var(--ozon-density-unit)); height: calc(22 * var(--ozon-density-unit)); border-radius: 4px; font-size: calc(10 * var(--ozon-density-unit)); }
+}
+@media (max-width: 1000px) {
+    body:where([data-section]):has(.ue1c-page.is-ozon-preview) {
+        --app-header-height: 60px;
+
+        #app-header { grid-template-rows: 26px 26px; padding-block: 1px; row-gap: 1px; }
+        #app-header .side-nav { height: 26px; padding: 0; }
+        #app-header .side-nav :is(.nav-group, .nav-group-head) { height: 26px; }
+        #app-header .side-nav > :is(.nav-group, .nav-item),
+        #app-header .nav-group-trigger { width: 38px; min-width: 0; }
+    }
+}
+
 .ue1c-page.is-ozon-preview {
     --ozon-column-unit: clamp(.62px, .049vw, .84px);
-    --ozon-caption: clamp(10px, calc(10 * var(--ozon-density-unit)), 13px);
+    --ozon-caption: var(--economics-caption);
     --ozon-table-caption: max(9.5px, calc(var(--ozon-caption) - .8px));
-    --ozon-data-font: clamp(11px, calc(11 * var(--ozon-density-unit)), 14px);
-    --ozon-input-font: clamp(12px, calc(12 * var(--ozon-density-unit)), 15px);
+    --ozon-data-font: var(--economics-data);
+    --ozon-input-font: var(--economics-input);
     --ozon-title-font: clamp(13px, calc(13 * var(--ozon-density-unit)), 17px);
-    --ozon-gap: calc(3 * var(--ozon-density-unit));
-    --ozon-row-height: calc(22 * var(--ozon-density-unit));
+    --ozon-gap: var(--economics-gap);
+    --ozon-row-height: var(--economics-row);
     --ozon-control-height: calc(19 * var(--ozon-density-unit));
-    --ozon-promotion-row-height: calc(22 * var(--ozon-density-unit));
+    --ozon-promotion-row-height: var(--economics-row);
     --ozon-thumb-width: calc(32 * var(--ozon-density-unit));
     --ozon-group-height: 14px;
     --ozon-subhead-height: 28px;
@@ -51,20 +98,19 @@
 
 .ue1c-page.is-ozon-preview {
     & .ue1c-redesign-table th {
-        padding-inline: calc(3 * var(--ozon-density-unit));
-        font-size: var(--ozon-caption);
+        padding-inline: var(--ozon-gap);
         letter-spacing: .02em;
         overflow-wrap: anywhere;
     }
     & .ue1c-redesign-table td {
         height: auto;
         padding: 1px var(--ozon-gap);
-        font-size: var(--ozon-data-font);
         white-space: normal;
         overflow-wrap: anywhere;
     }
     & .ue1c-redesign-table td.ue1c-num { padding-inline: calc(2 * var(--ozon-density-unit)); }
-    & .ue1c-group-row th { height: var(--ozon-group-height); font-size: 10px; }
+    & .ue1c-redesign-table td:first-child { font-size: var(--ozon-data-font); }
+    & .ue1c-group-row th { height: var(--ozon-group-height); }
     & .ue1c-subhead-row th {
         top: var(--ozon-group-height);
         height: var(--ozon-subhead-height);
@@ -72,10 +118,12 @@
     }
     & .ue1c-subhead-row th,
     & .ue1c-group-row th[rowspan="2"] {
-        font-size: min(10px, var(--ozon-table-caption));
-        line-height: 1.05;
         text-transform: none;
         letter-spacing: 0;
+    }
+    & .ue1c-group-row th[data-column-group='product'] {
+        font-size: min(10px, var(--ozon-table-caption));
+        line-height: 1.05;
     }
     & .ue1c-group-row th[rowspan="2"] { height: calc(var(--ozon-group-height) + var(--ozon-subhead-height)); }
     & .ue1c-redesign-table th .tf-th-inner { gap: 0; }
@@ -100,12 +148,12 @@
         height: 15px;
         padding-inline: 1px;
         white-space: normal;
-        line-height: 1.1;
+    }
+    & .ue1c-totals-row th[data-column-group='product'] {
         font-size: var(--ozon-data-font);
+        line-height: 1.1;
     }
     &.has-totals .ue1c-redesign-table thead th { top: auto; }
-    & .ue1c-redesign-table td[data-column-group="actual"],
-    & .ue1c-totals-row th[data-column-group="actual"] { font-size: calc(var(--ozon-data-font) - 1px); }
     & .ue1c-product {
         container: ozon-product-cell / inline-size;
         grid-template-columns: max-content minmax(0, 1fr);
@@ -126,10 +174,9 @@
     & .ue1c-product-ids > :nth-child(2) strong { display: block; }
     & .ue1c-product-facts { display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
     & .ue1c-product-facts > span { pointer-events: none; }
-    & :is(.ue1c-product-meta, .ue1c-copy-value, .ue1c-newness small, .ue1c-new-badge, .ue1c-code-pill) { font-size: var(--ozon-caption); }
+    & :is(.ue1c-product-meta, .ue1c-copy-value) { font-size: var(--ozon-caption); }
     & :is(.ue1c-tag-status, .ue1c-code-pill) { padding-inline: 3px; max-width: 100%; overflow-wrap: anywhere; }
-    & .ue1c-tag-status, & .ue1c-redesign-table td[data-value-column="13"] { font-size: var(--ozon-table-caption); }
-    & .ue1c-comment-input { min-height: 30px; padding: 2px 3px; font-size: var(--ozon-data-font); }
+    & .ue1c-comment-input { min-height: 30px; padding: 2px 3px; }
     & .ue1c-table-footer { min-height: 28px; padding: 2px 4px; gap: var(--ozon-gap); font-size: var(--ozon-data-font); }
     & :is(.ue1c-page-size select, .ue1c-page-button) { min-width: var(--ozon-row-height); height: var(--ozon-row-height); }
     & :is(.oz-history-actions, .oz-history-metric, .oz-warehouses table, .ozon-detail-table) { font-size: var(--ozon-data-font); }

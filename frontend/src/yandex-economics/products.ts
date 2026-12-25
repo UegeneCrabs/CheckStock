@@ -1,5 +1,6 @@
 import type { Amount, Calculation, Catalog, Current, PeriodCoverage, Stock, Store } from './api'
 import { productKey } from './api'
+import { format as formatNumber } from '../unit-economics/format'
 
 export type Product = {
   key: string
@@ -18,9 +19,6 @@ export type Product = {
   stock?: Stock
   catalog?: Catalog
 }
-
-const amounts = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 })
-const money = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
 const parameterLabels: Record<string, string> = {
   seller_price: 'цена продавца', buyer_price: 'цена покупателя', purchase_price: 'закупочная цена',
@@ -43,8 +41,8 @@ export function numeric(value: Amount | undefined) {
 export function format(value: Amount | undefined, unit = '', partial = false) {
   const amount = numeric(value)
   if (amount === null) return '—'
-  const expression = (unit === '₽' ? money : amounts).format(amount)
-  return (partial ? '≥ ' : '') + expression + (unit === '%' ? '%' : unit ? ' ' + unit : '')
+  const suffix = unit === '%' ? '%' : unit ? ' ' + unit : ''
+  return (partial ? '≥ ' : '') + formatNumber(amount, suffix, unit === '₽' ? 'money' : 'auto')
 }
 
 export function combine(calculations: Calculation[], catalog: Catalog[], stock: Stock[], stores: Store[]): Product[] {

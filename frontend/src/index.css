@@ -19,16 +19,6 @@
   --app-header-height: 48px;
 }
 
-/* Общие стили Ozon до 1050px размещают карточку под таблицей.
-   В React диалог занимает окно от нижней границы шапки. */
-@media (width <= 1050px) {
-  #root .ozon-economics .ozon-drawer {
-    position: fixed;
-    inset: var(--app-header-height) 0 0 auto;
-    height: calc(100dvh - var(--app-header-height));
-  }
-}
-
 #root .app-shell > .app-header {
   grid-template: 1fr / minmax(max-content, 1fr) max-content minmax(max-content, 1fr);
   gap: 8px;
