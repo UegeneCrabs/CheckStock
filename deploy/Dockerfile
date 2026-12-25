@@ -5,6 +5,7 @@ COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
 COPY static/analytics/analyzer-model.js static/analytics/analyzer.css /build/static/analytics/
+ARG VITE_CHECKSTOCK_LEGACY_ORIGIN
 RUN npm run lint && npm run build
 
 FROM python:3.13-slim

@@ -1,33 +1,33 @@
 import { act } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import {
-  adminPath, catalog, connectWith, flags, installTransport, personalPath, profile,
+  adminPath, catalog, connectWith, flags, installTransport, personalPath, profile, sessionPath,
   renderValue, toggleApi, toggleStore, transport,
 } from './harness'
 
 installTransport()
 
 // allureid: 8ceb9251-4089-4114-9b10-d98a6fe48d20
-it('читает личные значения через UI-прокси с cookie', async () => {
+it('читает личные значения на основном origin с cookie', async () => {
   // Given
   const { getFeatureToggles } = toggleApi
   transport.mockResolvedValueOnce(flags(true))
   // When
   const result = await getFeatureToggles()
   // Then
-  expect(transport).toHaveBeenCalledWith(personalPath, expect.objectContaining({ credentials: 'same-origin' }))
+  expect(transport).toHaveBeenCalledWith(personalPath, expect.objectContaining({ credentials: 'include' }))
   expect(result).toEqual([{ key: 'alpha', enabled: true }])
 })
 
 // allureid: 76d56cf5-e4ef-450f-b989-f97ceba075f2
-it('читает административный каталог через UI-прокси', async () => {
+it('читает административный каталог на основном origin', async () => {
   // Given
   const { getFeatureToggleAdmin } = toggleApi
   transport.mockResolvedValueOnce(Response.json(catalog))
   // When
   const result = await getFeatureToggleAdmin()
   // Then
-  expect(transport).toHaveBeenCalledWith(adminPath, expect.objectContaining({ credentials: 'same-origin' }))
+  expect(transport).toHaveBeenCalledWith(adminPath, expect.objectContaining({ credentials: 'include' }))
   expect(result).toEqual(catalog)
 })
 
@@ -41,7 +41,7 @@ it('записывает указанный флаг методом PUT с JSON 
   const result = await saveFeatureToggle('alpha', [2, 3])
   // Then
   expect(transport).toHaveBeenCalledWith(adminPath + '/alpha', expect.objectContaining({
-    method: 'PUT', body: JSON.stringify({ enabled_user_ids: [2, 3] }), credentials: 'same-origin',
+    method: 'PUT', body: JSON.stringify({ enabled_user_ids: [2, 3] }), credentials: 'include',
   }))
   expect(result).toEqual(assignment)
 })
@@ -58,7 +58,7 @@ it('выключает флаги и перепроверяет текущую �
   await act(async () => toggleStore().refresh())
   // Then
   expect(value.current).toBe(false)
-  expect(transport).toHaveBeenCalledWith('/api/auth/session', expect.anything())
+  expect(transport).toHaveBeenCalledWith(sessionPath, expect.anything())
 })
 
 describe('ошибки записи API', () => {

@@ -6,6 +6,33 @@
   margin-bottom: 0.5rem;
 }
 
+.session-startup {
+  text-align: center;
+}
+
+.session-startup-status {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+}
+
+.session-startup-spinner {
+  width: 36px;
+  height: 36px;
+  border: 3px solid #dfe5ee;
+  border-top-color: #315175;
+  border-radius: 50%;
+  animation: session-startup-spin 0.85s linear infinite;
+}
+
+@keyframes session-startup-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-startup-spinner { animation: none; }
+}
+
 .app-header .ui-marketplace-badge {
   flex: 0 0 auto;
   margin-left: 4px;

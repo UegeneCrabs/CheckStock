@@ -4,6 +4,7 @@ import { ProductDrawer } from '../../src/ozon/ProductDrawer'
 import { Operations } from '../../src/ozon/Operations'
 import { ozon } from '../../src/ozon/api'
 import { resetOzon } from '../../src/ozon/store'
+import { requestPath } from '../fixtures/request-path'
 
 const base = ozon + '/prices'
 const entry = ozon + '/promotions/entry'
@@ -50,7 +51,8 @@ function setup(prices: object) {
     prices, preview: operation('prepared', {id: 'Y', expires_at: new Date(Date.now() + 180000).toISOString()}),
     confirm: operation('succeeded', {id: 'Y', updated_at: at(60)}),
   }
-  vi.stubGlobal('fetch', async (path: string, options: RequestInit) => {
+  vi.stubGlobal('fetch', async (input: string, options: RequestInit) => {
+    const path = requestPath(input)
     calls.push({path, body: options.body && JSON.parse(String(options.body)), method: options.method ?? 'GET', at: Date.now()})
     const action = path.split('?')[0].split('/').pop()!
     const reply = await api[action]

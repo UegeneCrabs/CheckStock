@@ -10,7 +10,7 @@ window.OzonReportUpdates = (() => {
         return Boolean(next?.version && (!current?.version || (next.version !== current.version && stamp(next) >= stamp(current))));
     }
 
-    function watch(url, shown, apply) {
+    function watch(url, shown, apply, { credentials, onUnauthorized } = {}) {
         const controller = new AbortController();
         let wanted = null;
         let loading = false;
@@ -38,7 +38,8 @@ window.OzonReportUpdates = (() => {
             if (document.hidden || checking) return;
             checking = true;
             try {
-                const response = await fetch(url, { signal: controller.signal, cache: 'no-store', headers: { Accept: 'application/json' } });
+                const response = await fetch(url, { signal: controller.signal, credentials, cache: 'no-store', headers: { Accept: 'application/json' } });
+                if (response.status === 401 && !controller.signal.aborted) onUnauthorized?.();
                 if (response.ok) announce(await response.json());
             } catch {
             } finally {
@@ -48,7 +49,7 @@ window.OzonReportUpdates = (() => {
         let stream;
         function connect() {
             if (stream || document.hidden || !window.EventSource) return;
-            stream = new EventSource(url.replace('/table-version?', '/table-events?'));
+            stream = new EventSource(url.replace('/table-version?', '/table-events?'), { withCredentials: credentials === 'include' });
             stream.onmessage = event => announce(JSON.parse(event.data));
         }
         function visibilityChanged() {

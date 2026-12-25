@@ -12,11 +12,11 @@ type: automated
 
 ## Предусловия
 
-A имеет активную UI-сессию. Для записей указан `Origin: U`. Для прямого доступа активна legacy-сессия.
+A имеет активную общую сессию. Для записей указан `Origin` React.
 
 ## Данные
 
-GET `X/{ephemerides,ephemerides/comments,ephemerides/comments/revisions,sales-api,analyzer/extra}`, PUT `X/ephemerides/comments`, DELETE `X/analyzer/notes/{id}`. Прокси-анализатор также с Host FastAPI.
+GET `X/{ephemerides,ephemerides/comments,ephemerides/comments/revisions,sales-api,analyzer/extra}`, PUT `X/ephemerides/comments`, DELETE `X/analyzer/notes/{id}` на каноническом хосте. Прокси-анализатор также на поддомене React.
 
 ## Шаги
 
@@ -25,4 +25,4 @@ GET `X/{ephemerides,ephemerides/comments,ephemerides/comments/revisions,sales-ap
 
 ## Ожидаемый результат
 
-Закрытые пути и обращение к прокси с legacy Host дают `404` без раскрытия данных. Неподдерживаемый метод даёт `4xx`. Заметка и недельный комментарий сохранены. Прямой JSON соседних отчётов продолжает отвечать штатно.
+Закрытые пути и обращение к прокси с Host поддомена дают `404` без раскрытия данных. Неподдерживаемый метод даёт `4xx`. Заметка и недельный комментарий сохранены. Прямой JSON соседних отчётов продолжает отвечать штатно.

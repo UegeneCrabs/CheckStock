@@ -13,6 +13,7 @@ const uiPort = Number(process.env.CHECKSTOCK_TEST_UI_PORT ?? 5189)
 const backendPort = Number(process.env.CHECKSTOCK_TEST_BACKEND_PORT ?? 18089)
 const origin = 'http://localhost:' + uiPort
 const backend = 'http://127.0.0.1:' + backendPort
+const apiOrigin = 'http://localhost:' + backendPort
 
 export default defineConfig({
   testDir: './tests/e2e',
@@ -20,10 +21,11 @@ export default defineConfig({
   workers: 1,
   use: {
     baseURL: origin,
+    channel: process.env.CHECKSTOCK_TEST_CHROME === '1' ? 'chrome' : undefined,
   },
   webServer: [
     {
-      command: `"${python}" -m tests.support.feature_toggle_server --port ${backendPort} --ui-origin ${origin}`,
+      command: `"${python}" -m tests.support.feature_toggle_server --port ${backendPort} --ui-origin ${origin} --api-origin ${apiOrigin}`,
       cwd: root,
       url: backend + '/healthz',
       reuseExistingServer: false,
@@ -32,7 +34,7 @@ export default defineConfig({
       command: `npm run dev -- --config tests/fixtures/vite.config.ts --port ${uiPort}`,
       cwd: frontend,
       url: origin,
-      env: { CHECKSTOCK_UI_BACKEND: backend, VITE_CHECKSTOCK_LEGACY_ORIGIN: backend },
+      env: { CHECKSTOCK_UI_BACKEND: backend, VITE_CHECKSTOCK_LEGACY_ORIGIN: apiOrigin },
       reuseExistingServer: false,
     },
   ],

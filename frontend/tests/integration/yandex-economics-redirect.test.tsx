@@ -6,6 +6,7 @@ import App from '../../src/App'
 import { useSession } from '../../src/auth/session'
 import { a, aName, b, bName, calculated, calculationPath, catalogPath, contextPath, network, products, stock,
   turnoverPath, turnovers } from '../fixtures/yandex-economics'
+import { requestPath } from '../fixtures/request-path'
 
 const page = '/sales/unit-economics-1c/yandex-market'
 const query = '?period_days=14&date_from=2026-10-01&date_to=2026-10-03&tag=a%2Bb&tag=&tag=c'
@@ -43,7 +44,7 @@ function flagResponse(enabled: boolean, key = flag) {
 }
 
 function stubNetwork(session: () => Response | Promise<Response>, flags: () => Response | Promise<Response>, data?: (path: string) => Promise<Response>) {
-  const fetchMock = vi.fn(async (path: string) => {
+  const fetchMock = vi.fn(async (path: string, _options?: RequestInit) => {
     if (path === '/api/auth/session') return session()
     if (path === personalApi) return flags()
     if (data && (path.startsWith(dataApi) || path === catalogPath || path.startsWith(turnoverPath) || path === contextPath))
@@ -51,7 +52,7 @@ function stubNetwork(session: () => Response | Promise<Response>, flags: () => R
     if (path === contextPath) return Response.json({ stores: [] })
     throw new Error('Unexpected request ' + path)
   })
-  vi.stubGlobal('fetch', fetchMock)
+  vi.stubGlobal('fetch', (input: string, options?: RequestInit) => fetchMock(requestPath(input), options))
   return fetchMock
 }
 
@@ -121,7 +122,7 @@ it('показывает таблицу с шиммерами после сес�
 
   // Then
   expectWaiting(false)
-  expect(requests.mock.calls.map(([path]) => path)).toEqual(['/api/auth/session'])
+  await waitFor(() => expect(requests.mock.calls.map(([path]) => path)).toEqual(['/api/auth/session']))
 
   // When
   await session.finish(profile(2))
@@ -251,7 +252,7 @@ it('после 401 перепроверяет сессию и возвращае
       return profile(2)
     }
     if (url.pathname === '/api/auth/session') {
-      return expired && !signedInAgain ? new Response(null, { status: 401 }) : profile(2)
+      return expired && !signedInAgain ? Response.json({ detail: 'auth_required' }, { status: 401 }) : profile(2)
     }
     if (url.pathname === personalApi) return flagResponse(true)
     if (url.pathname === calculationPath && !signedInAgain) {

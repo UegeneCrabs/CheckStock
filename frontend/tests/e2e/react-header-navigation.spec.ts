@@ -217,7 +217,7 @@ test('фичи остаются рабочим разделом React тольк
 })
 
 // allureid: a5a6feb0-29fa-4e44-94a2-ae1f175ce716
-test('выход завершает только React-сессию', async ({ page, baseURL }) => {
+test('выход в React завершает общую сессию', async ({ page, baseURL }) => {
   // Given
   const ui = baseURL!
   await startSession(page, legacy, 'a')
@@ -231,7 +231,7 @@ test('выход завершает только React-сессию', async ({ p
   // Then
   await expect(page).toHaveURL(ui + '/login')
   await page.goto(legacy + stock)
-  await expect(page).toHaveURL(legacy + stock)
+  await expect(page).toHaveURL(legacy + '/login')
 })
 
 // allureid: 397d03e3-3d51-4841-8af6-b264bc2cc11e
@@ -252,9 +252,13 @@ test('внешний финансовый отчёт открывается в �
 })
 
 // allureid: 9718a2bb-e39b-47ec-9582-d465f40c3855
-test('переход без сессии FastAPI ведёт на штатный вход', async ({ page, baseURL }) => {
+test('переход после отзыва общей сессии ведёт на штатный вход FastAPI', async ({ page, baseURL }) => {
   // Given
   await startSession(page, baseURL!, 'a')
+  await page.route(legacy + arrivals, async route => {
+    await page.context().request.get(legacy + '/logout', { maxRedirects: 0 })
+    await route.continue()
+  })
 
   // When
   await link(page, 'Расписание поставок').click()

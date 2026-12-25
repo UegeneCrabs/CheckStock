@@ -6,6 +6,7 @@ import { useSession } from '../../src/auth/session'
 import OzonEconomics from '../../src/ozon/OzonEconomics'
 import { resetOzon, updateResource } from '../../src/ozon/store'
 import { pending } from '../fixtures/yandex-economics'
+import { requestPath } from '../fixtures/request-path'
 
 const a = {store_slug:'north', store_name:'Север', article:'SKU-01', id:'1', name:'Лампа А',
   rating:4, reviews_count:7, is_new:true, sales_days:4, data_issues:[{detail:'Нет закупки'}],
@@ -29,7 +30,8 @@ function open(override?: (path: string, init?: RequestInit) => Response | Promis
   vi.stubGlobal('OzonTableLayout',{anchorFilter:vi.fn()})
   vi.stubGlobal('OzonReportUpdates', {watch: vi.fn()})
   const calls: string[] = []
-  vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+  vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+    const path = requestPath(input)
     calls.push((init?.method ?? 'GET') + ' ' + path)
     const result = override?.(path, init)
     if (result) return result
@@ -351,7 +353,7 @@ it('неуспешная запись оставляет черновик до �
 it('401 при записи вызывает одну проверку сессии без повтора PUT', async () => {
   // Given
   const calls = open((path,init) => init?.method === 'PUT' || path.endsWith('/session')
-    ? Response.json({}, {status:401}) : undefined)
+    ? Response.json({detail:'auth_required'}, {status:401}) : undefined)
   await screen.findByDisplayValue('План')
   // When
   fireEvent.change(field(),{target:{value:'Тест'}})

@@ -13,6 +13,7 @@ import { combine } from './products'
 import type { Product } from './products'
 import { ProductDrawer } from './ProductDrawer'
 import { ProductTable } from '../unit-economics/ProductTable'
+import { WarehouseError } from '../layout/WarehouseError'
 import { columnReady, useProductTable, type ListingProps } from './ProductTable'
 
 const styles = ['yandex/calculator.css?v=20261020-category-picker']
@@ -106,13 +107,20 @@ export default function YandexEconomics({ userId }: { userId?: number }) {
       .some(value => value.toLocaleLowerCase('ru').includes(term))),
   )
   const resources = [catalog, turnover, stock, calculations, context]
+  const [retryMessage, setRetryMessage] = useState<string>()
   const failed = resources.flatMap(resource => resource.state.status === 'error'
     ? [{ error: resource.state.error, retry: resource.retry }] : [])
-  const failure = failed.length ? {
-    error: new Error('Не удалось загрузить данные Яндекс Маркета. ' + [...new Set(failed.map(({error}) =>
-      error instanceof Error ? error.message : 'Повторите попытку.'))].join(' ')),
-    retry: () => failed.forEach(resource => resource.retry()),
-  } : undefined
+  const messages = failed.map(({ error }) => error instanceof Error && !(error instanceof TypeError) && error.message
+    ? error.message : 'Проверьте подключение и попробуйте ещё раз.')
+  const message = [...new Set(messages)].join(' ')
+  const waiting = resources.some(resource => resource.state.status === 'loading')
+  if (retryMessage && !waiting) setRetryMessage(undefined)
+  const detail = message || (waiting && retryMessage)
+
+  function retryFailed() {
+    setRetryMessage(message)
+    failed.forEach(resource => resource.retry())
+  }
   const pendingFilter = rows.length > 0 && ((segment === 'new' && !ready.catalog) ||
     (segment === 'negative' && !ready.calculations) ||
     Object.entries(filters).some(([id, value]) => value && !columnReady(ready, id)))
@@ -130,11 +138,13 @@ export default function YandexEconomics({ userId }: { userId?: number }) {
           onChange: ({ value }) => setSegment(value),
         }}
         columns={{ id: 'yandex-column-panel', groups: columnGroups, ...panelOptions(prefs, labels, saveColumns) }} />
-      <ProductListing key={JSON.stringify([search, store, segment, period])}
+      {detail && <WarehouseError title="Не удалось загрузить данные Яндекс Маркета"
+        detail={detail} onRetry={failed.length ? retryFailed : undefined} />}
+      <ProductListing key={JSON.stringify([search, store, segment, period])} hidden={!!detail}
         preferenceKey={userId == null ? undefined : preferenceKey}
         scale={prefs.scale} tableScale={prefs.tableScale} groups={groups} sort={sort} onSort={setSort}
         filters={filters} onFilter={(id, value) => setFilters({ ...filters, [id]: value })}
-        ready={ready} loadingRows={loadingRows} failure={failure} rows={loadingRows ? [] : filtered}
+        ready={ready} loadingRows={loadingRows} rows={loadingRows ? [] : filtered}
         selected={selected} onOpen={open} period={activePeriod} />
       {selected && <ProductDrawer key={selected.key} product={rows.find(row => row.key === selected.key) ?? selected}
         period={period} onClose={close} />}
@@ -142,7 +152,7 @@ export default function YandexEconomics({ userId }: { userId?: number }) {
   </EconomicsLayout>
 }
 
-function ProductListing(props: ListingProps) {
+function ProductListing(props: ListingProps & { hidden: boolean }) {
   const table = useProductTable(props)
-  return <ProductTable {...table} />
+  return props.hidden ? null : <ProductTable {...table} />
 }

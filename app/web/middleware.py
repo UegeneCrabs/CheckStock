@@ -1,22 +1,17 @@
 import time
-from urllib.parse import urlsplit
 
 from fastapi import Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse
-from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.datastructures import MutableHeaders
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.access import auth
 from app.config import settings
 from app.core.constants import (
     MARKETPLACE_READ_API,
-    OZON_ANALYTICS,
-    UI_AUTH,
     UI_ECONOMICS,
     YANDEX_ECONOMICS_API,
     HTTPMethod,
@@ -24,28 +19,21 @@ from app.core.constants import (
     UiAuthError,
     WebErrorCode,
 )
-from app.core.feature_toggles import FEATURE_TOGGLES
 from app.core.logging_config import new_request_id, request_id_context, tagged_logger
-from app.dto.identity import SessionToken
 from app.dto.ui import UiSessionError
-from app.web.routers.ui_auth import session_token as ui_session_token
+from app.web import react_api
+from app.web.session_cookie import matches_origin_host, session_token
 
 PUBLIC_PATHS = {"/healthz", "/readyz", "/login", "/logout"}
 QUIET_PATH_PREFIXES = ("/static/",)
 logger = tagged_logger(__name__, "web", "middleware")
 
 
-def _is_ui_ozon_analyzer(path: str, method: str) -> bool:
-    if (path, method) in (
-        (OZON_ANALYTICS.analyzer_api, HTTPMethod.GET),
-        (OZON_ANALYTICS.analyzer_notes_api, HTTPMethod.POST),
-    ):
-        return True
-
-    parent, _, resource = path.rpartition("/")
-    return bool(resource) and (
-        (parent == OZON_ANALYTICS.forecast_settings_api and method in (HTTPMethod.GET, HTTPMethod.PUT))
-        or (parent == OZON_ANALYTICS.analyzer_notes_api and method == HTTPMethod.PUT)
+def _react_rejection(detail: UiAuthError, status: HTTPStatus) -> JSONResponse:
+    return JSONResponse(
+        UiSessionError(detail=detail).model_dump(mode="json"),
+        status_code=status,
+        headers={"Cache-Control": "no-store"},
     )
 
 
@@ -59,44 +47,52 @@ class AuthenticationMiddleware:
             return
         request = Request(scope, receive)
         path = request.url.path
-        origin = settings.ui_origin
-        ui_host = origin is not None and request.headers.getlist("host") == [urlsplit(origin).netloc]
         via_ui_proxy = path.startswith(f"{UI_ECONOMICS.proxy_prefix}/api/")
         if via_ui_proxy:
             path = path.removeprefix(UI_ECONOMICS.proxy_prefix)
-        is_read_api_v2 = YANDEX_ECONOMICS_API.contains(path) or MARKETPLACE_READ_API.contains(path)
-        is_ui_economics = path in (
-            UI_ECONOMICS.context_path,
-            UI_ECONOMICS.comments_path,
-            UI_ECONOMICS.ozon_path,
-        ) or path.startswith(f"{UI_ECONOMICS.ozon_path}/")
-        toggle_roots = (FEATURE_TOGGLES.personal_path, FEATURE_TOGGLES.admin_path)
-        toggle_path = path in toggle_roots or path.startswith(
-            (f"{FEATURE_TOGGLES.personal_path}/", f"{FEATURE_TOGGLES.admin_path}/")
-        )
-        admin_prefix = f"{FEATURE_TOGGLES.admin_path}/"
-        assignment_key = path.removeprefix(admin_prefix)
-        is_ui_toggle = path in toggle_roots or (
-            path.startswith(admin_prefix) and bool(assignment_key) and "/" not in assignment_key
-        )
-        allowed_ui_path = ui_host and (
-            is_ui_economics
-            or is_ui_toggle
-            or (
-                via_ui_proxy
-                and (
-                    _is_ui_ozon_analyzer(path, request.method)
-                    or (is_read_api_v2 and request.method == HTTPMethod.GET)
-                )
+        is_ui_auth = react_api.auth_path(path)
+        is_ui_toggle = react_api.toggle_path(path)
+        is_react_api = via_ui_proxy or is_ui_auth or is_ui_toggle
+        if is_react_api:
+            method = react_api.requested_method(request)
+            origin = settings.ui_origin
+            if origin is None or not matches_origin_host(request, settings.browser_api_origin):
+                rejection = _react_rejection(UiAuthError.NOT_FOUND, HTTPStatus.NOT_FOUND)
+                await rejection(scope, receive, send)
+                return
+            account_method = react_api.account_method(path, proxied=via_ui_proxy)
+            allowed = (
+                method == account_method
+                if account_method is not None
+                else (via_ui_proxy and react_api.allows_data_route(path, method))
             )
-        )
-        if (via_ui_proxy and not allowed_ui_path) or (toggle_path and not (ui_host and is_ui_toggle)):
-            await JSONResponse(
-                {"detail": UiAuthError.NOT_FOUND},
-                status_code=HTTPStatus.NOT_FOUND,
-                headers={"Cache-Control": "no-store"},
-            )(scope, receive, send)
-            return
+            if not allowed:
+                if account_method is not None and request.method != HTTPMethod.OPTIONS:
+                    response = JSONResponse(
+                        {"detail": HTTPStatus.METHOD_NOT_ALLOWED.phrase},
+                        status_code=HTTPStatus.METHOD_NOT_ALLOWED,
+                        headers={
+                            "Allow": account_method,
+                            "Cache-Control": "no-store" if is_ui_auth else "private, no-store",
+                        },
+                    )
+                else:
+                    response = _react_rejection(UiAuthError.NOT_FOUND, HTTPStatus.NOT_FOUND)
+                await response(scope, receive, send)
+                return
+            allowed_origin = origin if request.headers.getlist("origin") == [origin] else None
+            if request.method == HTTPMethod.OPTIONS:
+                preflight = react_api.preflight(request, method, allowed_origin)
+                preflight_origin = allowed_origin if preflight.status_code == HTTPStatus.NO_CONTENT else None
+                await preflight(
+                    scope, receive, react_api.cors_sender(send, preflight_origin, is_preflight=True)
+                )
+                return
+            send = react_api.cors_sender(send, allowed_origin, is_preflight=False)
+            if request.method != HTTPMethod.GET and allowed_origin is None:
+                rejection = _react_rejection(UiAuthError.INVALID_ORIGIN, HTTPStatus.FORBIDDEN)
+                await rejection(scope, receive, send)
+                return
 
         async def forward(control: str | None = None) -> None:
             async def send_with_policy(message: Message) -> None:
@@ -106,19 +102,9 @@ class AuthenticationMiddleware:
 
             await self.app(scope, receive, send_with_policy if control else send)
 
-        if path == UI_AUTH.prefix or path.startswith(f"{UI_AUTH.prefix}/"):
-            if path not in UI_AUTH.paths or not ui_host:
-                error = UiSessionError(detail=UiAuthError.NOT_FOUND)
-                response = JSONResponse(error.model_dump(mode="json"), status_code=HTTPStatus.NOT_FOUND)
-            elif request.method == HTTPMethod.POST and request.headers.getlist("origin") != [origin]:
-                error = UiSessionError(detail=UiAuthError.INVALID_ORIGIN)
-                response = JSONResponse(error.model_dump(mode="json"), status_code=HTTPStatus.FORBIDDEN)
-            else:
-                request.state.user = None
-                await forward("no-store")
-                return
-            response.headers["Cache-Control"] = "no-store"
-            await response(scope, receive, send)
+        if is_ui_auth:
+            request.state.user = None
+            await forward("no-store")
             return
 
         from app.web.routers.agent_mcp import PUBLIC_PATHS as MCP_PUBLIC_PATHS
@@ -140,23 +126,7 @@ class AuthenticationMiddleware:
             request.state.user = None
             await forward()
             return
-        use_ui_session = allowed_ui_path
-        if use_ui_session:
-            if request.method not in (HTTPMethod.GET, HTTPMethod.HEAD, HTTPMethod.OPTIONS) and (
-                request.headers.getlist("origin") != [origin]
-            ):
-                await JSONResponse(
-                    {"detail": UiAuthError.INVALID_ORIGIN},
-                    status_code=HTTPStatus.FORBIDDEN,
-                    headers={"Cache-Control": "no-store"},
-                )(scope, receive, send)
-                return
-            token = ui_session_token(request)
-        else:
-            try:
-                token = SessionToken(value=request.cookies.get(auth.SESSION_COOKIE, ""))
-            except ValidationError:
-                token = None
+        token = session_token(request)
         try:
             user = (
                 await run_in_threadpool(request.app.state.container.identity.user_for_token, token)
@@ -173,20 +143,21 @@ class AuthenticationMiddleware:
             )(scope, receive, send)
             return
         request.state.user = user
+        is_read_api_v2 = YANDEX_ECONOMICS_API.contains(path) or MARKETPLACE_READ_API.contains(path)
         if user is None or not user.is_active:
             wants_json = (
                 "application/json" in request.headers.get("accept", "")
                 or request.headers.get("x-requested-with") == "fetch"
             )
             denied: Response
-            if use_ui_session or is_read_api_v2 or wants_json or request.method != "GET":
+            if is_react_api or is_read_api_v2 or wants_json or request.method != "GET":
                 denied = JSONResponse(
                     {"ok": False, "error": "Требуется вход в систему"},
                     status_code=401,
                     headers={"Cache-Control": "private, no-store"}
                     if is_read_api_v2
                     else {"Cache-Control": "no-store"}
-                    if use_ui_session
+                    if is_react_api
                     else None,
                 )
             else:
@@ -196,7 +167,7 @@ class AuthenticationMiddleware:
         if via_ui_proxy:
             scope = {**scope, "path": path}
         private = (
-            use_ui_session
+            is_react_api
             or is_read_api_v2
             or path.startswith(
                 (

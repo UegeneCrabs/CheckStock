@@ -111,7 +111,7 @@
 <a id="login-api-auth-login-post"></a>
 ### POST /api/auth/login
 
-Доступ — Точная проверка Host и Origin, отдельная UI-сессия. [Авторизация](02-auth-and-access.md).
+Доступ — канонический Host, точный Origin React и общая сессия. [Авторизация](02-auth-and-access.md).
 
 Параметры path/query в OpenAPI отсутствуют.
 
@@ -128,7 +128,7 @@
 <a id="session-api-auth-session-get"></a>
 ### GET /api/auth/session
 
-Доступ — Точная проверка Host и Origin, отдельная UI-сессия. [Авторизация](02-auth-and-access.md).
+Доступ — канонический Host и общая сессия. React читает ответ по точному Origin. [Авторизация](02-auth-and-access.md).
 
 Параметры path/query в OpenAPI отсутствуют.
 
@@ -141,7 +141,7 @@
 <a id="logout-api-auth-logout-post"></a>
 ### POST /api/auth/logout
 
-Доступ — Точная проверка Host и Origin, отдельная UI-сессия. [Авторизация](02-auth-and-access.md).
+Доступ — канонический Host, точный Origin React и отзыв общей сессии. [Авторизация](02-auth-and-access.md).
 
 Параметры path/query в OpenAPI отсутствуют.
 

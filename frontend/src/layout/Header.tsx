@@ -6,7 +6,7 @@ import { canManageFeatureToggles } from '../feature-toggles/access'
 import { legacyPageUrl } from '../legacy-navigation'
 import { adminPage, featureTogglesPage, integrationsPage, isPageActive, pages, profilePage } from '../pages'
 import type { Marketplace } from '../pages'
-import { Icon } from './Icon'
+import { Icon, RocketGlyph } from './Icon'
 import { Navigation } from './Navigation'
 
 const marketplaceNames: Record<Marketplace, string> = {
@@ -75,10 +75,7 @@ function RocketMark({ rocketRef }: { rocketRef: RefObject<SVGSVGElement | null> 
         <svg ref={rocketRef} key={flight} className={flight ? 'rocket-flight' : undefined}
           width="26" height="26" viewBox="0 0 32 32">
           <g transform="rotate(45 16 16)">
-            <path fill="#ffca55" d="M13 24q3 13 6 0Z" />
-            <path fill="#c7d9ff" d="M11 14Q5 17 6 25l6-4h8l6 4q1-8-5-11Z" />
-            <path fill="white" d="M16 1Q7 9 12 23h8Q25 9 16 1Z" />
-            <circle cx="16" cy="12" r="3" fill="#4665ef" />
+            <RocketGlyph />
           </g>
         </svg>
       </span>

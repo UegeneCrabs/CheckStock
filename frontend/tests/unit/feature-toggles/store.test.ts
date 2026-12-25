@@ -2,7 +2,7 @@ import { act } from '@testing-library/react'
 import { expect, it } from 'vitest'
 import { useSession } from '../../../src/auth/session'
 import {
-  catalog, connectWith, deferredResponse, flags, installTransport, personalPath, profile,
+  catalog, connectWith, deferredResponse, flags, installTransport, logoutPath, personalPath, profile, sessionPath,
   renderValue, signIn, toggleApi, toggleStore, transport,
 } from './harness'
 
@@ -20,7 +20,7 @@ it('выключает флаг до получения ответа logout', as
   act(() => { exiting = useSession.getState().logout() })
   // Then
   expect(value.current).toBe(false)
-  expect(transport).toHaveBeenLastCalledWith('/api/auth/logout', expect.anything())
+  expect(transport).toHaveBeenLastCalledWith(logoutPath, expect.anything())
   await act(async () => { pending.resolve(new Response(null, { status: 204 })); await exiting })
 })
 
@@ -101,7 +101,7 @@ it('игнорирует поздний 401 прежней сессии без �
   // Then
   expect(value.current).toBe(true)
   expect(useSession.getState().session).toMatchObject({ profile: { id: 3 } })
-  expect(transport).not.toHaveBeenCalledWith('/api/auth/session', expect.anything())
+  expect(transport).not.toHaveBeenCalledWith(sessionPath, expect.anything())
 })
 
 // allureid: f8b3bb8e-d664-4742-9326-8b0713eb1261

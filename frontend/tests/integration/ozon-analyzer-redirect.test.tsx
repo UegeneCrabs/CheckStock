@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import App from '../../src/App'
 import { useSession } from '../../src/auth/session'
 import { analyzerData, analyzerName } from '../fixtures/analyzer-route-data'
+import { requestPath } from '../fixtures/request-path'
 
 const path = '/analytics/ozon/analyzer'
 const legacy = 'https://legacy.example.test'
@@ -36,7 +37,7 @@ function flags(enabled: boolean) {
 }
 
 function stubRequests(session: Response | Promise<Response>, toggles: Response | Promise<Response>) {
-  const fetchMock = vi.fn(async (url: string) => {
+  const fetchMock = vi.fn(async (url: string, _options?: RequestInit) => {
     if (url === '/api/auth/session') return session
     if (url === personalApi) return toggles
     if (url === '/static/checkstock-ui/api/ui/context') return Response.json({ stores: [] })
@@ -46,7 +47,7 @@ function stubRequests(session: Response | Promise<Response>, toggles: Response |
     }
     throw new Error('Unexpected request ' + url)
   })
-  vi.stubGlobal('fetch', fetchMock)
+  vi.stubGlobal('fetch', (input: string, options?: RequestInit) => fetchMock(requestPath(input), options))
   return fetchMock
 }
 
@@ -81,7 +82,7 @@ it('ожидает сессию и флаг перед загрузкой таб
   open(target)
 
   // Then
-  expect(screen.getByText('Проверяем сессию…')).toBeTruthy()
+  expect(screen.getByText('Загружаем РАКЕТУ…')).toBeTruthy()
   expect(screen.queryByRole('table')).toBeNull()
 
   // When

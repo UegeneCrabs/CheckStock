@@ -1,25 +1,12 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { legacy } from './redirect-fixtures'
+import { legacy, login, saveAssignments, startSession } from './redirect-fixtures'
 const stock = '/stock'
 const ozon = '/sales/unit-economics-1c/ozon'
 const query = '?store=test-ozon&period_days=14'
 const hash = '#details'
 const adminPath = '/admin/feature-toggles'
-const adminApi = '/static/checkstock-ui/api/admin/feature-toggles'
 const key = 'redirect_ozon_economics_to_react'
-
-async function login(page: Page, account: 'admin' | 'a' | 'b') {
-  await page.getByLabel('Логин').fill(account)
-  await page.getByLabel('Пароль').fill('feature-test-password')
-  await page.getByRole('button', { name: 'Войти', exact: true }).click()
-}
-
-async function startSession(page: Page, origin: string, account: 'admin' | 'a' | 'b') {
-  await page.goto(origin + '/login')
-  await login(page, account)
-  await expect(page).toHaveURL(origin + stock)
-}
 
 async function expectLegacyOzon(page: Page, target: string) {
   await expect(page).toHaveURL(legacy + target)
@@ -38,16 +25,8 @@ async function openOzonMenu(page: Page) {
   await page.getByRole('link', { name: 'Ozon', exact: true }).click()
 }
 
-async function assignments(page: Page, ids: number[]) {
-  const status = await page.evaluate(async ({ path, ids }) => {
-    const response = await fetch(path, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled_user_ids: ids }),
-    })
-    return response.status
-  }, { path: adminApi + '/' + key, ids })
-  expect(status).toBe(200)
+function assignments(page: Page, ids: number[]) {
+  return saveAssignments(page, key, ids)
 }
 
 // allureid: a73320a7-e7b0-473b-9800-4a3384b018f9
@@ -75,7 +54,7 @@ test('переходит из меню FastAPI на React и остаётся п
 })
 
 // allureid: 43bf89a5-6fe9-48d8-8913-9069a36a3690
-test('после входа в React восстанавливает адрес прямой ссылки FastAPI', async ({ browser, baseURL, page }) => {
+test('прямая ссылка FastAPI сохраняет адрес в React при действующей общей сессии', async ({ browser, baseURL, page }) => {
   // Given
   const ui = baseURL!
   const admin = await browser.newPage({ baseURL })
@@ -87,9 +66,6 @@ test('после входа в React восстанавливает адрес �
 
     // When
     await page.goto(legacy + target)
-    await expect(page).toHaveURL(ui + '/login')
-    await login(page, 'a')
-
     // Then
     await expectReactOzon(page, ui + target)
   } finally {
@@ -136,7 +112,7 @@ test('шапка React открывает юнит-экономику Ozon по 
 })
 
 // allureid: 8ac2f378-b84c-4e8e-ae6f-6860b9900d62
-test('возвращает на FastAPI одним переходом при разных сессиях', async ({ browser, baseURL, page }) => {
+test('возвращает на FastAPI одним переходом после смены общей сессии', async ({ browser, baseURL, page }) => {
   // Given
   const ui = baseURL!
   const admin = await browser.newPage({ baseURL })
@@ -165,10 +141,14 @@ test('возвращает на FastAPI одним переходом при р�
 })
 
 // allureid: 16bf84b6-7f5b-4c7e-97bc-05d2750e6060
-test('после возврата без сессии FastAPI ведёт на штатную стартовую', async ({ baseURL, page }) => {
+test('FastAPI при отзыве сессии во время возврата ведёт через форму на штатную стартовую', async ({ baseURL, page }) => {
   // Given
   const ui = baseURL!
   await startSession(page, ui, 'b')
+  await page.route(legacy + ozon + '?ui=legacy', async route => {
+    await page.context().request.get(legacy + '/logout', { maxRedirects: 0 })
+    await route.continue()
+  })
 
   // When
   await page.goto(ui + ozon)

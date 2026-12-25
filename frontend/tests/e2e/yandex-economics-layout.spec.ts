@@ -1,13 +1,14 @@
 import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
 import type { Coverage } from '../../src/ozon/api'
-import { assignToggle, choosePeriod, flag, personalApi, startSession, yandexFlag } from './redirect-fixtures'
+import { assignToggle, choosePeriod, flag, legacy, personalApi, startSession, yandexFlag } from './redirect-fixtures'
 
 const path = '/sales/unit-economics-1c/yandex-market'
-const api = '/static/checkstock-ui/api/v2' + path
-const marketplaceApi = '/static/checkstock-ui/api/v2/marketplaces/yandex-market'
+const api = legacy + '/static/checkstock-ui/api/v2' + path
+const marketplaceApi = legacy + '/static/checkstock-ui/api/v2/marketplaces/yandex-market'
 const catalogApi = marketplaceApi + '/products'
 const turnoverApi = marketplaceApi + '/turnover'
+const contextPath = legacy + '/static/checkstock-ui/api/ui/context'
 const mobile = { width: 390, height: 844 }
 const title = 'Светильник настольный с регулируемой яркостью и сенсорным управлением'
 const products = Array.from({ length: 101 }, (_, i) => ({
@@ -40,7 +41,7 @@ async function mockTable(page: Page, offset = 0) {
   rows.splice(offset, 0, products[0], products[1])
   await page.route('**/lamp.svg', route => route.fulfill({ contentType: 'image/svg+xml',
     body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 70 90"><path fill="#4476af" d="M12 38L26 10H44L58 38H38V72H52V78H18V72H32V38Z"/></svg>' }))
-  await page.route('/static/checkstock-ui/api/ui/context', route => route.fulfill({ json: { ok: true,
+  await page.route(contextPath, route => route.fulfill({ json: { ok: true,
     stores: ['north', 'south'].map(slug => ({ slug, name: slug, marketplaces: ['YANDEX MARKET'] })) } }))
   await page.route(catalogApi, route => route.fulfill({ json: { ok: true, products: [
     ...products.slice().reverse(), { article: 'extra', store_slug: 'north', name: 'Лишний' },
@@ -587,7 +588,7 @@ test('на телефоне после ошибки карточки досту�
 })
 
 const ozonPath = '/sales/unit-economics-1c/ozon'
-const ozonApi = '/static/checkstock-ui/api/unit-economics-1c/'
+const ozonApi = legacy + '/static/checkstock-ui/api/unit-economics-1c/'
 const comments = ozonApi + 'product-comments/OZON'
 const ozonRows = products.map((p, i) => ({
   ...p, id: String(i), store_name: p.store_slug, barcode: i === 1 ? null : p.barcode,
@@ -598,7 +599,7 @@ const ozonRows = products.map((p, i) => ({
 }))
 
 async function mockOzon(page: Page) {
-  await page.route('/static/checkstock-ui/api/ui/context', route => route.fulfill({json: {
+  await page.route(contextPath, route => route.fulfill({json: {
     economics_preview:true, stores:['north','south'].map(slug => ({slug,name:slug,marketplaces:['OZON']})),
   }}))
   for (const resource of ['catalog','metrics']) {
@@ -704,7 +705,6 @@ test('Ozon сохраняет клеточные шиммеры без аним�
   const productsGate = new Promise<void>(resolve => { releaseProducts = resolve })
   const commentsGate = new Promise<void>(resolve => { releaseComments = resolve })
   const contextGate = new Promise<void>(resolve => { releaseContext = resolve })
-  const contextPath = '/static/checkstock-ui/api/ui/context'
   await page.route(contextPath, async route => {
     await contextGate
     await route.fallback()
@@ -723,7 +723,7 @@ test('Ozon сохраняет клеточные шиммеры без аним�
   // When
   await page.setViewportSize(viewport(1440))
   await page.emulateMedia({reducedMotion:'no-preference'})
-  const contextRequest = page.waitForRequest(request => new URL(request.url()).pathname === contextPath)
+  const contextRequest = page.waitForRequest(request => request.url() === contextPath)
   await page.goto(ozonPath)
   await contextRequest
 
@@ -941,7 +941,7 @@ test('Ozon объединяет верхний поиск и точный выб
   const requests: string[] = []
   page.on('request', request => {
     const url = new URL(request.url())
-    if (url.pathname.startsWith(ozonApi) && !/\/table-(events|version)$/.test(url.pathname)) requests.push(request.url())
+    if (url.href.startsWith(ozonApi) && !/\/table-(events|version)$/.test(url.pathname)) requests.push(request.url())
   })
   // When
   await searchBox(page).fill('АМП')
@@ -1003,7 +1003,7 @@ test('Ozon сохраняет прежние ширины без примене�
 
 const settings = (page:Page) => page.getByRole('button',{name:'Колонки',exact:true})
 const option = (page:Page,name:string) => page.locator('.ue1c-column-option').filter({has:page.getByRole('checkbox',{name,exact:true})})
-const searchBox = (page:Page) => page.getByLabel('Поиск по всем столбцам таблицы')
+const searchBox = (page:Page) => page.getByRole('searchbox',{name:'Поиск по всем столбцам таблицы'})
 const turnover = (page:Page) => page.locator('.ue1c-totals-row [data-column-group=actual]').first()
 
 async function openFilter(page:Page,label:string) {
@@ -1024,7 +1024,7 @@ test('переходы между площадками изолируют нас
   await assignToggle(browser,baseURL!,flag,[2])
   await mockTable(page)
   await mockOzon(page)
-  await page.route('/static/checkstock-ui/api/ui/context',route => route.fulfill({json:{
+  await page.route(contextPath,route => route.fulfill({json:{
     ok:true, economics_preview:true,stores:['north','south'].map(slug => ({slug,name:slug,marketplaces:['OZON','YANDEX MARKET']})),
   }}))
   await page.evaluate(([ym,oz]) => {
@@ -1041,8 +1041,7 @@ test('переходы между площадками изолируют нас
   await page.getByLabel('Магазин',{exact:true}).selectOption('north')
   await expect(page.getByText('Итого · 100',{exact:true})).toBeVisible()
   const ymFilter = await openFilter(page,'ТО, ₽')
-  await ymFilter.getByText('Сбросить',{exact:true}).click()
-  await ymFilter.getByRole('checkbox').first().check()
+  await ymFilter.getByRole('checkbox').first().uncheck()
   await ymFilter.getByText('OK').click()
   await expect(page.getByText('Итого · 99',{exact:true})).toBeVisible()
   const ymComments = page.locator('col[data-column-group=comments]')
@@ -1222,7 +1221,7 @@ test('ЯМ хранит два масштаба независимо от шир
   await page.reload()
   // Then
   await expect(comments).toHaveCSS('font-size','14.4px')
-  expect(await width()).toBeCloseTo(base * 1.2 + 10,1)
+  await expect.poll(width).toBeCloseTo(base * 1.2 + 10,1)
   const cookie = (await page.context().cookies()).find(({name}) => name === yandexKey + '.comment-width')
   expect(cookie?.expires).toBeGreaterThan(Date.now() / 1000)
   await expect(photo).toBeVisible()

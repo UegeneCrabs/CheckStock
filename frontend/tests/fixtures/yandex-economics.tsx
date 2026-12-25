@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-rou
 import { vi } from 'vitest'
 import YandexEconomics from '../../src/yandex-economics/YandexEconomics'
 import type { AddressedCalculation, Calculation } from '../../src/yandex-economics/api'
+import { requestPath } from './request-path'
 
 export const page = '/sales/unit-economics-1c/yandex-market'
 export const base = '/static/checkstock-ui/api/v2' + page
@@ -88,7 +89,7 @@ export function network(override?: (url: URL, options?: RequestInit) => Response
     }
     throw new Error('Unexpected request ' + path)
   })
-  vi.stubGlobal('fetch', fetchMock)
+  vi.stubGlobal('fetch', (input: string, options?: RequestInit) => fetchMock(requestPath(input), options))
   return fetchMock
 }
 

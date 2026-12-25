@@ -12,7 +12,7 @@ from sqlalchemy import insert, select, update
 from app.access.auth import SESSION_COOKIE
 from app.config import settings
 from app.container import ApplicationContainer
-from app.core.constants import UI_AUTH, UI_ECONOMICS, OrderScheme
+from app.core.constants import UI_ECONOMICS, OrderScheme
 from app.core.domain import MOSCOW_TIMEZONE
 from app.dto.identity import CreateUserCommand
 from app.dto.orders import OzonOrderDayState
@@ -47,7 +47,11 @@ class MarketplaceReadFixture:
         path = Path(self.enterContext(TemporaryDirectory())) / "marketplaces.sqlite"
         self.async_db = AsyncDatabase(url="", path=path)
         self.enterContext(patch("app.repositories.core.DB_PATH", path))
-        for setting, value in (("economics_preview_enabled", True), ("ui_origin", UI)):
+        for setting, value in (
+            ("economics_preview_enabled", True),
+            ("ui_origin", UI),
+            ("legacy_origin", MAIN),
+        ):
             self.addCleanup(object.__setattr__, settings, setting, getattr(settings, setting))
             object.__setattr__(settings, setting, value)
 
@@ -66,7 +70,6 @@ class MarketplaceReadFixture:
         )
         self.user_id = user
         self.main_cookie = f"{SESSION_COOKIE}={self.identity.start_session(user).value}"
-        self.ui_cookie = f"{UI_AUTH.secure_cookie}={self.identity.start_session(user).value}"
         self.stores = ("trusthome", "rimili", "gogol")
         self.enterContext(patch("app.access.resources.accessible_stores", side_effect=self.allowed_stores))
         app = create_app(container)
@@ -79,8 +82,8 @@ class MarketplaceReadFixture:
 
     async def request(self, path, *, ui=False, cookie=None, method="GET", **params):
         if cookie is None:
-            cookie = self.ui_cookie if ui else self.main_cookie
-        prefix = UI + UI_ECONOMICS.proxy_prefix if ui else MAIN
+            cookie = self.main_cookie
+        prefix = MAIN + UI_ECONOMICS.proxy_prefix if ui else MAIN
         return await self.client.request(
             method,
             prefix + path,
@@ -293,13 +296,13 @@ class MarketplaceReadTests(MarketplaceReadFixture, unittest.IsolatedAsyncioTestC
                 created_at=datetime.now(UTC),
             )
         )
-        cookie_names = {False: SESSION_COOKIE, True: UI_AUTH.secure_cookie}
-        expired = {ui: self.identity.start_session(self.user_id).value for ui in cookie_names}
-        inactive = {ui: self.identity.start_session(disabled).value for ui in cookie_names}
+        expired = self.identity.start_session(self.user_id).value
+        inactive = self.identity.start_session(disabled).value
+        retired = self.main_cookie.replace(SESSION_COOKIE, "__Host-paketa_ui_session", 1)
         async with self.async_db.transaction(write=True) as conn:
             await conn.execute(
                 update(SessionRecord)
-                .where(SessionRecord.token.in_(list(expired.values())))
+                .where(SessionRecord.token == expired)
                 .values(expires_at="2000-01-01T00:00:00+00:00")
             )
             await conn.execute(update(UserRecord).where(UserRecord.id == disabled.root).values(is_active=0))
@@ -310,9 +313,9 @@ class MarketplaceReadTests(MarketplaceReadFixture, unittest.IsolatedAsyncioTestC
                 for ui in (False, True):
                     for cookie in (
                         "",
-                        self.main_cookie if ui else self.ui_cookie,
-                        f"{cookie_names[ui]}={expired[ui]}",
-                        f"{cookie_names[ui]}={inactive[ui]}",
+                        retired,
+                        f"{SESSION_COOKIE}={expired}",
+                        f"{SESSION_COOKIE}={inactive}",
                     ):
                         reply = await self.request(path, ui=ui, cookie=cookie)
                         self.assert_response(reply, 401)
@@ -390,7 +393,12 @@ class MarketplaceReadTests(MarketplaceReadFixture, unittest.IsolatedAsyncioTestC
                         for method in ("HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
                     ]
                 )
-                rejected.append(await self.request(UI_ECONOMICS.proxy_prefix + path))
+                rejected.append(
+                    await self.client.get(
+                        UI + UI_ECONOMICS.proxy_prefix + path,
+                        headers={"Origin": UI, "Cookie": self.main_cookie},
+                    )
+                )
                 for response in rejected:
                     self.assertEqual(response.status_code, 404)
                     self.assertEqual(response.headers.get("cache-control"), "no-store")

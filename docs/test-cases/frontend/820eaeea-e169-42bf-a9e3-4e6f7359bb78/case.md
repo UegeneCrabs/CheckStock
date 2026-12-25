@@ -4,7 +4,7 @@ task: codex/yandex-unit-economics-toggle
 type: automated
 ---
 
-# E07 · Возврат с React завершается при разных аккаунтах на двух сайтах (AC3, AC4)
+# E07 · Возврат с React завершается после смены общей сессии (AC3, AC4)
 
 [План и критерии](../../../tasks/codex/yandex-unit-economics-toggle/plan.md#ожидаемое-поведение-и-критерии-приёмки) · [Краткие сценарии](../../../tasks/codex/yandex-unit-economics-toggle/test-cases.md)
 
@@ -12,11 +12,11 @@ type: automated
 
 ## Предусловия
 
-Использовать [общие тестовые данные](../../../tasks/codex/yandex-unit-economics-toggle/test-cases.md#тестовые-данные). В одном браузерном контексте одновременно действуют разные сессии. A может просматривать данные в FastAPI. Перед открытием включить запись переходов верхнего уровня по P.
+Использовать [общие тестовые данные](../../../tasks/codex/yandex-unit-economics-toggle/test-cases.md#тестовые-данные). В одном браузерном контексте сначала войти на FastAPI как A, завершить его сессию и войти в React как B. Перед открытием включить запись переходов верхнего уровня по P.
 
 ## Данные
 
-В FastAPI вошёл A с флагом, в React — B без флага. Прямой `React + P?Q&ui=react&ui=old#details`.
+У A флаг включён, у текущего пользователя B флаг выключен. Прямой `React + P?Q&ui=react&ui=old#details`.
 
 ## Шаги
 

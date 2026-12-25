@@ -1,7 +1,7 @@
 import {
   ArrowDown, ArrowUp, ArrowUpDown, Bot, Box, Calculator, CalendarDays, ChartColumn,
   ChartNoAxesCombined, ChevronRight, ChevronDown, Copy, Flag, Funnel, GripVertical, KeyRound, LogOut, Maximize, Menu,
-  Minimize, Minus, Plus, Search, Settings, TrendingUp, X,
+  Minimize, Minus, Pause, Play, Plus, RotateCw, Search, Settings, TrendingUp, X,
 } from 'lucide-react'
 
 const glyphs = {
@@ -31,9 +31,23 @@ const glyphs = {
   restore: Minimize,
   integrations: KeyRound,
   logout: LogOut,
+  pause: Pause,
+  play: Play,
+  retry: RotateCw,
 }
 
 export type IconName = keyof typeof glyphs
+
+export function RocketGlyph() {
+  return (
+    <>
+      <path fill="#ffca55" d="M13 24q3 13 6 0Z" />
+      <path fill="#c7d9ff" d="M11 14Q5 17 6 25l6-4h8l6 4q1-8-5-11Z" />
+      <path fill="white" d="M16 1Q7 9 12 23h8Q25 9 16 1Z" />
+      <circle cx="16" cy="12" r="3" fill="#4665ef" />
+    </>
+  )
+}
 
 export function Icon({ name, className, size }: { name: IconName; className?: string; size?: number | string }) {
   const Glyph = glyphs[name]

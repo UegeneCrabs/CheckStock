@@ -64,9 +64,9 @@ class FeatureToggleHttpTests(unittest.IsolatedAsyncioTestCase):
         self.path = Path(self.enterContext(TemporaryDirectory())) / "feature-toggles-http.sqlite3"
         self.database = database_for_path(self.path)
         self.addCleanup(self.database.dispose)
-        ui_settings = settings.model_copy(update={"ui_origin": UI_ORIGIN})
+        ui_settings = settings.model_copy(update={"ui_origin": UI_ORIGIN, "legacy_origin": MAIN_ORIGIN})
         self.enterContext(patch("app.web.middleware.settings", ui_settings))
-        self.enterContext(patch("app.web.routers.ui_auth.settings", ui_settings))
+        self.enterContext(patch("app.web.session_cookie.settings", ui_settings))
         self._use_definitions(FeatureToggleDefinition(**ALPHA_VIEW))
 
         resources = await self.enterAsyncContext(AsyncExitStack())
@@ -108,7 +108,7 @@ class FeatureToggleHttpTests(unittest.IsolatedAsyncioTestCase):
     def _client(application: FastAPI) -> AsyncClient:
         return AsyncClient(
             transport=ASGITransport(app=application),
-            base_url=UI_ORIGIN,
+            base_url=MAIN_ORIGIN,
             follow_redirects=False,
         )
 
@@ -148,10 +148,10 @@ class FeatureToggleHttpTests(unittest.IsolatedAsyncioTestCase):
         *,
         client: AsyncClient | None = None,
         token: str = "",
-        cookie_name: str = UI_AUTH.secure_cookie,
+        cookie_name: str = SESSION_COOKIE,
         origin: tuple[str, ...] = (UI_ORIGIN,),
         host: tuple[str, ...] = (),
-        destination: str = UI_ORIGIN,
+        destination: str = MAIN_ORIGIN,
         payload: object = None,
         content: str | bytes | None = None,
         form: dict[str, str] | None = None,
@@ -176,7 +176,7 @@ class FeatureToggleHttpTests(unittest.IsolatedAsyncioTestCase):
             "POST", UI_AUTH.login_path, payload={"login": login, "password": PASSWORD}
         )
         self.assertEqual(response.status_code, 200, response.text)
-        return response.cookies[UI_AUTH.secure_cookie]
+        return response.cookies[SESSION_COOKIE]
 
     async def _login_main(self) -> str:
         response = await self._request(
@@ -308,7 +308,7 @@ class FeatureToggleHttpTests(unittest.IsolatedAsyncioTestCase):
 
     # Тест-кейс: чтение по прямому и проксированному UI-пути.
     async def _personal_ui_path(self, path: str) -> None:
-        """Тест-кейс: прочитать персональные флаги на UI-хосте.
+        """Тест-кейс: прочитать персональные флаги с Origin React на основном хосте.
 
         Ожидается 200, верный alpha и запрет кеширования.
         """
@@ -326,28 +326,32 @@ class FeatureToggleHttpTests(unittest.IsolatedAsyncioTestCase):
         self._assert_no_catalog(response)
         self._assert_assignments([2])
 
-    # Тест-кейс: UI не использует cookie основного сайта.
+    # Тест-кейс: прежняя React-cookie не даёт прав на запись.
     # allureid: 99a64aa5-30e1-4aaf-b7e8-b062dc54d512
-    async def test_only_ui_cookie_can_authorize_ui_write(self) -> None:
-        """Тест-кейс: отправить cookie основного сайта с UI Host и Origin.
+    async def test_retired_ui_cookie_cannot_authorize_write(self) -> None:
+        """Тест-кейс: отправить прежнюю React-cookie на канонический Host с точным Origin.
 
         Ожидается 401 и прежний список назначений.
         """
         # Given
-        token = await self._login_main()
+        token = self._token()
         # When
         response = await self._request(
-            "PUT", ALPHA, token=token, cookie_name=SESSION_COOKIE, payload={"enabled_user_ids": []}
+            "PUT",
+            ALPHA,
+            token=token,
+            cookie_name="__Host-paketa_ui_session",
+            payload={"enabled_user_ids": []},
         )
         # Then
         self._assert_rejected_with_unchanged_assignments(response, 401, "no-store")
 
-    # Тест-кейс: прямой API записи закрыт на основном сайте.
+    # Тест-кейс: запись назначения требует точный Origin React.
     # allureid: 18103167-f361-49bd-8332-c1f17d77060d
-    async def test_main_host_cannot_access_direct_admin_write(self) -> None:
-        """Тест-кейс: писать по прямому пути с адреса основного сайта.
+    async def test_main_origin_cannot_access_direct_admin_write(self) -> None:
+        """Тест-кейс: писать по прямому пути с Origin основного сайта.
 
-        Ожидается 404 и прежний список назначений.
+        Ожидается 403 и прежний список назначений.
         """
         # Given
         token = await self._login_main()
@@ -362,11 +366,11 @@ class FeatureToggleHttpTests(unittest.IsolatedAsyncioTestCase):
             payload={"enabled_user_ids": []},
         )
         # Then
-        self._assert_rejected_with_unchanged_assignments(response, 404, "no-store")
+        self._assert_rejected_with_unchanged_assignments(response, 403, "no-store")
 
-    # Тест-кейс: маршрут React-прокси закрыт на основном сайте.
+    # Тест-кейс: маршрут React API закрыт на хосте поддомена.
     # allureid: fcac2912-a01e-4d20-b33e-d7d19b7e90c2
-    async def test_main_host_cannot_access_proxied_admin_list(self) -> None:
+    async def test_ui_host_cannot_access_proxied_admin_list(self) -> None:
         """Тест-кейс: запрашивать каталог через proxy на чужом хосте.
 
         Ожидается 404 и отсутствие данных.
@@ -374,7 +378,7 @@ class FeatureToggleHttpTests(unittest.IsolatedAsyncioTestCase):
         # Given
         token = self._token()
         # When
-        response = await self._request("GET", PROXY + ADMIN, token=token, destination=MAIN_ORIGIN)
+        response = await self._request("GET", PROXY + ADMIN, token=token, destination=UI_ORIGIN)
         # Then
         self._assert_response(response, 404, "no-store")
         self._assert_no_catalog(response)

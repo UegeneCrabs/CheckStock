@@ -4,17 +4,17 @@ task: codex/feature-toggles
 type: automated
 ---
 
-# BH2 · Для сохранения нужен вход именно в React (AC4)
+# BH2 · Прежняя React-cookie не авторизует сохранение (AC4)
 
 [План](../../../tasks/codex/feature-toggles/plan.md) · [Краткие сценарии](../../../tasks/codex/feature-toggles/test-cases.md) · [Автотест](../../../../tests/web/routers/test_feature_toggles.py)
 
 ## Предусловия
 
-Backend HTTP integration. Полная цепочка ASGI, middleware, маршруты, identity, cookie и тестовая БД. Для записи на UI-хосте использовать точный UI Origin, если сценарий не меняет эти условия. Флаги и пользователи соответствуют [соглашению о тестовых данных](../../../tasks/codex/feature-toggles/test-cases.md).
+Backend HTTP integration. Полная цепочка ASGI, middleware, маршруты, identity, cookie и тестовая БД. Запрос отправляется на канонический API с точным `Origin` React. Флаги и пользователи соответствуют [соглашению о тестовых данных](../../../tasks/codex/feature-toggles/test-cases.md).
 
 ## Данные
 
-Запрос направлен на адрес админки React с правильным `Origin`. Тест вручную передаёт только cookie, которую ID 1 получил при входе на основной сайт.
+Запрос `PUT /api/admin/feature-toggles/alpha` передаёт токен ID 1 только в прежней `__Host-paketa_ui_session`.
 
 ## Шаги
 

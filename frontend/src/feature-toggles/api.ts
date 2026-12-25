@@ -1,3 +1,5 @@
+import { fetchApi, reactDataUrl } from '../browser-api'
+
 interface PersonalFeatureToggle {
   key: string
   enabled: boolean
@@ -23,7 +25,6 @@ export interface FeatureToggleCatalog {
   toggles: FeatureToggleAssignment[]
 }
 
-const proxyPrefix = '/static/checkstock-ui'
 const adminPath = '/api/admin/feature-toggles'
 
 export class FeatureToggleHttpError extends Error {
@@ -36,15 +37,7 @@ export class FeatureToggleHttpError extends Error {
 }
 
 async function request(path: string, options?: RequestInit): Promise<unknown> {
-  const headers = new Headers(options?.headers)
-  headers.set('Accept', 'application/json')
-  const response = await fetch(proxyPrefix + path, {
-    ...options,
-    credentials: 'same-origin',
-    cache: 'no-store',
-    redirect: 'error',
-    headers,
-  })
+  const response = await fetchApi(reactDataUrl(path), options)
   if (!response.ok) throw new FeatureToggleHttpError(response.status)
   return response.json()
 }
@@ -94,7 +87,6 @@ export async function getFeatureToggleAdmin(signal?: AbortSignal): Promise<Featu
 export async function saveFeatureToggle(key: string, userIds: readonly number[]): Promise<FeatureToggleAssignment> {
   const data = await request(`${adminPath}/${encodeURIComponent(key)}`, {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ enabled_user_ids: userIds }),
   })
   if (!isFeatureToggleAssignment(data) || data.key !== key) {

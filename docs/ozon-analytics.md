@@ -14,10 +14,10 @@
 перед загрузкой таблицы. Параметр `ui=legacy` открывает шаблон FastAPI.
 [Переходы между сайтами](feature-toggles.md#переключение-юнит-экономики-ozon).
 
-React обращается к существующему API через префикс `/static/checkstock-ui`.
+React обращается к API основного хоста через префикс `/static/checkstock-ui`.
 Разрешены GET `/analyzer`, POST `/analyzer/notes`, PUT
 `/analyzer/notes/{id}` и GET/PUT `/settings/{store}` под
-`/api/analytics/ozon`. Используется React-сессия, для записи проверяется
+`/api/analytics/ozon`. Используется общая сессия, для записи проверяется
 точный `Origin` UI, а предметные обработчики проверяют права на магазин
 и данные запроса. [Сессия React](authentication.md#сессия-react).
 

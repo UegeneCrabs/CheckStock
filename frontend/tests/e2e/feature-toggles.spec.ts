@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
+import { legacy } from './redirect-fixtures'
 
 const adminPath = '/admin/feature-toggles'
 const adminApi = '/static/checkstock-ui/api/admin/feature-toggles'
@@ -35,19 +36,19 @@ function alphaControls(page: Page) {
 
 async function adminGet(page: Page) {
   return page.evaluate(async (path) => {
-    const response = await fetch(path, { credentials: 'same-origin' })
+    const response = await fetch(path, { credentials: 'include' })
     const body = response.headers.get('Content-Type')?.includes('application/json')
       ? await response.json() as unknown
       : await response.text()
     return { status: response.status, body }
-  }, adminApi)
+  }, legacy + adminApi)
 }
 
 async function adminPut(page: Page, enabledUserIds: number[]) {
   return page.evaluate(async ({ path, enabledUserIds }) => {
     const response = await fetch(path, {
       method: 'PUT',
-      credentials: 'same-origin',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ enabled_user_ids: enabledUserIds }),
     })
@@ -55,7 +56,7 @@ async function adminPut(page: Page, enabledUserIds: number[]) {
       ? await response.json() as unknown
       : await response.text()
     return { status: response.status, body }
-  }, { path: adminApi + '/alpha', enabledUserIds })
+  }, { path: legacy + adminApi + '/alpha', enabledUserIds })
 }
 
 async function seedAssignments(page: Page, enabledUserIds: number[]) {
@@ -88,6 +89,8 @@ async function verifyKeyboardSave(page: Page, width: number, height: number) {
   await page.setViewportSize({ width, height })
   await openWithLogin(page, admin)
   await seedAssignments(page, [])
+  const menu = page.getByRole('button', { name: 'Меню', exact: true })
+  if (await menu.isVisible()) await menu.click()
   await page.getByRole('link', { name: 'Фичи' }).click()
   await expect(page.getByRole('heading', { name: adminHeading })).toBeVisible()
   const { checkboxA, save, saved } = alphaControls(page)

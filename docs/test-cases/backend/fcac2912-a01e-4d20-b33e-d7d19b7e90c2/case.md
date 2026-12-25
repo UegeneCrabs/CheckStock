@@ -4,17 +4,17 @@ task: codex/feature-toggles
 type: automated
 ---
 
-# BH2 · Адрес чтения через React-прокси закрыт на другом сайте (AC4)
+# BH2 · Адрес чтения React API закрыт на поддомене (AC4)
 
 [План](../../../tasks/codex/feature-toggles/plan.md) · [Краткие сценарии](../../../tasks/codex/feature-toggles/test-cases.md) · [Автотест](../../../../tests/web/routers/test_feature_toggles.py)
 
 ## Предусловия
 
-Backend HTTP integration. Полная цепочка ASGI, middleware, маршруты, identity, cookie и тестовая БД. Для записи на UI-хосте использовать точный UI Origin, если сценарий не меняет эти условия. Флаги и пользователи соответствуют [соглашению о тестовых данных](../../../tasks/codex/feature-toggles/test-cases.md).
+Backend HTTP integration. Полная цепочка ASGI, middleware, маршруты, identity, cookie и тестовая БД. Флаги и пользователи соответствуют [соглашению о тестовых данных](../../../tasks/codex/feature-toggles/test-cases.md).
 
 ## Данные
 
-Направить запрос к списку флагов через `/static/checkstock-ui` на адрес, отличный от адреса React. Тест передаёт действующую React-cookie ID 1.
+Направить запрос к списку флагов через `/static/checkstock-ui` на поддомен React. Тест передаёт действующую общую cookie ID 1.
 
 ## Шаги
 

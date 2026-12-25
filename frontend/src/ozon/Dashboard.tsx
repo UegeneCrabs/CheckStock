@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { useSession } from '../auth/session'
+import { reactDataUrl } from '../browser-api'
 import { ProductTable } from '../unit-economics/ProductTable'
 import type { CommentState, TableColumn } from '../unit-economics/tableModel'
 import { columnLabels, columnSettings, panelOptions, useColumnSizing, visibleColumnGroups, type Preferences } from '../unit-economics/columnSettings'
@@ -24,7 +25,12 @@ const labels = columnLabels(groups, column => String(column.id))
 declare global {
   interface Window {
     OzonReportUpdates: {
-      watch(url: string, shown: () => ReportPublication | undefined, apply: (ready: ReportPublication, signal: AbortSignal) => Promise<void>): () => void
+      watch(
+        url: string,
+        shown: () => ReportPublication | undefined,
+        apply: (ready: ReportPublication, signal: AbortSignal) => Promise<void>,
+        options?: { credentials: RequestCredentials; onUnauthorized: () => void },
+      ): () => void
       newer(next?: ReportPublication, current?: ReportPublication): boolean
     }
   }
@@ -157,7 +163,7 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
       const current = useOzon.getState().resources.metrics
       return current?.path === metricsPath ? (current.data as DashboardMetrics | undefined)?.publication : undefined
     }
-    return window.OzonReportUpdates.watch('/static/checkstock-ui' + ozon + '/table-version?' + tableQuery + '&view=metrics',
+    return window.OzonReportUpdates.watch(reactDataUrl(ozon + '/table-version?' + tableQuery + '&view=metrics'),
       shown, async (ready, signal) => {
         const next = await request<DashboardMetrics>(metricsPath, {signal, headers: {'X-Ozon-Report-Version': ready.version}})
         if (!next.publication || window.OzonReportUpdates.newer(ready, next.publication)) return
@@ -168,7 +174,7 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
           updateResource<DashboardMetrics>('metrics', () => next)
           await refreshAttachedResource('history', next.publication.version)
         }
-      })
+      }, { credentials: 'include', onUnauthorized: () => { void useSession.getState().checkSession() } })
   }, [metricsPath, hasMetrics, tableQuery])
 
   function changePeriod(next: URLSearchParams) {
