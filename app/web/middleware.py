@@ -14,6 +14,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.access import auth
 from app.config import settings
 from app.core.constants import (
+    MARKETPLACE_READ_API,
     OZON_ANALYTICS,
     UI_AUTH,
     UI_ECONOMICS,
@@ -63,7 +64,7 @@ class AuthenticationMiddleware:
         via_ui_proxy = path.startswith(f"{UI_ECONOMICS.proxy_prefix}/api/")
         if via_ui_proxy:
             path = path.removeprefix(UI_ECONOMICS.proxy_prefix)
-        is_yandex_economics_v2 = YANDEX_ECONOMICS_API.contains(path)
+        is_read_api_v2 = YANDEX_ECONOMICS_API.contains(path) or MARKETPLACE_READ_API.contains(path)
         is_ui_economics = path in (
             UI_ECONOMICS.context_path,
             UI_ECONOMICS.comments_path,
@@ -85,7 +86,7 @@ class AuthenticationMiddleware:
                 via_ui_proxy
                 and (
                     _is_ui_ozon_analyzer(path, request.method)
-                    or (is_yandex_economics_v2 and request.method == HTTPMethod.GET)
+                    or (is_read_api_v2 and request.method == HTTPMethod.GET)
                 )
             )
         )
@@ -178,12 +179,12 @@ class AuthenticationMiddleware:
                 or request.headers.get("x-requested-with") == "fetch"
             )
             denied: Response
-            if use_ui_session or is_yandex_economics_v2 or wants_json or request.method != "GET":
+            if use_ui_session or is_read_api_v2 or wants_json or request.method != "GET":
                 denied = JSONResponse(
                     {"ok": False, "error": "Требуется вход в систему"},
                     status_code=401,
                     headers={"Cache-Control": "private, no-store"}
-                    if is_yandex_economics_v2
+                    if is_read_api_v2
                     else {"Cache-Control": "no-store"}
                     if use_ui_session
                     else None,
@@ -196,7 +197,7 @@ class AuthenticationMiddleware:
             scope = {**scope, "path": path}
         private = (
             use_ui_session
-            or is_yandex_economics_v2
+            or is_read_api_v2
             or path.startswith(
                 (
                     "/analytics/",

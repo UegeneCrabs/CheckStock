@@ -38,8 +38,12 @@ export function useTableWidths<Row>(props: TableProps<Row>) {
     if (!element.offsetWidth) return
     const { rows, groups, scale } = props
     function update() {
-      const key = JSON.stringify([innerWidth, innerHeight, scale, groups.map(group => [
-        group.label, group.columns.map(column => [column.id, column.label, column.kind, column.suffix, column.total]),
+      const language = element.closest('[lang]')?.getAttribute('lang')
+      const key = JSON.stringify([innerWidth, innerHeight, language, scale, groups.map(group => [
+        group.label, group.columns.map(column => [
+          column.id, column.label, column.shortLabel, column.hyphenatedLabel, column.kind,
+          column.suffix, column.total, Boolean(column.filter),
+        ]),
       ])])
       const previous = last.current
       const unchanged = previous?.key === key && previous.rows.length === rows.length &&

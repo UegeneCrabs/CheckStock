@@ -81,9 +81,10 @@ function ProductCell({product, open}: {product: ProductInfo; open: (button: HTML
           : <span className="ue1c-product-id"><span>Баркод</span>{' '}
             <Copy text={product.barcode} label="Скопировать баркод" showIcon />
           </span>}
-        <span>{product.store}</span>{product.rating && <span>★ <Value formatted={product.rating} /></span>}
+        {product.storeLoading ? <Shimmer label="Загружаем кабинет" /> : <span>{product.store}</span>}
+        {product.rating && <span>★ <Value formatted={product.rating} /></span>}
         {product.reviews && <span><Value formatted={product.reviews} /> отзывов</span>}
-        {product.price && <span title="Цена покупателя">
+        {product.priceLoading ? <Shimmer label="Загружаем цену покупателя" /> : product.price && <span title="Цена покупателя">
           <Value formatted={product.price} />{product.estimated ? ' · оценка' : ''}
         </span>}
       </div>
@@ -107,11 +108,12 @@ type RowProps<Row> = Pick<TableProps<Row>, 'selectedKey' | 'onOpen' | 'read' | '
 }
 
 export function TableRow<Row>({ row, product, columns, selectedKey, onOpen, read, comment }: RowProps<Row>) {
-  return <tr className={product.key === selectedKey ? 'is-selected' : undefined}>
+  return <tr data-product-key={product.key} className={product.key === selectedKey ? 'is-selected' : undefined}>
     {columns.map(({ column, group, first }) => {
       const { id, kind } = column
       if (kind === 'product') return <td key={id} data-measure-role="cell" data-measure-id={id}>
-        <ProductCell product={product} open={button => onOpen(row, button)} />
+        {product.detailsLoading ? <Shimmer label="Загружаем товар" /> :
+          <ProductCell product={product} open={button => onOpen(row, button)} />}
       </td>
       if (kind === 'comment') return <td key={id} className="ue1c-col-comments" data-measure-role="cell" data-measure-id={id}>
         <CommentField state={comment?.(row)} article={product.article} />

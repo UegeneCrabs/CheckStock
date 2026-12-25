@@ -9,6 +9,8 @@ export const page = '/sales/unit-economics-1c/yandex-market'
 export const base = '/static/checkstock-ui/api/v2' + page
 export const contextPath = '/static/checkstock-ui/api/ui/context'
 export const calculationPath = base + '/calculations'
+export const catalogPath = '/static/checkstock-ui/api/v2/marketplaces/yandex-market/products'
+export const turnoverPath = '/static/checkstock-ui/api/v2/marketplaces/yandex-market/turnover'
 export const article = 'Тест / A+B'
 export const a = { store_slug: 's', article }
 export const b = { store_slug: 't', article }
@@ -52,6 +54,17 @@ export function calculated(items: (Calculation | AddressedCalculation)[], params
   })
 }
 
+export function turnovers(items: Calculation[], params = new URLSearchParams()) {
+  return Response.json({
+    ok: true, marketplace: 'yandex-market', turnovers: items.map(item => ({
+      store_slug: item.store_slug, product_key: item.article, turnover: item.economics_7d?.turnover ?? null,
+      turnover_coverage: item.economics_7d?.turnover_coverage ?? null,
+    })), period_days: params.has('date_from') ? 3 : Number(params.get('period_days') ?? 7),
+    period_mode: params.has('date_from') ? 'custom' : 'preset',
+    period_from: params.get('date_from') ?? '2026-09-27', period_to: params.get('date_to') ?? '2026-10-03',
+  })
+}
+
 export function pending() {
   let resolve!: (value: Response) => void
   const response = new Promise<Response>(finish => { resolve = finish })
@@ -63,7 +76,8 @@ export function network(override?: (url: URL, options?: RequestInit) => Response
     const url = new URL(path, 'https://ui.example.test')
     const response = override?.(url, options)
     if (response) return response
-    if (url.pathname === base) return Response.json({ ok: true, products })
+    if (url.pathname === catalogPath) return Response.json({ ok: true, products })
+    if (url.pathname === turnoverPath) return turnovers(calculations, url.searchParams)
     if (url.pathname === base + '/stock') return Response.json({ ok: true, stock })
     if (url.pathname === contextPath) return Response.json({ ok: true, stores })
     if (url.pathname === calculationPath) {
@@ -86,6 +100,7 @@ export function Navigation() {
     <button type="button" onClick={() => navigate(-1)}>Назад</button>
     <button type="button" onClick={() => navigate(1)}>Вперёд</button>
     <button type="button" onClick={() => navigate('/other')}>Другой раздел</button>
+    <button type="button" onClick={() => navigate(page + '?date_from=2026-10-01&date_to=2026-10-03')}>К диапазону октября</button>
   </>
 }
 

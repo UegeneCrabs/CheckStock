@@ -24,6 +24,7 @@ type FilterProps<Option extends FilterOption> = {
 }
 
 type Props<Option extends FilterOption> = PeriodProps & {
+  inert?: boolean
   search: string
   searchRef?: Ref<HTMLInputElement>
   onSearch: (value: string) => void
@@ -101,11 +102,11 @@ function PeriodFields({ period, applied, query, loading, onApply }: PeriodProps)
 }
 
 export function Toolbar<Option extends FilterOption>({
-  search, searchRef, onSearch, store, stores, allStores, onStore, filter, columns, ...periodFields
+  inert, search, searchRef, onSearch, store, stores, allStores, onStore, filter, columns, ...periodFields
 }: Props<Option>) {
   const { query } = periodFields
   const key = JSON.stringify(['period_days', 'date_from', 'date_to'].map(name => query.get(name)))
-  return <div className="ue1c-toolbar economics-toolbar">
+  return <div className="ue1c-toolbar economics-toolbar" inert={inert} aria-hidden={inert}>
     <label className="ue1c-field ue1c-search-field">
       <span aria-hidden="true"><Icon name="search" className="column-icon" /></span>
       <input type="search" placeholder="Поиск по всем столбцам" aria-label="Поиск по всем столбцам таблицы"

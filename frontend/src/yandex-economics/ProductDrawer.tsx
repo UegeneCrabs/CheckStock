@@ -133,7 +133,9 @@ type Tab = typeof tabs[number][0]
 
 export function ProductDrawer({ product, period, onClose }: { product: Product; period: string; onClose: () => void }) {
   const [tab, setTab] = useState<Tab>('economics')
-  const { state, retry } = useYandexResource<Calculations<AddressedCalculation>>(calculationPath(period, product.calculation))
+  const { state, retry } = useYandexResource<Calculations<AddressedCalculation>>(
+    calculationPath(period, { store_slug: product.storeSlug, article: product.article }),
+  )
   const closeButton = useRef<HTMLButtonElement>(null)
   const tabList = useRef<HTMLDivElement>(null)
   const body = useRef<HTMLDivElement>(null)

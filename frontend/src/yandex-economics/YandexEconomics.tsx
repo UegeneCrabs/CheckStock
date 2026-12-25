@@ -1,9 +1,10 @@
 import { useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
-import { base, calculationPath, useYandexResource } from './api'
-import type { Calculations, Catalog, Stock, Store } from './api'
+import { base, calculationPath, catalogPath, turnoverPath, useYandexResource } from './api'
+import type { Calculations, Catalog, Stock, Store, Turnovers } from './api'
 import { panelOptions, type Preferences } from '../unit-economics/columnSettings'
 import { presets } from '../unit-economics/period'
+import { yandexProductFilter } from '../unit-economics/productFilters'
 import { EconomicsLayout, EconomicsPage } from '../unit-economics/EconomicsLayout'
 import { Toolbar } from '../unit-economics/Toolbar'
 import { savePreference } from '../preferences'
@@ -12,17 +13,11 @@ import { combine } from './products'
 import type { Product } from './products'
 import { ProductDrawer } from './ProductDrawer'
 import { ProductTable } from '../unit-economics/ProductTable'
-import { useProductTable, type Listing, type ListingProps } from './ProductTable'
-import './yandex-economics.css'
+import { columnReady, useProductTable, type ListingProps } from './ProductTable'
 
 const styles = ['yandex/calculator.css?v=20261020-category-picker']
 
-const segments = [
-  { value: 'all', label: 'Все' },
-  { value: 'negative', label: 'Товары в минус' },
-  { value: 'new', label: 'Новинки' },
-] as const
-type Segment = typeof segments[number]['value']
+type Segment = typeof yandexProductFilter.options[number]['value']
 
 export default function YandexEconomics({ userId }: { userId?: number }) {
   const preferenceKey = 'checkstock.unit-economics-yandex.columns.' + userId
@@ -55,7 +50,8 @@ export default function YandexEconomics({ userId }: { userId?: number }) {
     periodQuery.set('period_days', preset)
   }
   const period = periodQuery.toString()
-  const catalog = useYandexResource<{ products: Catalog[] }>(base)
+  const catalog = useYandexResource<{ products: Catalog[] }>(catalogPath)
+  const turnover = useYandexResource<Turnovers>(turnoverPath(period))
   const stock = useYandexResource<{ stock: Stock[] }>(base + '/stock')
   const calculations = useYandexResource<Calculations>(calculationPath(period))
   const context = useYandexResource<{ stores: Store[] }>('/api/ui/context')
@@ -67,12 +63,17 @@ export default function YandexEconomics({ userId }: { userId?: number }) {
   const searchInput = useRef<HTMLInputElement>(null)
   const contextStores = context.state.status === 'ready' ? context.state.data.stores : undefined
   const stores = useMemo(() => contextStores?.filter(item => item.marketplaces.includes('YANDEX MARKET')) ?? [], [contextStores])
-  const activePeriod = calculations.state.status === 'ready' ? calculations.state.data : undefined
+  const activePeriod = turnover.state.status === 'ready' ? turnover.state.data : undefined
   const selectedPeriod = activePeriod?.period_mode === 'preset' ? String(activePeriod.period_days) : mode
   const products = catalog.state.status === 'ready' ? catalog.state.data.products : undefined
   const quantities = stock.state.status === 'ready' ? stock.state.data.stock : undefined
-  const rows = useMemo(() => activePeriod && products && quantities
-    ? combine(activePeriod.calculations, products, quantities, stores) : [], [activePeriod, products, quantities, stores])
+  const computed = calculations.state.status === 'ready' ? calculations.state.data.calculations : undefined
+  const rows = useMemo(() => activePeriod
+    ? combine(activePeriod.turnovers, computed ?? [], products ?? [], quantities ?? [], stores) : [],
+  [activePeriod, computed, products, quantities, stores])
+  const ready = {
+    turnover: !!activePeriod, calculations: !!computed, catalog: !!products, stock: !!quantities, context: !!contextStores,
+  }
 
   function setPeriod(next: URLSearchParams) {
     const search = '?' + next.toString()
@@ -99,27 +100,33 @@ export default function YandexEconomics({ userId }: { userId?: number }) {
   const filtered = rows.filter(row =>
     (!store || row.storeSlug === store)
     && (segment !== 'new' || row.isNew)
-    && (segment !== 'negative' || (row.calculation.economics_7d?.margin != null &&
+    && (segment !== 'negative' || (row.calculation?.economics_7d?.margin != null &&
       Number(row.calculation.economics_7d.margin) < 0))
     && (!term || [row.title, row.article, row.barcode, row.store, row.rating, row.reviews, ...Object.values(row.metrics).flat()]
       .some(value => value.toLocaleLowerCase('ru').includes(term))),
   )
-  const resources = [catalog, stock, calculations, context]
-  const failed = resources.find(resource => resource.state.status === 'error')
-  const error = failed?.state.status === 'error' ? failed.state.error : null
-  const listing: Listing = failed
-    ? { status: 'error', message: error instanceof Error ? error.message : 'Повторите попытку.' }
-    : resources.some(resource => resource.state.status === 'loading') ? { status: 'loading' }
-      : { status: filtered.length ? 'filled' : 'empty' }
+  const resources = [catalog, turnover, stock, calculations, context]
+  const failed = resources.flatMap(resource => resource.state.status === 'error'
+    ? [{ error: resource.state.error, retry: resource.retry }] : [])
+  const failure = failed.length ? {
+    error: new Error('Не удалось загрузить данные Яндекс Маркета. ' + [...new Set(failed.map(({error}) =>
+      error instanceof Error ? error.message : 'Повторите попытку.'))].join(' ')),
+    retry: () => failed.forEach(resource => resource.retry()),
+  } : undefined
+  const pendingFilter = rows.length > 0 && ((segment === 'new' && !ready.catalog) ||
+    (segment === 'negative' && !ready.calculations) ||
+    Object.entries(filters).some(([id, value]) => value && !columnReady(ready, id)))
+  const pendingSearch = rows.length > 0 && term !== '' && !filtered.length && Object.values(ready).some(value => !value)
+  const loadingRows = !ready.turnover || pendingFilter || pendingSearch
 
   return <EconomicsLayout marketplace="Яндекс Маркет" className="yandex-economics" styles={styles}>
     <EconomicsPage label="Юнит-экономика Яндекс Маркет" className="is-yandex-economics" hasDetail={!!selected}>
       <Toolbar search={search} searchRef={searchInput} onSearch={setSearch}
         store={store} stores={stores} allStores="" onStore={setStore}
         period={selectedPeriod} query={query} applied={activePeriod}
-        loading={calculations.state.status === 'loading'} onApply={setPeriod}
+        loading={turnover.state.status === 'loading'} onApply={setPeriod}
         filter={{
-          kind: 'segments', label: 'Фильтр состояния', options: segments, value: segment,
+          ...yandexProductFilter, value: segment,
           onChange: ({ value }) => setSegment(value),
         }}
         columns={{ id: 'yandex-column-panel', groups: columnGroups, ...panelOptions(prefs, labels, saveColumns) }} />
@@ -127,10 +134,10 @@ export default function YandexEconomics({ userId }: { userId?: number }) {
         preferenceKey={userId == null ? undefined : preferenceKey}
         scale={prefs.scale} tableScale={prefs.tableScale} groups={groups} sort={sort} onSort={setSort}
         filters={filters} onFilter={(id, value) => setFilters({ ...filters, [id]: value })}
-        listing={listing} rows={listing.status === 'filled' ? filtered : []}
-        selected={selected} onOpen={open} period={activePeriod}
-        onRetry={() => resources.filter(resource => resource.state.status === 'error').forEach(resource => resource.retry())} />
-      {selected && <ProductDrawer key={selected.key} product={selected} period={period} onClose={close} />}
+        ready={ready} loadingRows={loadingRows} failure={failure} rows={loadingRows ? [] : filtered}
+        selected={selected} onOpen={open} period={activePeriod} />
+      {selected && <ProductDrawer key={selected.key} product={rows.find(row => row.key === selected.key) ?? selected}
+        period={period} onClose={close} />}
     </EconomicsPage>
   </EconomicsLayout>
 }

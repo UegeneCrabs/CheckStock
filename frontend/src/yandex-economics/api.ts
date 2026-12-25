@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { useSession } from '../auth/session'
 
 export const base = '/api/v2/sales/unit-economics-1c/yandex-market'
+const marketplaceBase = '/api/v2/marketplaces/yandex-market'
+export const catalogPath = marketplaceBase + '/products'
 export type Amount = number | string | null
 export type Identity = { store_slug: string; article: string }
 export type Coverage = { complete: boolean; days?: number; expected_days?: number; reasons?: string[] }
@@ -11,9 +13,9 @@ export type Prices = {
   seller_fresh?: boolean; buyer_estimated?: boolean; pay_estimated?: boolean; status?: string | null
 }
 export type Catalog = Identity & {
+  product_key: string
   name?: string | null; store_name?: string; barcode?: string | null; image_url?: string | null
   rating?: Amount; reviews_count?: number | null; is_new?: boolean | null
-  purchase_price?: Amount; fulfillment_cost?: Amount; price_check?: Prices
   tag_data?: { goal_week?: Amount; goal_day?: Amount; status?: string | null; ends?: Amount; code?: string | null; fact?: Amount; plan?: Amount }
 }
 export type Stock = Identity & {
@@ -83,6 +85,8 @@ export type Period = {
   period_days: number; period_from: string; period_to: string; period_mode: 'preset' | 'custom'; last_complete_day?: string
 }
 export type Calculations<T extends Identity = Calculation> = Period & { calculations: T[] }
+export type Turnover = { store_slug: string; product_key: string; turnover: Amount; turnover_coverage: Coverage | null }
+export type Turnovers = Period & { turnovers: Turnover[] }
 
 export function productKey(product: Identity) {
   return JSON.stringify([product.store_slug, product.article])
@@ -142,4 +146,10 @@ export function calculationPath(period: string, product?: Identity) {
     query.set('article', product.article)
   }
   return base + '/calculations?' + query
+}
+
+export function turnoverPath(period: string) {
+  const query = new URLSearchParams(period)
+  query.set('scope', 'unit_economics')
+  return marketplaceBase + '/turnover?' + query
 }

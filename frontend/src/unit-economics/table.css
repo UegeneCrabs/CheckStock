@@ -2,6 +2,8 @@
     --ue-stock-status-neutral-color: #43516a;
     --ue-stock-status-neutral-background: #e2e8f0;
 
+    & > .ue1c-table-wrap.is-loading { overflow-y: hidden; }
+
     & .ue1c-redesign-table > tbody > tr > td,
     & .ue1c-redesign-table > thead > .ue1c-totals-row > th {
         text-align: left !important;
@@ -18,6 +20,7 @@
     & .ue1c-group-row th { height: 1.3em; }
     & .ue1c-header-group {
         overflow-wrap: normal;
+        hyphens: auto;
         text-wrap: balance;
     }
     & .ue1c-group-row th[rowspan], & .ue1c-subhead-row th {
@@ -35,6 +38,7 @@
     & th .tf-th-label, & .economics-column-help {
         width: fit-content;
         min-width: 0;
+        hyphens: auto;
         text-wrap: balance;
         overflow-wrap: normal;
     }
@@ -118,6 +122,7 @@
         --economics-input: calc(12 * var(--economics-cell-unit));
     }
     & tbody tr { background: white; }
+    & tbody .economics-loading-row { height: calc(46 * var(--economics-cell-unit)); }
     & tbody tr:nth-child(even) { background: #f3f4f6; }
     & tbody tr:hover { background: #e9eef6; }
     & tbody tr.is-selected { background: var(--ue-accent-soft); }
@@ -205,10 +210,11 @@
     & :is(.ue1c-page-size select, .ue1c-page-button) { min-width: var(--economics-row); height: var(--economics-row); }
 }
 
-.ue1c-page .economics-table.ue1c-table-card .ue1c-table-wrap > :is(.ue1c-empty, .ue1c-load-state) {
+.ue1c-page .economics-table.ue1c-table-card .ue1c-empty {
     position: sticky;
     left: 0;
     overflow-wrap: anywhere;
+    text-align: left;
 }
 
 @media (min-width: 1601px) {

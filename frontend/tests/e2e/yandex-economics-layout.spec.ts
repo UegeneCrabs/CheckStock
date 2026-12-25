@@ -1,9 +1,13 @@
 import { expect, test } from '@playwright/test'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
+import type { Coverage } from '../../src/ozon/api'
 import { assignToggle, choosePeriod, flag, personalApi, startSession, yandexFlag } from './redirect-fixtures'
 
 const path = '/sales/unit-economics-1c/yandex-market'
 const api = '/static/checkstock-ui/api/v2' + path
+const marketplaceApi = '/static/checkstock-ui/api/v2/marketplaces/yandex-market'
+const catalogApi = marketplaceApi + '/products'
+const turnoverApi = marketplaceApi + '/turnover'
 const mobile = { width: 390, height: 844 }
 const title = 'Светильник настольный с регулируемой яркостью и сенсорным управлением'
 const products = Array.from({ length: 101 }, (_, i) => ({
@@ -17,6 +21,20 @@ const history = [1, 2, 3].map(day => ({
   day: '2026-10-0' + day, orders_count: day, expected_buyouts: day, advertising_spend: 10, profit: 20,
 }))
 
+type TurnoverRow = {store_slug: string; article: string; economics_7d?: {turnover?: number | null}}
+function turnoverJson(rows: TurnoverRow[], params: URLSearchParams) {
+  return {
+    ok: true, turnovers: rows.map(row => ({store_slug: row.store_slug, product_key: row.article,
+      turnover: row.economics_7d?.turnover ?? null, turnover_coverage: null})),
+    period_days: Number(params.get('period_days') ?? 7), period_mode: params.has('date_from') ? 'custom' : 'preset',
+    period_from: params.get('date_from') ?? '2026-09-27', period_to: params.get('date_to') ?? '2026-10-03',
+  }
+}
+
+function mockTurnover(page: Page, rows: TurnoverRow[]) {
+  return page.route(turnoverApi + '**', route => route.fulfill({ json: turnoverJson(rows, new URL(route.request().url()).searchParams) }))
+}
+
 async function mockTable(page: Page, offset = 0) {
   const rows = products.slice(2)
   rows.splice(offset, 0, products[0], products[1])
@@ -24,9 +42,10 @@ async function mockTable(page: Page, offset = 0) {
     body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 70 90"><path fill="#4476af" d="M12 38L26 10H44L58 38H38V72H52V78H18V72H32V38Z"/></svg>' }))
   await page.route('/static/checkstock-ui/api/ui/context', route => route.fulfill({ json: { ok: true,
     stores: ['north', 'south'].map(slug => ({ slug, name: slug, marketplaces: ['YANDEX MARKET'] })) } }))
-  await page.route(api, route => route.fulfill({ json: { ok: true, products: [
+  await page.route(catalogApi, route => route.fulfill({ json: { ok: true, products: [
     ...products.slice().reverse(), { article: 'extra', store_slug: 'north', name: 'Лишний' },
   ] } }))
+  await mockTurnover(page, rows.map((row,index) => ({...row,economics_7d:{turnover:12345678.9 - index}})))
   await page.route(api + '/stock', route => route.fulfill({ json: { ok: true, stock: products.map((item, i) => ({
     ...item, sellable: i === 2 ? null : i, inbound: i === 2 ? 5 : 0, inbound_partial: i === 2,
     inbound_message: 'Нет данных за 01.10.2026',
@@ -66,6 +85,7 @@ async function openTable(page: Page, offset = 0) {
   await mockTable(page, offset)
   await page.goto(path + '?period_days=7')
   await expect(page.getByText('Итого · 101')).toBeVisible()
+  await expect(page.locator('tbody .economics-skeleton')).toHaveCount(0)
   await page.evaluate(() => document.fonts.ready)
 }
 
@@ -221,11 +241,14 @@ test('диапазон и панель колонок доступны вмес�
   await expect(firstGroup).toHaveAttribute('data-column-group', 'newness')
   await columns.press('Enter')
   // Смена адреса запускает штатную перепроверку флага независимо от расчёта.
+  await mockTurnover(page, products.map((row,index) => ({...row,
+    economics_7d:{turnover:index === 3 ? 12345678.9 : 900}})))
   const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === personalApi)
   await apply.click()
   await refreshed
   await expect(page).toHaveURL(/date_from=2026-10-01&date_to=2026-10-03/)
   await expect(page.locator('thead').getByText(/2026-10-01 — 2026-10-03/)).toHaveCount(2)
+  await expect(page.locator('tbody .economics-skeleton')).toHaveCount(0)
   const requests: string[] = []
   page.on('request', request => requests.push(request.url()))
   const rows = await page.locator('tbody').textContent()
@@ -480,7 +503,7 @@ test('пустой поиск сбрасывает суммы, очистка в
     // Then
     await expect(page.getByText('Ничего не найдено. Измените поиск или фильтр.')).toBeInViewport()
     await expect(page.getByText('Показано 0 товаров')).toBeInViewport()
-    await expect(page.locator('tbody tr')).toHaveCount(0)
+    await expect(page.locator('tbody .ue1c-product-name')).toHaveCount(0)
     await expect(totals).toHaveText(/^Итого · 0—+$/)
     await expect(page.locator('.ue1c-pagination button:disabled')).toHaveCount(2)
     await search.press('ControlOrMeta+a')
@@ -494,7 +517,7 @@ async function delayFailure(page: Page, detail: boolean, message: string) {
   let release!: () => void
   const wait = new Promise<void>(resolve => { release = resolve })
   const requests: string[] = []
-  await page.route(api + '/calculations**', async route => {
+  await page.route((detail ? api + '/calculations' : turnoverApi) + '**', async route => {
     const url = new URL(route.request().url())
     if (url.searchParams.has('article') !== detail) return route.fallback()
     requests.push(url.search)
@@ -502,23 +525,23 @@ async function delayFailure(page: Page, detail: boolean, message: string) {
       await wait
       return route.fulfill({ status: detail ? 503 : 500, json: { ok: false, error: message } })
     }
-    if (!detail && requests.length === 2) return route.fulfill({ json: { ok: true, calculations: [], period_days: 7 } })
+    if (!detail && requests.length === 2) return route.fulfill({ json: turnoverJson([], url.searchParams) })
     return route.fallback()
   })
   return { release, requests }
 }
 
 // allureid: 3f112096-5e27-4432-b1fc-8921336cf6e9
-test('на телефоне видны загрузка, ошибка, повтор и пустой расчёт таблицы', async ({ page }) => {
+test('на телефоне видны загрузка, ошибка и пустая таблица после повтора ТО', async ({ page }) => {
   // Given
   await page.setViewportSize(mobile)
   await mockTable(page)
-  const message = 'Тестовая ошибка расчёта'
+  const message = 'Тестовая ошибка товарооборота'
   const { release, requests } = await delayFailure(page, false, message)
 
   // When
   await page.goto(path + '?period_days=7')
-  await expect(page.getByText('Загружаем данные Яндекс Маркета…')).toBeInViewport()
+  await expect(page.getByRole('table').locator('tbody td .economics-skeleton').first()).toBeInViewport()
   release()
 
   // Then
@@ -528,7 +551,7 @@ test('на телефоне видны загрузка, ошибка, повт�
   await retry.press('Enter')
   await expect(page.getByText('Показано 0 товаров')).toBeInViewport()
   await expect(page.getByText(/Ничего не найдено/)).toBeInViewport()
-  expect(requests).toEqual(['?period_days=7', '?period_days=7'])
+  expect(requests).toEqual(Array(2).fill('?period_days=7&scope=unit_economics'))
   await choosePeriod(page, '14')
   await expect(page.getByText('Итого · 101')).toBeInViewport()
 })
@@ -583,6 +606,169 @@ async function mockOzon(page: Page) {
   }
   await page.route(comments, route => route.fulfill({json:{comments:[]}}))
 }
+
+async function expectShimmersToFillTable(wrap: Locator) {
+  await expect.poll(() => wrap.evaluate(element => element.clientHeight)).toBeGreaterThan(250)
+  await expect.poll(() => wrap.evaluate(element => {
+    const body = element.querySelector('tbody')!
+    const viewBottom = element.getBoundingClientRect().top + element.clientTop + element.clientHeight
+    return Math.max(0, viewBottom - body.getBoundingClientRect().bottom)
+  })).toBeLessThanOrEqual(1)
+}
+
+// allureid: cbd932d7-0adb-432a-8b40-cc77cef772dd
+test('ЯМ показывает доступную таблицу с временными строками при разных размерах окна', async ({page}) => {
+  // Given
+  await mockTable(page)
+  let release!: () => void
+  let releaseModule!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const moduleGate = new Promise<void>(resolve => { releaseModule = resolve })
+  await page.route('**/src/yandex-economics/YandexEconomics.tsx*', async route => {
+    await moduleGate
+    await route.continue()
+  })
+  await page.route(turnoverApi + '**', async route => {
+    await gate
+    await route.fulfill({json:turnoverJson(products.slice(0,21),new URL(route.request().url()).searchParams)})
+  })
+  const addressReads: string[] = []
+  page.on('request', request => {
+    if (new URL(request.url()).searchParams.has('article')) addressReads.push(request.url())
+  })
+
+  // When
+  await page.setViewportSize(viewport(1440))
+  await page.goto(path, {waitUntil:'domcontentloaded'})
+  const table = page.getByRole('table',{name:'Товары Яндекс Маркета'})
+  const wrap = page.getByRole('region',{name:'Прокрутка таблицы товаров'})
+  const shimmer = table.locator('tbody td .economics-skeleton').first()
+
+  // Then
+  await expect(shimmer).toBeVisible()
+  const search = page.locator('.economics-toolbar input[type="search"]')
+  await expect(search).toBeVisible()
+  await expectShimmersToFillTable(wrap)
+  const tableTop = () => wrap.evaluate(element => element.getBoundingClientRect().top)
+  const loadingTop = await tableTop()
+  releaseModule()
+  await expect(page.getByRole('searchbox')).toBeEditable()
+  await expectShimmersToFillTable(wrap)
+  await expect.poll(tableTop).toBeCloseTo(loadingTop, 0)
+  await expect(table.getByRole('columnheader',{name:'ТО, ₽',exact:true})).toBeVisible()
+  await expect(table).toContainText('Итого · 0')
+  await expect(page.getByRole('button',{name:'Следующая страница'})).toBeDisabled()
+  await expect(table.getByRole('button',{name:'Фильтр · ТО, ₽'})).toBeDisabled()
+  await expect(table.locator('tbody button')).toHaveCount(0)
+  await expect(page.locator('.ui-route-skeleton, .ue1c-load-state')).toHaveCount(0)
+  await page.getByRole('button',{name:'Колонки',exact:true}).click()
+  await page.getByRole('button',{name:'Показатели · Реклама за период'}).click()
+  await page.getByRole('checkbox',{name:'CTR, %',exact:true}).uncheck()
+  await page.getByRole('button',{name:'Колонки',exact:true}).click()
+
+  // When
+  const wideRows = await table.locator('tbody tr').count()
+  await page.setViewportSize({width:1440,height:600})
+  await expect.poll(() => table.locator('tbody tr').count()).toBeLessThan(wideRows)
+  await expectShimmersToFillTable(wrap)
+  await page.setViewportSize(mobile)
+  await wrap.focus()
+  await wrap.press('ArrowRight')
+
+  // Then
+  await expect(wrap).toBeFocused()
+  await expect.poll(() => wrap.evaluate(element => element.scrollLeft)).toBeGreaterThan(0)
+  await expect(shimmer).toBeVisible()
+  await expectShimmersToFillTable(wrap)
+  await expect(table.getByRole('columnheader',{name:'CTR, %',exact:true})).toHaveCount(0)
+  expect(addressReads).toEqual([])
+
+  // When
+  release()
+
+  // Then
+  await expect(table).toContainText('Итого · 21')
+  await expect(table.getByRole('columnheader',{name:'CTR, %',exact:true})).toHaveCount(0)
+  await page.getByRole('button',{name:'Следующая страница'}).click()
+  await expect(table.locator('tbody .ue1c-product-name')).toHaveCount(1)
+  expect(addressReads).toEqual([])
+})
+
+// allureid: 47b54635-54f5-47f5-a5bf-918d2b108b00
+test('Ozon сохраняет клеточные шиммеры без анимации при уменьшенном движении', async ({page,browser,baseURL}) => {
+  // Given
+  await assignToggle(browser,baseURL!,flag,[2])
+  await mockOzon(page)
+  let releaseProducts!: () => void, releaseComments!: () => void
+  let releaseContext!: () => void
+  const productsGate = new Promise<void>(resolve => { releaseProducts = resolve })
+  const commentsGate = new Promise<void>(resolve => { releaseComments = resolve })
+  const contextGate = new Promise<void>(resolve => { releaseContext = resolve })
+  const contextPath = '/static/checkstock-ui/api/ui/context'
+  await page.route(contextPath, async route => {
+    await contextGate
+    await route.fallback()
+  })
+  for (const resource of ['catalog','metrics']) {
+    await page.route(ozonApi + 'ozon/' + resource + '**', async route => {
+      await productsGate
+      await route.fulfill({json:{products:ozonRows.slice(0,1)}})
+    })
+  }
+  await page.route(comments,async route => {
+    await commentsGate
+    await route.fulfill({json:{comments:[]}})
+  })
+
+  // When
+  await page.setViewportSize(viewport(1440))
+  await page.emulateMedia({reducedMotion:'no-preference'})
+  const contextRequest = page.waitForRequest(request => new URL(request.url()).pathname === contextPath)
+  await page.goto(ozonPath)
+  await contextRequest
+
+  // Then
+  const table = page.getByRole('table',{name:'Товары Ozon'})
+  const wrap = page.getByRole('region',{name:'Прокрутка таблицы товаров'})
+  const indicator = table.locator('tbody td .economics-skeleton i').first()
+  await expect(indicator).toHaveCSS('animation-name','economics-skeleton')
+  const search = page.locator('.economics-toolbar input[type="search"]')
+  await expect(search).toBeVisible()
+  await expectShimmersToFillTable(wrap)
+  const tableTop = () => wrap.evaluate(element => element.getBoundingClientRect().top)
+  const loadingTop = await tableTop()
+  releaseContext()
+  await expect(page.getByRole('searchbox')).toBeEditable()
+  await expectShimmersToFillTable(wrap)
+  await expect.poll(tableTop).toBeCloseTo(loadingTop, 0)
+  await expect(table.getByRole('columnheader',{name:'Комментарии',exact:true})).toBeVisible()
+  await expect(table.locator('tbody button')).toHaveCount(0)
+  await expect(table).toContainText('Итого · 0')
+
+  // When
+  await page.setViewportSize(mobile)
+  await page.emulateMedia({reducedMotion:'reduce'})
+  await wrap.focus()
+  await wrap.press('ArrowRight')
+
+  // Then
+  await expect.poll(() => wrap.evaluate(element => element.scrollLeft)).toBeGreaterThan(0)
+  await expect(indicator).toBeVisible()
+  await expect(indicator).toHaveCSS('animation-name','none')
+  await expectShimmersToFillTable(wrap)
+  await expect(page.getByRole('button',{name:'Колонки',exact:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:'Следующая страница'})).toBeDisabled()
+
+  // When
+  releaseProducts()
+
+  // Then
+  await expect(table).toContainText('Итого · 1')
+  await expect(table.locator('tbody .ue1c-col-comments .economics-skeleton i')).toHaveCSS('animation-name','none')
+  releaseComments()
+  await expect(table.locator('tbody .economics-skeleton')).toHaveCount(0)
+  await expect(table.getByRole('button',{name:title})).toBeVisible()
+})
 
 // allureid: bc635d7e-d878-4977-90da-c0bb49e37edc
 test('общая геометрия таблиц на четырёх ширинах', async ({page, browser, baseURL}) => {
@@ -664,7 +850,7 @@ test('общая геометрия таблиц на четырёх ширин�
         ['tag:0','tag:1','tag:2','tag:3','tag:5','tag:6']}},
     })])
     const sample = ozonRows.map(row=>({...row,name:'А'.repeat(300),tag_data:{code:'U'},current_economics:{margin:3195.70}}))
-    await page.route(ozon?ozonApi+'ozon/catalog**':api,route=>route.fulfill({json:{ok:true,products:sample}}))
+    await page.route(ozon?ozonApi+'ozon/catalog**':catalogApi,route=>route.fulfill({json:{ok:true,products:sample}}))
     await page.route(ozon?ozonApi+'ozon/metrics**':api+'/calculations**',route=>
       new URL(route.request().url()).searchParams.has('article') ? route.fallback() :
         route.fulfill({json:{ok:true,calculations:sample,products:sample,period_days:7}}))
@@ -991,6 +1177,7 @@ test('ЯМ возвращается с четвёртой страницы пр�
   // Given
   await mockTable(page)
   const calculations = products.slice(0,61).map((p,i) => ({...p,article:'SKU' + i,store_slug:i<3?'north':'south'}))
+  await mockTurnover(page, calculations)
   await page.route(api + '/calculations**',route => route.fulfill({json:{ok:true,period_days:7,calculations}}))
   await page.goto(path)
   await expect(page.getByText('Итого · 61')).toBeVisible()
@@ -1046,6 +1233,7 @@ test('ЯМ хранит два масштаба независимо от шир
 test('ЯМ оставляет один вложенный ROI и восстанавливает скрытую группу', async ({page}) => {
   // Given
   await mockTable(page)
+  await mockTurnover(page, products.slice(0,1))
   await page.route(api + '/calculations**',route => route.fulfill({json:{ok:true,
     period_days:Number(new URL(route.request().url()).searchParams.get('period_days')),
     calculations:[{...products[0],current_economics:{roi:3},economics_7d:{roi:12}}]}}))
@@ -1102,7 +1290,8 @@ test('ЯМ сортирует числа с пропусками и очищае
   const rows = ['А','Б','В','Г'].map((name,i) => ({
     ...products[i],name,is_new:i%2===0,economics_7d:{turnover:[2,10,2,null][i]},
   }))
-  await page.route(api,route => route.fulfill({json:{ok:true,products:rows}}))
+  await page.route(catalogApi,route => route.fulfill({json:{ok:true,products:rows}}))
+  await mockTurnover(page, rows)
   await page.route(api + '/calculations**',route => route.fulfill({json:{ok:true,period_days:7,calculations:rows}}))
   await page.goto(path)
   await expect(page.getByText('Итого · 4')).toBeVisible()
@@ -1111,7 +1300,7 @@ test('ЯМ сортирует числа с пропусками и очищае
   const sort = page.getByLabel('Сортировка · ТО, ₽')
   const names = page.locator('tbody .ue1c-product-name')
   // When
-  for (const order of ['БАВГ','АВБГ','АБВГ']) {
+  for (const order of ['БАВГ','АВБГ','БАВГ']) {
     await sort.press('Enter')
     await expect(names).toHaveText([...order])
   }
@@ -1146,7 +1335,7 @@ test('ЯМ копирует идентификаторы и различает �
   await context.grantPermissions(['clipboard-write','clipboard-read'])
   await mockTable(page)
   const rows = [{...products[0],barcode:'1234567890123',reviews_count:17,is_new:null},{...products[1],barcode:null}]
-  await page.route(api,route => route.fulfill({json:{ok:true,products:rows}}))
+  await page.route(catalogApi,route => route.fulfill({json:{ok:true,products:rows}}))
   await page.route(api + '/stock',route => route.fulfill({json:{ok:true,stock:rows}}))
   await page.goto(path)
   const north = page.locator('tbody tr').first()
@@ -1181,6 +1370,7 @@ test('ЯМ сохраняет оформление показателей пос
   const rows = products.slice(0,3).map((row,i) => ({...row,advertising:{drr:[11,12,18][i]},
     current_economics:{roi:[-5,0,null][i],margin:[-2,0,null][i]},fbs:1,fbo:2,fulfillment:3,
     inbound:i===0?5:0,inbound_partial:i===0,inbound_message:'Часть поставок неизвестна'}))
+  await mockTurnover(page, rows.map((row,index) => ({...row,economics_7d:{turnover:3 - index}})))
   await page.route(api + '/stock',route => route.fulfill({json:{ok:true,stock:rows}}))
   await page.route(api + '/calculations**',route => route.fulfill({json:{ok:true,period_days:7,calculations:rows}}))
   await page.goto(path)
@@ -1505,7 +1695,10 @@ async function captureGrid(page:Page, name:string) {
 }
 
 type WidthFixture = { page:Page; browser:import('@playwright/test').Browser; baseURL?:string }
-type Sample = { code?:string; turnover?:number|null; margin?:number|null; roi?:number }
+type Sample = {
+  code?:string; turnover?:number|null; margin?:number|null; roi?:number; delivered?:number
+  turnoverCoverage?:Coverage
+}
 
 async function widthTable({page,browser,baseURL}:WidthFixture, ozon:boolean) {
   await page.setViewportSize(viewport(1440))
@@ -1516,10 +1709,13 @@ async function widthTable({page,browser,baseURL}:WidthFixture, ozon:boolean) {
     await page.route(ozonApi+'ozon/table-version**',route=>route.fulfill({json:publication}))
     await page.route(ozonApi+'ozon/table-events**',route=>route.fulfill({status:204}))
   } else await mockTable(page)
-  let data: unknown[] = []
+  let data: typeof ozonRows = []
+  const firstRows = ozon ? ozonApi+'ozon/catalog**' : turnoverApi+'**'
   const metrics = ozon ? ozonApi+'ozon/metrics**' : api+'/calculations**'
-  await page.route(ozon ? ozonApi+'ozon/catalog**' : api, route =>
+  await page.route(ozon ? ozonApi+'ozon/catalog**' : catalogApi, route =>
     route.fulfill({json:{ok:true,products:data}}))
+  if (!ozon) await page.route(turnoverApi + '**', route =>
+    route.fulfill({json:turnoverJson(data,new URL(route.request().url()).searchParams)}))
   await page.route(metrics, route => {
     const days = Number(new URL(route.request().url()).searchParams.get('period_days'))
     return route.fulfill({json:{ok:true,period_days:days,calculations:data,products:data,publication}})
@@ -1530,11 +1726,12 @@ async function widthTable({page,browser,baseURL}:WidthFixture, ozon:boolean) {
   const week = cell(ozon?'14':'tag:3')
   function prepare(count:number, sample:(i:number)=>Sample) {
     data = ozonRows.slice(0,count).map((row,i) => {
-      const {code='U',margin=0,turnover=1,roi=2} = sample(i)
-      return {...row,name:i===100?'Последний':'KEEP '+i,store_slug:i===100?'south':'north',article:'ITEM-'+i,
+      const {code='U',margin=0,turnover=1,roi=2,delivered=1,turnoverCoverage} = sample(i)
+      return {...row,name:i===100?'Последний':'KEEP '+i,store_slug:i===100?'south':'north',article:'ITEM-'+String(i).padStart(3,'0'),
         is_new:i!==100,tag_data:{code,ends:'W21 2027',status:'Мало',goal_day:6},
+        advertising:{...row.advertising,delivered},
         current_economics:{margin:3195.70,roi},
-        economics_7d:{...row.economics_7d,margin,turnover,roi:12345678.91}}
+        economics_7d:{...row.economics_7d,margin,turnover,turnover_coverage:turnoverCoverage,roi:12345678.91}}
     })
   }
   async function load(count:number, sample:(i:number)=>Sample) {
@@ -1542,9 +1739,10 @@ async function widthTable({page,browser,baseURL}:WidthFixture, ozon:boolean) {
     await page.goto(ozon?ozonPath:path+'?period_days=7')
     await expect(code).toHaveText(sample(0).code ?? 'U')
     await expect(page.getByText('Итого · '+count,{exact:true})).toBeVisible()
+    await expect(page.locator('tbody .economics-skeleton')).toHaveCount(0)
     await page.evaluate(() => document.fonts.ready)
   }
-  return {load,prepare,code,amount,week,metrics}
+  return {load,prepare,code,amount,week,firstRows,metrics}
 }
 
 const pixels = (cell:ReturnType<Page['locator']>) => cell.evaluate(e=>e.getBoundingClientRect().width)
@@ -1748,7 +1946,7 @@ async function checkRecovery(f:WidthFixture, ozon:boolean) {
   await page.getByText('Повторить',{exact:true}).first().click()
   await expect(code).toHaveText('Ж'.repeat(300))
   await searchBox(page).fill('no-such-product')
-  await expect(page.locator('tbody tr')).toHaveCount(0)
+  await expect(page.locator('tbody .ue1c-product-name')).toHaveCount(0)
   await searchBox(page).clear()
   prepare(2,()=>({code:'Ж'.repeat(300),turnover:9999999999.99}))
   await choosePeriod(page, '14')
@@ -1876,6 +2074,482 @@ test('Ш06О · Ш4. Ozon · Масштабы и комментарии', async 
   await checkScales({page,browser,baseURL}, true)
 })
 
+const deliveredLabel = 'Доставлено, шт.'
+const deliveredSamples = [6, 12, 24, 58, 27]
+const headingById = (page: Page, id: string) => page.locator(`[data-measure-role="heading"][data-measure-id="${id}"]`)
+const totalById = (page: Page, id: string) => page.locator(`[data-measure-role="total"][data-measure-id="${id}"]`)
+const cellsById = (page: Page, id: string) => page.locator(`tbody [data-measure-id="${id}"]`)
+
+async function textLayout(labels: Locator) {
+  return labels.evaluateAll(elements => elements.map(element => {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+    const rows = new Map<number, {text: string; left: number; right: number; bottom: number}>()
+    const range = document.createRange()
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      for (const [index, char] of [...node.textContent!].entries()) {
+        range.setStart(node, index)
+        range.setEnd(node, index + 1)
+        const rect = [...range.getClientRects()].findLast(box => box.width > 0)
+        if (!rect) continue
+        const row = rows.get(rect.top) ?? {text: '', left: rect.left, right: rect.right, bottom: rect.bottom}
+        row.text += char === '\u00ad' ? '-' : char
+        row.left = Math.min(row.left, rect.left)
+        row.right = Math.max(row.right, rect.right)
+        rows.set(rect.top, row)
+      }
+    }
+    const {left, right, bottom} = element.closest('th, td')!.getBoundingClientRect()
+    return {
+      bounds: {left, right, bottom},
+      name: element.textContent ?? '',
+      rows: [...rows.values()].map(row => ({...row, text: row.text.trim()})),
+    }
+  }))
+}
+
+function expectTextLayoutToFit({rows, bounds, name}: Awaited<ReturnType<typeof textLayout>>[number]) {
+  expect(rows.length, name).toBeGreaterThan(0)
+  expect(rows.length, name).toBeLessThanOrEqual(2)
+  for (const row of rows) {
+    expect(row.left, name).toBeGreaterThanOrEqual(bounds.left - 1)
+    expect(row.right, name).toBeLessThanOrEqual(bounds.right + 1)
+    expect(row.bottom, name).toBeLessThanOrEqual(bounds.bottom + 1)
+  }
+}
+
+async function expectTextToFit(label: Locator) {
+  await expect(label).toBeVisible()
+  const [layout] = await textLayout(label)
+  expectTextLayoutToFit(layout)
+  return layout.rows
+}
+
+async function attachHeading(info: import('@playwright/test').TestInfo, heading: Locator, name: string) {
+  const screenshot = info.outputPath(name + '.png')
+  await heading.screenshot({path: screenshot})
+  await info.attach(name, {path: screenshot, contentType: 'image/png'})
+}
+
+async function revealHeading(heading: Locator) {
+  await heading.evaluate(element => {
+    const wrap = element.closest('.ue1c-table-wrap')!
+    const sticky = wrap.querySelector('.ue1c-group-row th:first-child')!.getBoundingClientRect()
+    wrap.scrollLeft += element.getBoundingClientRect().left - sticky.right - 8
+  })
+}
+
+async function deliveryGeometry(page: Page) {
+  const heading = headingById(page, 'actual:3')
+  const width = await pixels(heading)
+  const bounds = await page.locator('[data-measure-id="actual:3"]').evaluateAll(cells => cells.map(cell => {
+    const table = cell.closest('table')!.getBoundingClientRect()
+    const {left, right} = cell.getBoundingClientRect()
+    return [left - table.left, right - table.left]
+  }))
+  for (const [left, right] of bounds) {
+    expect(Math.abs(left - bounds[0][0])).toBeLessThanOrEqual(1)
+    expect(Math.abs(right - bounds[0][1])).toBeLessThanOrEqual(1)
+  }
+  return {width, bounds}
+}
+
+// allureid: ce6e7584-8d67-402a-bd15-ff7f6ca5d631
+test('ПЗ01 · ЯМ · Компактная колонка доставок', async ({page,browser,baseURL}, info) => {
+  // Given
+  const {load} = await widthTable({page,browser,baseURL}, false)
+  await page.setViewportSize(mobile)
+  await load(5, i => ({delivered: deliveredSamples[i]}))
+  const heading = headingById(page, 'actual:3')
+  const label = heading.getByRole('button', {name: deliveredLabel, exact: true})
+  const wrap = page.getByRole('region', {name: 'Прокрутка таблицы товаров'})
+  expect(await wrap.evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0)
+
+  // When
+  await revealHeading(heading)
+  const geometry = await deliveryGeometry(page)
+  const rows = await expectTextToFit(label)
+  const environment = await label.evaluate(element => {
+    const style = getComputedStyle(element)
+    const probe = document.createElement('span')
+    probe.lang = document.documentElement.lang
+    probe.textContent = 'Доставлено,'
+    probe.style.cssText = 'position:fixed;visibility:hidden;width:1px;hyphens:auto'
+    document.body.append(probe)
+    const range = document.createRange()
+    range.selectNodeContents(probe)
+    const russianHyphenation = new Set([...range.getClientRects()].map(rect => rect.top)).size > 1
+    probe.style.font = style.font
+    probe.style.width = 'max-content'
+    probe.style.hyphens = 'none'
+    const unbrokenWordWidth = probe.getBoundingClientRect().width
+    probe.remove()
+    return {russianHyphenation, unbrokenWordWidth, font: style.fontFamily, fontSize: style.fontSize}
+  })
+  const measurement = {chromium: browser.version(), ...environment, ...geometry, lines: rows.map(row => row.text)}
+  console.log('ПЗ01', JSON.stringify(measurement))
+  await info.attach('Замер ПЗ01', {body: JSON.stringify(measurement), contentType: 'application/json'})
+  await attachHeading(info, heading, 'delivery-heading')
+
+  // Then
+  expect(rows.map(row => row.text)).toEqual(['Достав-', 'лено, шт.'])
+  expect(geometry.width).toBeLessThan(environment.unbrokenWordWidth)
+  const delivered = cellsById(page, 'actual:3')
+  await expect(delivered).toHaveText(deliveredSamples.map(String))
+  await expect(totalById(page, 'actual:3')).toHaveText('127')
+  for (const cell of [...await delivered.all(), totalById(page, 'actual:3')]) {
+    expect(await lines(cell)).toBe(1)
+    await expectTextToFit(cell)
+  }
+
+  // Chromium has no language dictionary for zxx. Keep all other layout inputs identical.
+  await page.evaluate(() => { document.documentElement.lang = 'zxx' })
+  await page.setViewportSize({...mobile, height: mobile.height + 1})
+  await page.setViewportSize(mobile)
+  const [fallbackLayout] = await textLayout(label)
+  expectTextLayoutToFit(fallbackLayout)
+  expect(fallbackLayout.rows.map(row => row.text)).toEqual(['Достав-', 'лено, шт.'])
+  const fallback = await deliveryGeometry(page)
+  console.log('ПЗ01 без словаря', JSON.stringify(fallback))
+  await revealHeading(heading)
+  await attachHeading(info, heading, 'delivery-heading-without-dictionary')
+})
+
+// allureid: d6cd8f49-1ac2-4ee6-9e78-6013fa7b71f9
+test('ПЗ02 · ЯМ · Ширина длинного значения и итога доставок', async ({page,browser,baseURL}) => {
+  // Given
+  const {load} = await widthTable({page,browser,baseURL}, false)
+  await page.setViewportSize(mobile)
+  const formatCount = (value: number) => value.toLocaleString('ru-RU').replace(/\s/g, ' ')
+  const total = totalById(page, 'actual:3')
+  const first = cellsById(page, 'actual:3').first()
+  const heading = headingById(page, 'actual:3')
+  async function measure(sample: (i: number) => number, expectedTotal: number) {
+    await load(21, i => ({delivered: sample(i)}))
+    await expect(first).toHaveText(formatCount(sample(0)))
+    await expect(total).toHaveText(formatCount(expectedTotal))
+    await expectTextToFit(first)
+    await expectTextToFit(total)
+    await expectTextToFit(heading.getByRole('button', {name: deliveredLabel, exact: true}))
+    const actions = heading.locator('.economics-column-actions')
+    expect(await pixels(actions)).toBeLessThan(await pixels(heading))
+    return (await deliveryGeometry(page)).width
+  }
+
+  // When
+  await load(21, () => ({}))
+  await settings(page).click()
+  await scaleTo(page, 'шапки', 50)
+  await settings(page).click()
+  const shortRow = await measure(i => i ? 5878894 : 5878909, 123456789)
+  const longRow = await measure(i => i ? 0 : 123456789, 123456789)
+  await settings(page).click()
+  await scaleTo(page, 'шапки', 100)
+  await settings(page).click()
+  const shortTotal = await measure(i => i ? 0 : 9999999, 9999999)
+  const longTotal = await measure(() => 9999999, 209999979)
+
+  // Then
+  console.log('ПЗ02', {shortRow, longRow, shortTotal, longTotal})
+  expect(longRow).toBeGreaterThan(shortRow)
+  expect(longTotal).toBeGreaterThan(shortTotal)
+  await page.getByLabel('Следующая страница').click()
+  await expect(cellsById(page, 'actual:3')).toHaveCount(1)
+  await expect(total).toHaveText(formatCount(209999979))
+  expect((await deliveryGeometry(page)).width).toBeCloseTo(longTotal, 0)
+})
+
+// allureid: f8803603-cf03-415e-8762-49d8734b9d39
+test('ПЗ03 · ЯМ · Фактические строки всех видов подписей', async ({page,browser,baseURL}, info) => {
+  // Given
+  const {load} = await widthTable({page,browser,baseURL}, false)
+  await page.setViewportSize(mobile)
+  await load(5, i => ({delivered: deliveredSamples[i]}))
+  await settings(page).click()
+  await page.getByLabel('Показатели · Текущая экономика').click()
+  await page.getByRole('checkbox', {name: 'Маржа на шт., ₽', exact: true}).uncheck()
+  const group = page.locator('.ue1c-header-group[data-measure-id="current"]')
+  await expect(group).toHaveAttribute('colspan', '1')
+  const controls = [
+    ['Факт прош. недели', 'Факт прош. недели'],
+    ['Сток закончится', 'Сток до'],
+    [deliveredLabel, deliveredLabel],
+    ['В пути на склады FBO', 'В пути на склады FBO'],
+    ['ТО, ₽', 'ТО, ₽'],
+    ['ROI, %', 'ROI, %'],
+  ]
+
+  // When / Then
+  for (const scale of [50, 100, 200]) {
+    await scaleTo(page, 'шапки', scale)
+    for (const [name, text] of controls) {
+      const cell = page.getByRole('columnheader', {name, exact: true}).first()
+      const rows = await expectTextToFit(cell.locator('[data-measure-part="label"]'))
+      expect(rows.map(row => row.text).join('').replace(/[-\s]/g, '')).toBe(text.replace(/\s/g, ''))
+      for (const unit of text.match(/FBO|ROI|шт\.|₽|%/g) ?? []) {
+        expect(rows.some(row => row.text.includes(unit)), text).toBe(true)
+      }
+    }
+    const groupRows = await expectTextToFit(group)
+    expect(groupRows.map(row => row.text).join('').replace(/[-\s]/g, '')).toMatch(/^Текущаяэкономика$/i)
+    expect(await pixels(group)).toBeCloseTo(await pixels(headingById(page, 'current:1')), 0)
+  }
+  await page.evaluate(() => {
+    document.documentElement.lang = 'zxx'
+    window.dispatchEvent(new Event('resize'))
+  })
+  const fallbackGroupRows = await expectTextToFit(group)
+  expect(fallbackGroupRows.map(row => row.text).join(' ')).toMatch(/^Текущая экономика$/i)
+  await page.evaluate(() => { document.documentElement.lang = 'ru' })
+  await scaleTo(page, 'шапки', 100)
+  for (const name of ['Тег', 'Остатки', 'Реклама за период']) {
+    await page.getByRole('checkbox', {name, exact: true}).uncheck()
+  }
+  await settings(page).click()
+  await page.setViewportSize(viewport(2560))
+  const heading = headingById(page, 'actual:3')
+  const rows = await expectTextToFit(heading.getByRole('button', {name: deliveredLabel, exact: true}))
+  expect(rows.map(row => row.text)).toEqual([deliveredLabel])
+  await attachHeading(info, heading, 'delivery-heading-wide')
+})
+
+// allureid: 60f4aa06-b97e-40b0-acbc-c483bf09f583
+test('ПЗ04 · ЯМ · Управление под перенесённой подписью', async ({page,browser,baseURL}) => {
+  // Given
+  const {load} = await widthTable({page,browser,baseURL}, false)
+  await page.setViewportSize(mobile)
+  await load(5, i => ({delivered: deliveredSamples[i]}))
+  const heading = page.getByRole('columnheader', {name: deliveredLabel, exact: true})
+  const help = heading.getByRole('button', {name: deliveredLabel, exact: true})
+  const sort = heading.getByRole('button', {name: 'Сортировка · ' + deliveredLabel, exact: true})
+  const filter = heading.getByRole('button', {name: 'Фильтр · ' + deliveredLabel, exact: true})
+  await revealHeading(heading)
+  const rows = await expectTextToFit(help)
+  const [sortBox, filterBox, headingBox, labelBox] = await Promise.all(
+    [sort, filter, heading, help].map(item => item.boundingBox()),
+  )
+  expect(rows).toHaveLength(2)
+  expect(sortBox!.y).toBeGreaterThanOrEqual(labelBox!.y + labelBox!.height - 1)
+  expect(filterBox!.y).toBeCloseTo(sortBox!.y, 0)
+  expect(filterBox!.x).toBeGreaterThanOrEqual(sortBox!.x + sortBox!.width - 1)
+  expect(filterBox!.x + filterBox!.width).toBeLessThanOrEqual(headingBox!.x + headingBox!.width + 1)
+  expect(filterBox!.y + filterBox!.height).toBeLessThanOrEqual(headingBox!.y + headingBox!.height + 1)
+  await expect(heading).toMatchAriaSnapshot(`
+    - columnheader "${deliveredLabel}":
+      - button "${deliveredLabel}"
+      - button "Сортировка · ${deliveredLabel}"
+      - button "Фильтр · ${deliveredLabel}"
+  `)
+
+  // When / Then
+  const delivered = cellsById(page, 'actual:3')
+  const total = totalById(page, 'actual:3')
+  await sort.click()
+  await expect(heading).toHaveAttribute('aria-sort', 'descending')
+  await expect(delivered).toHaveText(['58', '27', '24', '12', '6'])
+  await choose(page, deliveredLabel, '12', '24')
+  await expect(delivered).toHaveText(['24', '12'])
+  await expect(total).toHaveText('36')
+  await choose(page, deliveredLabel)
+  await expect(total).toHaveText('127')
+
+  await help.focus()
+  await page.keyboard.press('Tab')
+  await expect(sort).toBeFocused()
+  await expect(sort).toHaveCSS('outline-style', 'solid')
+  await page.keyboard.press('Enter')
+  await expect(heading).toHaveAttribute('aria-sort', 'ascending')
+  await expect(delivered).toHaveText(['6', '12', '24', '27', '58'])
+  await page.keyboard.press('Tab')
+  await expect(filter).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('Отмена', {exact: true})).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(filter).toBeFocused()
+
+  const explanation = heading.getByText('Количество доставленных товаров по датам доставки из отчёта Яндекс Маркета.')
+  await help.click()
+  await expect(explanation).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(explanation).toBeHidden()
+  await help.press('Enter')
+  await expect(explanation).toBeVisible()
+  await page.keyboard.press('Escape')
+  const shortened = page.getByRole('columnheader', {name: 'Сток закончится', exact: true}).getByText('Сток до')
+  await expect(shortened).toHaveAttribute('title', 'Сток закончится')
+  await settings(page).click()
+  await page.getByLabel('Показатели · Тег').click()
+  await expect(page.getByRole('checkbox', {name: 'Сток закончится', exact: true})).toBeChecked()
+})
+
+async function expectAlignedGrid(page: Page) {
+  const table = page.locator('.economics-table table')
+  const problems = await table.evaluate(element => {
+    const table = element as HTMLTableElement
+    const [groups, headings, totals] = table.tHead!.rows
+    const errors: string[] = []
+    const nested = [...headings.cells]
+    let index = 0
+    const row = table.tBodies[0].rows[0]
+    const sameEdge = (first: Element, second: Element, edge: 'left' | 'right') =>
+      Math.abs(first.getBoundingClientRect()[edge] - second.getBoundingClientRect()[edge]) <= 1
+    for (const group of groups.cells) {
+      const columns = group.rowSpan === 2 ? [group] : nested.splice(0, group.colSpan)
+      if (!sameEdge(group, columns[0], 'left') || !sameEdge(group, columns.at(-1)!, 'right')) {
+        errors.push('group ' + group.dataset.measureId)
+      }
+      for (const heading of columns) {
+        const total = totals.cells[index]
+        const cell = row.cells[index++]
+        const id = heading.dataset.measureId
+        if (total?.dataset.measureId !== id || !cell ||
+            (row.hasAttribute('data-product-key') && cell.dataset.measureId !== id) ||
+            [cell, total].some(item => !sameEdge(heading, item, 'left') || !sameEdge(heading, item, 'right'))) {
+          errors.push('column ' + id)
+        }
+      }
+    }
+    if (row.cells.length !== index || totals.cells.length !== index || nested.length) errors.push('column count')
+    return errors
+  })
+  expect(problems).toEqual([])
+  const labels = await textLayout(table.locator('[data-measure-part="label"], .ue1c-header-group'))
+  for (const label of labels) expectTextLayoutToFit(label)
+}
+
+function holdResponse(page: Page, url: string) {
+  let release!: () => void
+  const delay = new Promise<void>(resolve => { release = resolve })
+  const route = page.route(url, async route => {
+    await delay
+    await route.fallback()
+  }, {times: 1})
+  return {route, release}
+}
+
+async function checkProgressiveGrid(fixture: WidthFixture, ozon: boolean) {
+  // Given
+  const {page} = fixture
+  const {prepare, firstRows, metrics, code} = await widthTable(fixture, ozon)
+  const outlier = 'WWWWWWWWWWWW'
+  const turnoverCoverage = ozon ? {
+    days: 7, expected_days: 7, complete: true, stale: false, missing_dates: [], partial_dates: [],
+  } : undefined
+  prepare(101, i => ({code: i === 100 ? outlier : 'U', turnover: 9999999.99, turnoverCoverage, delivered: [6, 12][i] ?? 0}))
+  const url = ozon ? ozonPath + '?stock=all&period_days=7' : path + '?period_days=7'
+  const period = ozon ? 'Экономика' : 'Экономика за период'
+  const movedName = ozon ? 'ROI, %' : 'Маржа, ₽'
+  const movedId = ozon ? '6' : 'actual:1'
+  const turnoverId = ozon ? '4' : 'actual:0'
+  const wrap = page.getByRole('region', {name: 'Прокрутка таблицы товаров'})
+  const firstMetric = cellsById(page, ozon ? turnoverId : 'actual:3').first()
+  const sum = totalById(page, turnoverId)
+  const fullTotal = /1\s009\s999\s998,99/
+  const filteredTotal = ozon ? /999\s999\s999/ : /999\s999\s999,00/
+  const comment = page.getByRole('columnheader', {name: 'Комментарии', exact: true})
+  const resize = comment.getByRole('button', {name: 'Изменить ширину · Комментарии', exact: true})
+
+  for (const width of [390, 2560]) {
+    // When
+    await page.setViewportSize(viewport(width))
+    const loadedRows = holdResponse(page, firstRows)
+    const loadedMetrics = holdResponse(page, metrics)
+    await Promise.all([loadedRows.route, loadedMetrics.route])
+    await page.goto(url)
+    await expect(settings(page)).toBeVisible()
+    await expect(page.locator('.economics-loading-row').first()).toBeVisible()
+    await page.evaluate(() => document.fonts.ready)
+    await expectAlignedGrid(page)
+    await settings(page).click()
+    await page.getByLabel('Показатели · ' + period, {exact: true}).click()
+    const group = page.getByRole('group', {name: period, exact: true})
+    const checkbox = group.getByRole('checkbox', {name: movedName, exact: true})
+    await checkbox.uncheck()
+    await expect(headingById(page, movedId)).toHaveCount(0)
+    await expectAlignedGrid(page)
+    await checkbox.check()
+    await expect(headingById(page, movedId)).toBeVisible()
+    await expectAlignedGrid(page)
+    const moveUp = group.getByRole('button', {name: 'Выше · ' + movedName, exact: true})
+    await moveUp.click()
+    if (ozon) await moveUp.click()
+    const firstHeading = page.locator('.ue1c-subhead-row [data-column-group="actual"]').first()
+    await expect(firstHeading).toHaveAttribute('data-measure-id', movedId)
+    await expectAlignedGrid(page)
+    await scaleTo(page, 'шапки', 150)
+    await expectAlignedGrid(page)
+    await settings(page).click()
+
+    // Then
+    loadedRows.release()
+    await expect(page.locator('tbody .ue1c-product-name')).toHaveCount(20)
+    await expect(firstMetric.locator('.economics-skeleton')).toBeVisible()
+    await expectAlignedGrid(page)
+    loadedMetrics.release()
+    await expect(firstMetric).toHaveText(ozon ? /9\s999\s999,99/ : '6')
+    if (ozon) await expect(firstMetric.getByTitle(/Учтено 7 из 7 дней/)).toBeVisible()
+    else await expect(cellsById(page, 'actual:3').nth(1)).toHaveText('12')
+    await expect(sum).toHaveText(fullTotal)
+    await expect(firstHeading).toHaveAttribute('data-measure-id', movedId)
+    await expectAlignedGrid(page)
+    const codeWidth = await pixels(code)
+    for (let i = 0; i < 5; i++) await page.getByLabel('Следующая страница').click()
+    await expect(code).toHaveText(outlier)
+    await expectTextToFit(code)
+    expect(await pixels(code)).toBeCloseTo(codeWidth, 0)
+    await expect(sum).toHaveText(fullTotal)
+    await expectAlignedGrid(page)
+    await searchBox(page).fill('KEEP')
+    await expect(sum).toHaveText(filteredTotal)
+    if (width === 390) expect(await pixels(code)).toBeLessThan(codeWidth)
+    await expectAlignedGrid(page)
+    await searchBox(page).clear()
+    await expect(sum).toHaveText(fullTotal)
+    expect(await pixels(code)).toBeCloseTo(codeWidth, 0)
+
+    const commentWidth = await pixels(comment)
+    await resize.press('ArrowRight')
+    expect(await pixels(comment)).toBeCloseTo(commentWidth + 10, 0)
+    await page.reload()
+    await expect(sum).toHaveText(fullTotal)
+    expect(await pixels(comment)).toBeCloseTo(commentWidth + 10, 0)
+    await expectAlignedGrid(page)
+
+    if (width === 390) {
+      await wrap.evaluate(el => el.scrollTo(0, 0))
+      await wrap.hover()
+      await page.mouse.wheel(250, 0)
+      await expect.poll(() => wrap.evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
+      await wrap.focus()
+      await wrap.press('End')
+      await wrap.press('ArrowRight')
+      await expect.poll(() => wrap.evaluate(el => el.scrollLeft)).toBeGreaterThan(250)
+      const product = (await page.getByRole('columnheader', {name: 'Товар', exact: true}).boundingBox())!
+      expect(product.x).toBeCloseTo((await wrap.boundingBox())!.x, 0)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+      await expectAlignedGrid(page)
+      await page.evaluate(key => localStorage.removeItem(key), ozon ? ozonKey : yandexKey)
+    } else {
+      await settings(page).click()
+      const groups = ozon ? ['Тег', 'Остатки', 'Реклама'] : ['Тег', 'Остатки', 'Реклама за период']
+      for (const name of groups) await page.getByRole('checkbox', {name, exact: true}).uncheck()
+      await settings(page).click()
+      expect(await wrap.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+      expect(Math.abs(await pixels(wrap.locator('table')) - await wrap.evaluate(el => el.clientWidth))).toBeLessThanOrEqual(1)
+      await expectAlignedGrid(page)
+    }
+  }
+}
+
+// allureid: 14d3bc29-fe43-43a2-ad06-0904b975d3a1
+test('ПЗ05 · ЯМ · Геометрия от шиммеров до данных', async ({page,browser,baseURL}) => {
+  await checkProgressiveGrid({page,browser,baseURL}, false)
+})
+
+// allureid: 192a4342-28b5-439d-afcd-5379b604cfce
+test('ПЗ06 · Ozon · Геометрия от шиммеров до данных', async ({page,browser,baseURL}) => {
+  await checkProgressiveGrid({page,browser,baseURL}, true)
+})
+
 for (const { ozon, detail } of [
   // allureid: 2dd97a61-2718-425e-9215-4bf80f1e79cf
   { ozon: false, detail: false },
@@ -1986,27 +2660,35 @@ async function periodTable(page: Page, ozon: boolean, initial: string, hold?: Pr
     await page.route(ozonApi + 'ozon/table-events**', route => route.fulfill({ status: 204 }))
   } else await mockTable(page)
   const queries: string[] = []
-  const endpoint = ozon ? ozonApi + 'ozon/metrics' : api + '/calculations'
-  await page.route(endpoint + '**', async route => {
-    const params = new URL(route.request().url()).searchParams
-    queries.push(params.toString())
-    if (hold && params.has('date_from')) await hold
-    const days = Number(params.get('period_days') ?? 7)
-    if (params.has('date_from') && !params.has('date_to')) {
-      await route.fulfill({ status: 422, json: { error: 'Укажите обе даты', detail: 'Укажите обе даты' } })
-      return
-    }
-    const firstCustom = queries.length === 1 && params.has('date_from')
-    const from = firstCustom ? '2026-12-02' : params.get('date_from') ?? (days === 30 ? '2026-11-18' : days === 14 ? '2026-12-04' : '2026-12-11')
-    const to = params.get('date_to') ?? '2026-12-17'
-    const turnover = (1 + (Date.parse(to) - Date.parse(from)) / 86400000) * 100
-    const version = route.request().headers()['x-ozon-report-version']
-    const row = { ...ozonRows[0], economics_7d: { turnover: version ? 710 : turnover } }
-    await route.fulfill({ json: {
-      ok: true, products: [row], calculations: [row], period_from: from, period_to: to,
-      publication: version ? { version } : undefined, period_days: turnover / 100, period_mode: params.has('date_from') ? 'custom' : 'preset', last_complete_day: '2026-12-17',
-    } })
-  })
+  const endpoint = ozon ? ozonApi + 'ozon/metrics' : turnoverApi
+  const handlers = ozon ? [endpoint] : [endpoint, api + '/calculations']
+  for (const resource of handlers) {
+    let reading = 0
+    await page.route(resource + '**', async route => {
+      const params = new URL(route.request().url()).searchParams
+      reading++
+      if (resource === endpoint) {
+        params.delete('scope')
+        queries.push(params.toString())
+      }
+      if (hold && params.has('date_from')) await hold
+      const days = Number(params.get('period_days') ?? 7)
+      if (params.has('date_from') && !params.has('date_to')) {
+        await route.fulfill({ status: 422, json: { error: 'Укажите обе даты', detail: 'Укажите обе даты' } })
+        return
+      }
+      const firstCustom = reading === 1 && params.has('date_from')
+      const from = firstCustom ? '2026-12-02' : params.get('date_from') ?? (days === 30 ? '2026-11-18' : days === 14 ? '2026-12-04' : '2026-12-11')
+      const to = params.get('date_to') ?? '2026-12-17'
+      const turnover = (1 + (Date.parse(to) - Date.parse(from)) / 86400000) * 100
+      const version = route.request().headers()['x-ozon-report-version']
+      const row = { ...ozonRows[0], economics_7d: { turnover: version ? 710 : turnover } }
+      await route.fulfill({ json: {
+        ...turnoverJson([row], params), products: [row], calculations: [row], period_from: from, period_to: to,
+        publication: version ? { version } : undefined, period_days: turnover / 100, period_mode: params.has('date_from') ? 'custom' : 'preset', last_complete_day: '2026-12-17',
+      } })
+    })
+  }
   await page.goto((ozon ? ozonPath : path) + initial)
   const start = page.getByLabel('Начало периода', { exact: true })
   const end = page.getByLabel('Конец периода', { exact: true })

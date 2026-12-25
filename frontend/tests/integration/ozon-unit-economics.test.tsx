@@ -19,6 +19,7 @@ const note = {store_slug:'north',article:'SKU-01',text:'План'}
 const json = (products: unknown[]) => Response.json({products})
 const failed = () => Response.json({}, {status:500})
 const body = () => document.querySelector('tbody')!
+const table = () => screen.getByRole('table', { name: 'Товары Ozon' })
 const totals = () => document.querySelector('.ue1c-totals-row')!
 const field = () => document.querySelector('tbody textarea') as HTMLTextAreaElement
 const setUser = (id: number) => useSession.setState({session:{status:'authenticated', profile:{id,full_name:'Тест',first_store_slug:null}}})
@@ -85,13 +86,118 @@ function available(label:string,ready:boolean) {
   }
 }
 
+// allureid: 13d43b28-d1e8-4e61-ac9d-9abcd4d6c998
+it('показывает заголовки и шиммеры внутри ячеек до контекста и первых товаров', async () => {
+  // Given
+  const context = pending(), catalog = pending(), metrics = pending(), comments = pending()
+  const calls = open(path => path.endsWith('/context') ? context.response : path.includes('catalog?') ? catalog.response
+    : path.includes('metrics?') ? metrics.response : comments.response)
+
+  // Then
+  expect(within(table()).getByRole('columnheader', { name: 'Товар' })).toBeTruthy()
+  expect(table().querySelector('tbody td .economics-skeleton')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: a.name })).toBeNull()
+  expect(calls).toEqual(['GET /static/checkstock-ui/api/ui/context'])
+
+  // When
+  await context.finish(Response.json({ economics_preview: true, stores: [] }))
+
+  // Then
+  expect(table().querySelector('tbody td .economics-skeleton')).toBeTruthy()
+  expect(document.querySelector('.ue1c-load-state')).toBeNull()
+  expect(calls).toHaveLength(4)
+
+  // When
+  await catalog.finish(json([a]))
+  await metrics.finish(json([a]))
+  await comments.finish(Response.json({ comments: [note] }))
+
+  // Then
+  expect(within(table()).getByRole('button', { name: a.name })).toBeTruthy()
+  expect(within(table()).getByDisplayValue('План')).toBeTruthy()
+  expect(table().querySelector('.economics-skeleton')).toBeNull()
+})
+
+// allureid: 830781a5-1c69-4b2c-a54e-29abcaf03cb0
+it('прекращает загрузку таблицы при отсутствии доступа к предпросмотру', async () => {
+  // Given
+  const context = pending()
+
+  // When
+  const calls = open(path => path.endsWith('/context') ? context.response : undefined)
+  await context.finish(Response.json({ economics_preview: false, stores: [] }))
+
+  // Then
+  expect(screen.getByRole('heading', { name: 'Раздел Ozon в разработке' })).toBeTruthy()
+  expect(screen.queryByRole('table')).toBeNull()
+  expect(calls).toEqual(['GET /static/checkstock-ui/api/ui/context'])
+})
+
+// allureid: c863b7bc-002e-4f7c-9e35-719d57888249
+it('после ошибки контекста повторяет только контекст до разрешения', async () => {
+  // Given
+  const context = pending()
+  let attempts = 0
+  const calls = open(path => path.endsWith('/context') ? (++attempts === 1 ? failed() : context.response) : undefined)
+
+  // When
+  const alert = await screen.findByRole('alert')
+
+  // Then
+  expect(screen.queryByRole('table')).toBeNull()
+  expect(calls).toHaveLength(1)
+
+  // When
+  fireEvent.click(within(alert).getByRole('button', { name: 'Повторить' }))
+
+  // Then
+  expect(table().querySelector('tbody td .economics-skeleton')).toBeTruthy()
+  expect(calls).toEqual(Array(2).fill('GET /static/checkstock-ui/api/ui/context'))
+  await context.finish(Response.json({ economics_preview: true, stores: [] }))
+  expect(await within(table()).findByRole('button', { name: a.name })).toBeTruthy()
+  expect(calls).toHaveLength(5)
+})
+
+// allureid: d733b989-57fd-4180-b4a7-6cb5cbf447ac
+it('одним действием повторяет два неудачных чтения после готового каталога', async () => {
+  // Given
+  const firstMetrics = pending(), firstComments = pending(), metrics = pending(), comments = pending()
+  let metricCount = 0, commentCount = 0
+  const calls = open(path => path.includes('metrics?') ? (++metricCount === 1 ? firstMetrics : metrics).response :
+    path.endsWith('/OZON') ? (++commentCount === 1 ? firstComments : comments).response : undefined)
+  await screen.findByRole('button',{name:a.name})
+
+  // When
+  await firstMetrics.finish(failed())
+  await firstComments.finish(failed())
+
+  // Then
+  expect(screen.queryByRole('table')).toBeNull()
+  const retryBoth = within(screen.getByRole('alert')).getByRole('button',{name:'Повторить'})
+  const before = calls.length
+
+  // When
+  fireEvent.click(retryBoth)
+
+  // Then
+  expect(calls.slice(before)).toEqual([calls.find(path => path.includes('metrics?')),calls.find(path => path.endsWith('/OZON'))])
+  expect(within(table()).getByRole('button',{name:a.name})).toBeTruthy()
+  expect(body().querySelector('[data-value-column="4"] .economics-skeleton')).toBeTruthy()
+  expect(body().querySelector('.ue1c-col-comments .economics-skeleton')).toBeTruthy()
+  await comments.finish(Response.json({comments:[note]}))
+  expect(field().value).toBe('План')
+  await metrics.finish(json([a]))
+  expect(body().querySelector('[data-value-column="4"]')?.textContent).toBe('100')
+  expect(calls).toHaveLength(6)
+})
+
 // allureid: e0b475b8-38eb-4e57-a4c3-36324cbb79d2
 it('каталог и комментарии доступны до показателей', async () => {
   // Given
   const metrics = pending(), comments = pending(), catalog = pending()
   open(path => path.includes('metrics?') ? metrics.response : path.includes('catalog?') ? catalog.response :
     path.endsWith('OZON') ? comments.response : undefined)
-  await screen.findByText('Загружаем товары Ozon…')
+  await screen.findByRole('status', { name: 'Загружаем товары Ozon…' })
   expect(screen.queryByText(/Ничего не найдено/)).toBeNull()
   // When
   available('Товар',false)
@@ -156,18 +262,20 @@ async function retry(resource: string, delayMetrics = false) {
 }
 
 // allureid: 801e5a08-0f1c-420c-8e79-b12a31c5a0ec
-it('ошибка показателей сохраняет каталог и повторяет только метрики', async () => {
+it('при ошибке метрик скрывает таблицу и повторяет только метрики', async () => {
   // Given
-  const request = await retry('metrics?')
+  const request = await retry('metrics?', true)
+  expect(screen.queryByRole('table')).toBeNull()
+  // When
+  await request.repeat()
+  // Then
   available('ТО, ₽',false)
   available('Товар',true)
   available('Комментарии',true)
   expect(field().value).toBe('План')
   expect(body().textContent).toContain(a.name)
-  expect(body().textContent).not.toContain('100')
-  // When
-  await request.repeat()
-  // Then
+  expect(body().querySelector('[data-value-column="4"] .economics-skeleton')).toBeTruthy()
+  await request.metrics.finish(json([a]))
   expect(body().textContent).toContain('100')
   expect((screen.getAllByLabelText('Сортировка · ТО, ₽')[0] as HTMLButtonElement).disabled).toBe(false)
 })
@@ -186,17 +294,25 @@ it('каталог можно перезагрузить до готовност
 })
 
 // allureid: 4e9c7834-5e55-4170-bc21-7503f27c535b
-it('ошибка комментариев сохраняет итоги и повторяет только чтение', async () => {
+it('при ошибке чтения комментариев скрывает таблицу и сохраняет итоги на повторе', async () => {
   // Given
-  const request = await retry('/OZON')
+  const comments = pending(), failure = pending()
+  let attempts = 0
+  const calls = open(path => path.endsWith('/OZON') ? (++attempts === 1 ? failure.response : comments.response) : undefined)
+  await screen.findByRole('button', { name: a.name })
+  const summary = totals().textContent
+  await failure.finish(failed())
+  expect(screen.queryByRole('table')).toBeNull()
+  // When
+  const before = calls.length
+  fireEvent.click(screen.getByRole('button', { name: 'Повторить' }))
+  // Then
+  expect(calls.slice(before)).toEqual([calls.find(path => path.endsWith('/OZON'))])
   available('Комментарии',false)
   available('ТО, ₽',true)
   available('Товар',true)
-  expect((screen.getByRole('button', {name:'Фильтр · Комментарии'}) as HTMLButtonElement).disabled).toBe(true)
-  const summary = totals().textContent
-  // When
-  await request.repeat()
-  // Then
+  expect(body().querySelector('.ue1c-col-comments .economics-skeleton')).toBeTruthy()
+  await comments.finish(Response.json({ comments: [note] }))
   expect(field().value).toBe('План')
   expect(totals().textContent).toBe(summary)
   selectComment('План')
@@ -332,7 +448,7 @@ it('поиск и пустые коллекции удаляют старые с
   fireEvent.change(screen.getByLabelText('Фильтр товаров'),{target:{value:'out_of_stock'}})
   await screen.findByText(/Ничего не найдено/)
   // Then
-  expect(body().rows).toHaveLength(0)
+  expect(body().querySelectorAll('.ue1c-product-name')).toHaveLength(0)
   expect(totals().textContent).not.toContain('110')
   expect((screen.getByLabelText('Следующая страница') as HTMLButtonElement).disabled).toBe(true)
   expect((screen.getByLabelText('Предыдущая страница') as HTMLButtonElement).disabled).toBe(true)

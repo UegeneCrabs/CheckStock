@@ -1,4 +1,4 @@
-import type { Amount, Calculation, Catalog, Current, PeriodCoverage, Stock, Store } from './api'
+import type { Amount, Calculation, Catalog, Current, PeriodCoverage, Stock, Store, Turnover } from './api'
 import { productKey } from './api'
 import { format as formatNumber } from '../unit-economics/format'
 
@@ -15,7 +15,8 @@ export type Product = {
   isNew: boolean | null
   metrics: Record<string, string[]>
   issues: Record<string, (string | undefined)[]>
-  calculation: Calculation
+  turnover: Amount
+  calculation?: Calculation
   stock?: Stock
   catalog?: Catalog
 }
@@ -45,22 +46,35 @@ export function format(value: Amount | undefined, unit = '', partial = false) {
   return (partial ? '≥ ' : '') + formatNumber(amount, suffix, unit === '₽' ? 'money' : 'auto')
 }
 
-export function combine(calculations: Calculation[], catalog: Catalog[], stock: Stock[], stores: Store[]): Product[] {
+function compareKey(a: string, b: string) {
+  return a < b ? -1 : Number(a > b)
+}
+
+function byTurnover(a: Turnover, b: Turnover) {
+  const left = numeric(a.turnover)
+  const right = numeric(b.turnover)
+  return (left !== null && right !== null ? right - left : Number(left === null) - Number(right === null))
+    || compareKey(a.store_slug, b.store_slug) || compareKey(a.product_key, b.product_key)
+}
+
+export function combine(turnovers: Turnover[], calculations: Calculation[], catalog: Catalog[], stock: Stock[], stores: Store[]): Product[] {
+  const calculationsByKey = new Map(calculations.map(item => [productKey(item), item]))
   const catalogByKey = new Map(catalog.map(item => [productKey(item), item]))
   const stockByKey = new Map(stock.map(item => [productKey(item), item]))
   const names = new Map(stores.map(store => [store.slug, store.name]))
-  return calculations.map(calculation => {
-    const key = productKey(calculation)
+  return turnovers.toSorted(byTurnover).map(({store_slug, product_key, turnover, turnover_coverage}) => {
+    const key = productKey({store_slug, article: product_key})
+    const calculation = calculationsByKey.get(key)
     const entry = catalogByKey.get(key)
     const quantities = stockByKey.get(key)
-    const { current_economics: now, economics_7d: actual, advertising: ads } = calculation
+    const { current_economics: now, economics_7d: actual, advertising: ads } = calculation ?? {}
     const periodIssue = periodDiagnostic(actual?.coverage)
     const tag = entry?.tag_data
     return {
-      key, article: calculation.article, calculation, catalog: entry, stock: quantities,
-      storeSlug: calculation.store_slug,
-      title: entry?.name || quantities?.name || calculation.article,
-      store: names.get(calculation.store_slug) ?? entry?.store_name ?? calculation.store_slug,
+      key, article: product_key, calculation, catalog: entry, stock: quantities, turnover,
+      storeSlug: store_slug,
+      title: entry?.name || quantities?.name || product_key,
+      store: names.get(store_slug) ?? entry?.store_name ?? store_slug,
       image: entry?.image_url || null,
       barcode: entry?.barcode || quantities?.barcode || '—',
       rating: format(entry?.rating),
@@ -68,21 +82,21 @@ export function combine(calculations: Calculation[], catalog: Catalog[], stock: 
       isNew: entry?.is_new ?? null,
       issues: {
         current: [currentDiagnostic(now, 'margin'), currentDiagnostic(now, 'roi')],
-        actual: [diagnostic(actual?.turnover_coverage?.complete), periodIssue, periodIssue, diagnostic(ads?.drr_coverage?.complete)],
+        actual: [diagnostic(turnover_coverage?.complete), periodIssue, periodIssue, diagnostic(ads?.drr_coverage?.complete)],
         advertising: [diagnostic(ads?.drr_coverage?.complete),
           ...Array<string | undefined>(3).fill(diagnostic(ads?.coverage?.complete))],
-        stock: [undefined, undefined, undefined, undefined, diagnostic(calculation.stock?.coverage?.complete),
+        stock: [undefined, undefined, undefined, undefined, diagnostic(calculation?.stock?.coverage?.complete),
           diagnostic(!quantities?.inbound_partial, quantities?.inbound_message ? [quantities.inbound_message] : undefined),
           quantities?.sellable == null ? 'Доступный остаток неизвестен.' : undefined],
       },
       metrics: {
         current: [format(now?.margin, '₽'), format(now?.roi, '%')],
-        actual: [format(actual?.turnover, '₽'), format(actual?.margin, '₽'), format(actual?.roi, '%'), format(ads?.delivered)],
+        actual: [format(turnover, '₽'), format(actual?.margin, '₽'), format(actual?.roi, '%'), format(ads?.delivered)],
         advertising: [format(ads?.drr, '%'), format(ads?.spend, '₽'), format(ads?.ctr, '%'), format(ads?.cpc, '₽')],
         tag: [format(tag?.goal_week), format(tag?.goal_day), tag?.status || '—', String(tag?.ends ?? '—'),
           tag?.code || '—', format(tag?.fact), format(tag?.plan)],
         stock: [format(quantities?.total), format(quantities?.fbs), format(quantities?.fbo),
-          format(quantities?.fulfillment), format(calculation.stock?.days),
+          format(quantities?.fulfillment), format(calculation?.stock?.days),
           format(quantities?.inbound, '', quantities?.inbound_partial), format(quantities?.sellable)],
       },
     }
@@ -144,7 +158,7 @@ function ratio<T>(rows: T[], top: (row: T) => Amount | undefined, bottom: (row: 
 }
 
 function drr(rows: Product[]) {
-  const ads = rows.map(row => row.calculation.advertising).filter(row => row && numeric(row.sales_spend) !== null)
+  const ads = rows.map(row => row.calculation?.advertising).filter(row => row && numeric(row.sales_spend) !== null)
   if (!ads.length) return null
   const active = ([
     ['sales_spend', 'sales_revenue', 'sales_drr'],
@@ -159,16 +173,16 @@ function drr(rows: Product[]) {
 }
 
 export function totals(rows: Product[]): Record<string, string[]> {
-  const current = rows.map(row => row.calculation.current_economics)
+  const current = rows.map(row => row.calculation?.current_economics)
     .filter((row): row is Current => Boolean(row && (numeric(row.day_profit) !== null ||
       [row.margin, row.orders, row.buyout_percent].every(value => numeric(value) !== null))))
-  const actual = rows.map(row => row.calculation.economics_7d)
+  const actual = rows.map(row => row.calculation?.economics_7d)
   const profit = actual.filter(row => numeric(row?.margin) !== null)
   const periodPurchase = (row: typeof actual[number]) =>
     row?.roi_purchase_value === undefined ? row?.purchase_value : row.roi_purchase_value
-  const ads = rows.map(row => row.calculation.advertising)
+  const ads = rows.map(row => row.calculation?.advertising)
   const traffic = ads.filter(row => row && [row.clicks, row.impressions, row.spend].every(value => numeric(value) !== null))
-  const demand = rows.filter(row => numeric(row.stock?.total) !== null && numeric(row.calculation.stock?.orders_21d) !== null)
+  const demand = rows.filter(row => numeric(row.stock?.total) !== null && numeric(row.calculation?.stock?.orders_21d) !== null)
   const incompleteInbound = rows.some(row => row.stock?.inbound_partial || numeric(row.stock?.inbound) === null)
   return {
     current: [
@@ -177,7 +191,7 @@ export function totals(rows: Product[]): Record<string, string[]> {
         ? ratio(current, dayProfit, dayPurchase, 100) : null, '%'),
     ],
     actual: [
-      format(sum(actual, row => row?.turnover), '₽'),
+      format(sum(rows, row => row.turnover), '₽'),
       format(sum(profit, row => row?.margin), '₽'),
       format(profit.every(row => numeric(periodPurchase(row)) !== null)
         ? ratio(profit, row => row?.margin, periodPurchase, 100) : null, '%'),
@@ -197,7 +211,7 @@ export function totals(rows: Product[]): Record<string, string[]> {
     stock: [
       format(sum(rows, row => row.stock?.total)), format(sum(rows, row => row.stock?.fbs)),
       format(sum(rows, row => row.stock?.fbo)), format(sum(rows, row => row.stock?.fulfillment)),
-      format(ratio(demand, row => row.stock?.total, row => row.calculation.stock?.average_daily_orders ?? 0)),
+      format(ratio(demand, row => row.stock?.total, row => row.calculation?.stock?.average_daily_orders ?? 0)),
       format(sum(rows, row => row.stock?.inbound), '', incompleteInbound),
       format(sum(rows, row => row.stock?.sellable)),
     ],

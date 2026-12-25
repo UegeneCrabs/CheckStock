@@ -4,7 +4,8 @@ import { Link, MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import App from '../../src/App'
 import { useSession } from '../../src/auth/session'
-import { a, aName, b, bName, calculated, calculationPath, network, products, stock } from '../fixtures/yandex-economics'
+import { a, aName, b, bName, calculated, calculationPath, catalogPath, contextPath, network, products, stock,
+  turnoverPath, turnovers } from '../fixtures/yandex-economics'
 
 const page = '/sales/unit-economics-1c/yandex-market'
 const query = '?period_days=14&date_from=2026-10-01&date_to=2026-10-03&tag=a%2Bb&tag=&tag=c'
@@ -45,8 +46,9 @@ function stubNetwork(session: () => Response | Promise<Response>, flags: () => R
   const fetchMock = vi.fn(async (path: string) => {
     if (path === '/api/auth/session') return session()
     if (path === personalApi) return flags()
-    if (path.startsWith(dataApi) && data) return data(path)
-    if (path === '/static/checkstock-ui/api/ui/context') return Response.json({ stores: [] })
+    if (data && (path.startsWith(dataApi) || path === catalogPath || path.startsWith(turnoverPath) || path === contextPath))
+      return data(path)
+    if (path === contextPath) return Response.json({ stores: [] })
     throw new Error('Unexpected request ' + path)
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -59,10 +61,15 @@ function pendingResponse() {
   return { response, finish: (value: Response) => act(async () => resolve(value)) }
 }
 
-function expectWaiting() {
+function expectWaiting(authenticated = true) {
   expect(screen.getByLabelText('Текущий адрес').textContent).toBe(target)
   expect(screen.queryByRole('heading', heading)).toBeNull()
-  expect(screen.queryByRole('table')).toBeNull()
+  const table = screen.queryByRole('table', { name: 'Товары Яндекс Маркета' })
+  if (authenticated) {
+    expect(table?.querySelector('tbody td .economics-skeleton')).toBeTruthy()
+    expect(table?.querySelector('tbody button')).toBeNull()
+    expect(document.querySelector('.ui-route-skeleton, .ue1c-load-state')).toBeNull()
+  } else expect(table).toBeNull()
   expect(screen.queryByText(placeholder)).toBeNull()
   expect(replace).not.toHaveBeenCalled()
 }
@@ -93,16 +100,18 @@ afterEach(() => {
 })
 
 // allureid: fca777c8-a5f2-4fae-b700-959461028e12
-it('запрашивает три коллекции параллельно после сессии и флага', async () => {
+it('показывает таблицу с шиммерами после сессии и запрашивает пять ресурсов после флага', async () => {
   // Given
   const session = pendingResponse()
   const flags = pendingResponse()
   const catalog = pendingResponse()
   const stock = pendingResponse()
   const calculations = pendingResponse()
+  const turnover = pendingResponse()
+  const context = pendingResponse()
   const data = new Map([
-    [dataApi, catalog.response], [dataApi + '/stock', stock.response],
-    [dataApi + '/calculations', calculations.response],
+    [catalogPath, catalog.response], [dataApi + '/stock', stock.response],
+    [calculationPath, calculations.response], [turnoverPath, turnover.response], [contextPath, context.response],
   ])
   const requests = stubNetwork(() => session.response, () => flags.response,
     path => data.get(path.split('?')[0])!)
@@ -111,7 +120,7 @@ it('запрашивает три коллекции параллельно по
   render(<StrictMode><MemoryRouter initialEntries={[target]}><App /><NavigationProbe /></MemoryRouter></StrictMode>)
 
   // Then
-  expectWaiting()
+  expectWaiting(false)
   expect(requests.mock.calls.map(([path]) => path)).toEqual(['/api/auth/session'])
 
   // When
@@ -126,14 +135,20 @@ it('запрашивает три коллекции параллельно по
 
   // Then
   await waitFor(() => expect(requests.mock.calls.map(([path]) => path.split('?')[0])
-    .filter(path => path.startsWith(dataApi)).sort()).toEqual([...data.keys()].sort()))
+    .filter(path => data.has(path)).sort()).toEqual([...data.keys()].sort()))
+  expectWaiting()
   expect(screen.queryByText('Итого · 1')).toBeNull()
-  await catalog.finish(Response.json({ ok: true, products: [{ article: 'REAL-SKU', store_slug: 'alpha', name: 'Фонарь' }] }))
-  await stock.finish(Response.json({ ok: true, stock: [{ article: 'REAL-SKU', store_slug: 'alpha', sellable: 0 }] }))
+  const item = { article: 'REAL-SKU', store_slug: 'alpha' }
+  await catalog.finish(Response.json({ ok: true, products: [{ ...item, product_key: item.article, name: 'Фонарь' }] }))
+  await stock.finish(Response.json({ ok: true, stock: [{ ...item, sellable: 0 }] }))
   expect(screen.queryByText('REAL-SKU')).toBeNull()
-  await calculations.finish(Response.json({ ok: true, calculations: [{ article: 'REAL-SKU', store_slug: 'alpha' }],
-    period_days: 3, period_mode: 'custom', period_from: '2026-10-01', period_to: '2026-10-03' }))
+  const period = new URLSearchParams('date_from=2026-10-01&date_to=2026-10-03')
+  await turnover.finish(turnovers([{ ...item, economics_7d: { turnover: 120 } }], period))
   expect(await screen.findByText('REAL-SKU')).toBeTruthy()
+  expect(screen.getAllByText(/^120,00\s₽$/)).toHaveLength(2)
+  expect(requests.mock.calls.some(([path]) => path === `${turnoverPath}?${period}&scope=unit_economics`)).toBe(true)
+  await calculations.finish(calculated([item], period))
+  await context.finish(Response.json({ stores: [] }))
   expect(screen.getByRole('searchbox', { name: 'Поиск по всем столбцам таблицы' })).toBeTruthy()
   expect(screen.getByText('Итого · 1')).toBeTruthy()
   expect(screen.getByRole('navigation', { name: 'Страницы' })).toBeTruthy()
@@ -269,7 +284,8 @@ it('изолирует каталог, расчёт и поздние ответ
     if (url.pathname === '/api/auth/session') return profile(userId)
     if (url.pathname === personalApi) return flagResponse(true)
     if (url.pathname === calculationPath) return userId === 2 ? stale.response : calculated([b], url.searchParams)
-    if (userId === 3 && url.pathname === dataApi) return Response.json({ ok: true, products: products.filter(row => row.store_slug === 't') })
+    if (userId === 3 && url.pathname === catalogPath) return Response.json({ ok: true, products: products.filter(row => row.store_slug === 't') })
+    if (userId === 3 && url.pathname === turnoverPath) return turnovers([b], url.searchParams)
     if (userId === 3 && url.pathname === dataApi + '/stock') return Response.json({ ok: true, stock: stock.filter(row => row.store_slug === 't') })
   })
   open()

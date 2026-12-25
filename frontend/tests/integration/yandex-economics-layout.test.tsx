@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
-import { aName, article, bName, base, calculated, calculations, calculationPath, cell, inboundName, missingName, network, open, pending } from '../fixtures/yandex-economics'
+import { aName, article, bName, base, calculated, calculations, calculationPath, catalogPath, cell, inboundName,
+  missingName, network, open, pending, turnoverPath, turnovers } from '../fixtures/yandex-economics'
 
 afterEach(() => {
   cleanup()
@@ -14,6 +15,7 @@ it('после возврата к периоду без выбранной ст
   network(url => {
     if (url.pathname === calculationPath && !url.searchParams.has('article') &&
         url.searchParams.get('period_days') !== '14') return calculated(calculations.slice(1))
+    if (url.pathname === turnoverPath && url.searchParams.get('period_days') !== '14') return turnovers(calculations.slice(1))
   })
   const user = userEvent.setup()
   open()
@@ -45,15 +47,15 @@ it('объединяет строки по полному ключу и разл
   // Given
   const waiting = pending()
   const user = userEvent.setup()
-  network(url => url.pathname === calculationPath ? waiting.response : undefined)
+  network(url => url.pathname === turnoverPath ? waiting.response : undefined)
 
   // When
   open()
 
   // Then
-  expect(screen.getByRole('status').textContent).toContain('Загружаем данные Яндекс Маркета…')
+  expect(screen.getByRole('table').querySelector('tbody td .economics-skeleton')).toBeTruthy()
   expect(screen.queryByText(aName)).toBeNull()
-  await waiting.finish(calculated(calculations))
+  await waiting.finish(turnovers(calculations))
   expect(await screen.findByText(aName)).toBeTruthy()
   const row = within(screen.getByRole('row', { name: /Маяк/ }))
   const copyArticle = row.getByRole('button', { name: 'Скопировать артикул ' + article })
@@ -176,31 +178,30 @@ it('открывает любой товар по составному ключ�
 })
 
 // allureid: f4bb8e23-047c-49f5-90d9-4b8671ac8290
-it('показывает статус загрузки при незавершённом чтении каталога', async () => {
+it('показывает шиммер товара при незавершённом чтении каталога', async () => {
   // Given
   const response = pending()
-  network(url => url.pathname === base ? response.response : undefined)
+  network(url => url.pathname === catalogPath ? response.response : undefined)
 
   // When
   await act(async () => open())
 
   // Then
-  const status = within(screen.getByRole('status'))
-  expect(status.getByText('Загружаем данные Яндекс Маркета…')).toBeTruthy()
+  expect(within(screen.getByRole('table')).getAllByRole('status', { name: 'Загружаем товар' })).toHaveLength(3)
   expect(screen.queryByText(aName)).toBeNull()
   expect(screen.queryByRole('alert')).toBeNull()
 })
 
 // allureid: d881aca2-a567-4d18-842c-82ae20788e2f
-it('показывает отдельное пустое состояние при заполненном каталоге и складе', async () => {
+it('показывает пустое состояние внутри таблицы при заполненном каталоге и складе', async () => {
   // Given
-  network(url => url.pathname === calculationPath ? calculated([]) : undefined)
+  network(url => url.pathname === turnoverPath ? turnovers([]) : undefined)
 
   // When
   open()
 
   // Then
-  expect(await screen.findByText('Ничего не найдено. Измените поиск или фильтр.')).toBeTruthy()
+  expect(await within(screen.getByRole('table')).findByRole('cell', { name: 'Ничего не найдено. Измените поиск или фильтр.' })).toBeTruthy()
   expect(screen.getByText('Показано 0 товаров')).toBeTruthy()
   expect(screen.queryByText(aName)).toBeNull()
   expect(screen.queryByRole('status')).toBeNull()
@@ -221,17 +222,17 @@ it('показывает ошибку расчёта и восстанавлив
   const alert = within(await screen.findByRole('alert'))
 
   // Then
-  expect(alert.getByText('Тестовая ошибка расчёта')).toBeTruthy()
+  expect(alert.getByText(/Тестовая ошибка расчёта/)).toBeTruthy()
   expect(screen.queryByText(aName)).toBeNull()
   fail = false
   fireEvent.click(alert.getByRole('button', { name: 'Повторить' }))
-  expect(screen.getByRole('status').textContent).toContain('Загружаем данные Яндекс Маркета…')
+  expect(screen.getByRole('table').querySelector('tbody [data-value-column="actual:1"] .economics-skeleton')).toBeTruthy()
   await waiting.finish(calculated(calculations))
   expect(await screen.findByText(aName)).toBeTruthy()
   expect(screen.queryByRole('alert')).toBeNull()
   const paths = requests.mock.calls.map(([path]) => path)
   expect(paths.filter(path => path.startsWith(calculationPath))).toEqual(Array(2).fill(calculationPath + '?period_days=7'))
-  expect(paths.filter(path => path === base || path === base + '/stock')).toHaveLength(2)
+  expect(paths.filter(path => path === catalogPath || path === base + '/stock')).toHaveLength(2)
 })
 
 // allureid: 2c5f987a-db0a-4ff5-90e1-cd921ea50b57
