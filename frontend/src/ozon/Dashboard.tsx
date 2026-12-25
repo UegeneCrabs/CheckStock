@@ -5,6 +5,7 @@ import { ProductTable } from '../unit-economics/ProductTable'
 import type { CommentState, TableColumn } from '../unit-economics/tableModel'
 import { columnLabels, columnSettings, panelOptions, useColumnSizing, visibleColumnGroups, type Preferences } from '../unit-economics/columnSettings'
 import { presets } from '../unit-economics/period'
+import { ozonProductFilter } from '../unit-economics/productFilters'
 import { EconomicsPage } from '../unit-economics/EconomicsLayout'
 import { Toolbar } from '../unit-economics/Toolbar'
 import { commentsUrl, ozon, productKey, request, write } from './api'
@@ -15,14 +16,7 @@ import type { Column, Filters, Row } from './table'
 import { format, readPreference, reason, savePreference } from './format'
 import { ProductDrawer } from './ProductDrawer'
 
-const statusOptions = [
-  {value: 'in_stock', label: 'С остатками', stock: 'in_stock'},
-  {value: 'all', label: 'Все', stock: 'all'},
-  {value: 'out_of_stock', label: 'Без остатков', stock: 'out_of_stock'},
-  {value: 'incomplete', label: 'С неполными данными для расчёта юнитки', stock: 'working'},
-  {value: 'new', label: 'Новинки', stock: 'working'},
-  {value: 'negative', label: 'Товары в минус', stock: 'working'},
-] as const
+const statusOptions = ozonProductFilter.options
 const namespace = 'checkstock.unit-economics-ozon'
 const defaultSort = {id: 4, direction: -1}
 const labels = columnLabels(groups, column => String(column.id))
@@ -227,6 +221,13 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
 
   const periodLabel = custom ? [metrics.data?.period_from, metrics.data?.period_to].filter(Boolean).join(' — ')
     : 'за ' + (metrics.data?.period_days ?? currentQuery.get('period_days') ?? 7) + ' дней'
+  const failed = [catalog, metrics, comments].flatMap((resource, index) => resource.error
+    ? [{error: ['Каталог', 'Показатели', 'Комментарии'][index] + ' · ' + resource.error.message, retry: resource.retry}]
+    : [])
+  const failure = failed.length ? {
+    error: new Error(failed.map(resource => resource.error).join('; ')),
+    retry: () => failed.forEach(resource => resource.retry()),
+  } : undefined
 
   return <EconomicsPage label="Юнит-экономика Ozon" className="is-ozon-preview" hasDetail={!!selected}>
     <Toolbar search={query} onSearch={value => { setQuery(value); setPage(1) }}
@@ -235,7 +236,7 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
       period={custom ? 'custom' : currentQuery.get('period_days') ?? '7'} query={params}
       applied={metrics.data} loading={metrics.loading} onApply={changePeriod}
       filter={{
-        kind: 'select', label: 'Фильтр товаров', title: status.label, options: statusOptions, value: status.value,
+        ...ozonProductFilter, title: status.label, value: status.value,
         onChange(option) {
           setStatus(option)
           setPage(1)
@@ -244,10 +245,7 @@ export function Dashboard({context, userId}: {context: Context; userId: number})
       }}
       columns={{ id: 'ozon-column-panel', groups, ...panelOptions(columnPrefs, labels, saveColumns) }} />
     <ProductTable label="Товары Ozon" scale={columnPrefs.scale} tableScale={columnPrefs.tableScale} rows={filtered}
-      failures={[catalog, metrics, comments].flatMap((resource, index) =>
-        resource.error && (index !== 0 || !metrics.data)
-          ? [{error: new Error(['Каталог', 'Показатели', 'Комментарии'][index] + ' · ' + resource.error.message), retry: resource.retry}]
-          : [])}
+      failure={failure}
       groups={visible.map(group => ({
         key: group.key, nested: group.nested,
         columns: group.columns.map(tableColumn),

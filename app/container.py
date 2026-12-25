@@ -70,6 +70,7 @@ from app.dto.wb_hourly_prices import WbSellerPrice, WbStorefrontResult
 from app.economics.ozon_commissions import snapshot as commission_snapshot
 from app.economics.wb.prices import calculate_wallet_price
 from app.exports.project_sheet import stock_table
+from app.infrastructure.async_database import AsyncDatabase
 from app.infrastructure.async_logistics_repository import AsyncLogisticsRepository
 from app.infrastructure.async_read_models import AsyncReadModels
 from app.infrastructure.async_storage_repository import AsyncStorageRepository
@@ -83,6 +84,9 @@ from app.infrastructure.google_test_order_catalog import order_catalog
 from app.infrastructure.health import DatabaseHealthService
 from app.infrastructure.identity_repository import SqlAlchemyIdentityUnitOfWork
 from app.infrastructure.inbound_read_repository import InboundReadRepository
+from app.infrastructure.marketplace_ozon_repository import MarketplaceOzonRepository
+from app.infrastructure.marketplace_wb_repository import MarketplaceWbRepository
+from app.infrastructure.marketplace_yandex_repository import MarketplaceYandexRepository
 from app.infrastructure.ozon_analytics_repository import OzonAnalyticsRepository
 from app.infrastructure.ozon_cabinet_repository import OzonCabinetRepository
 from app.infrastructure.ozon_history_repository import OzonHistoryRepository
@@ -135,8 +139,19 @@ from app.wb.hourly_prices import (
 if TYPE_CHECKING:
     from app.application.agent_ozon import AgentOzonService
     from app.application.agent_rating import AgentRatingService
-    from app.infrastructure.async_database import AsyncDatabase
     from app.infrastructure.async_resources import AsyncResources
+
+
+def marketplace_yandex_repository(database: AsyncDatabase) -> MarketplaceYandexRepository:
+    return MarketplaceYandexRepository(database)
+
+
+def marketplace_ozon_repository(database: AsyncDatabase) -> MarketplaceOzonRepository:
+    return MarketplaceOzonRepository(database)
+
+
+def marketplace_wb_repository(database: AsyncDatabase) -> MarketplaceWbRepository:
+    return MarketplaceWbRepository(database)
 
 
 def ozon_limits_service(database: "AsyncDatabase") -> OzonLimitsService:

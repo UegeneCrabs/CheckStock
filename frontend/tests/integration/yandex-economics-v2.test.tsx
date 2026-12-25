@@ -2,8 +2,8 @@ import { checkRange, choosePeriod } from '../fixtures/period'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
-import { a, aName, b, bName, base, calculated, calculations, calculationPath, cell, detail, inboundName, network,
-  open, openCard, page, pending } from '../fixtures/yandex-economics'
+import { a, aName, b, bName, base, calculated, calculations, calculationPath, catalogPath, cell, contextPath, detail,
+  inboundName, network, open, openCard, page, pending, products, stock, stores, turnoverPath, turnovers } from '../fixtures/yandex-economics'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import type { Calculation } from '../../src/yandex-economics/api'
@@ -20,14 +20,410 @@ const apiFailure = (status: number) => Response.json({ ok: false, error: 'Оши
 
 const customPage = page + '?date_from=2026-10-01&date_to=2026-10-03'
 const fullCoverage = { complete: true, days: 7, expected_days: 7, missing_parameters: {}, unavailable_dates: [] }
+const table = () => within(screen.getByRole('table', { name: 'Товары Яндекс Маркета' }))
+const yandexTable = () => document.querySelector<HTMLTableElement>('table[aria-label="Товары Яндекс Маркета"]')!
+const turnoverValues = () => [...yandexTable().querySelectorAll('tbody [data-value-column="actual:0"]')]
+  .map(cell => cell.textContent)
+const withTurnover = (item: typeof a, turnover: number | null): Calculation => ({ ...item,
+  economics_7d: { turnover, turnover_coverage: { complete: turnover !== null } } })
+
+// allureid: 7c02b42a-cfba-4a4e-887d-5e24c04ca358
+it('показывает отсортированные строки и итог сразу после ТО', async () => {
+  // Given
+  const amounts = pending(), catalog = pending(), quantities = pending(), metrics = pending(), context = pending()
+  const responses = new Map([[turnoverPath, amounts], [catalogPath, catalog], [base + '/stock', quantities],
+    [calculationPath, metrics], [contextPath, context]])
+  const requests = network(url => responses.get(url.pathname)?.response)
+
+  // When
+  open()
+
+  // Then
+  expect(yandexTable().querySelector('tbody td .economics-skeleton')).toBeTruthy()
+  expect(yandexTable().querySelector('tbody button')).toBeNull()
+  await amounts.finish(turnovers([withTurnover(b, 80), withTurnover(a, 400)]))
+  expect(turnoverValues()).toEqual(['400,00 ₽', '80,00 ₽'])
+  expect(cell('Итого · 2', 'ТО, ₽')).toBe('480,00 ₽')
+  expect(yandexTable().querySelector('tbody [data-value-column="actual:1"] .economics-skeleton')).toBeTruthy()
+  expect(requests.mock.calls.map(([path]) => new URL(path, 'https://ui.test').pathname).sort())
+    .toEqual([...responses.keys()].sort())
+
+  // When
+  await catalog.finish(Response.json({ products }))
+  await quantities.finish(Response.json({ stock }))
+  await metrics.finish(calculated(calculations))
+  await context.finish(Response.json({ stores }))
+
+  // Then
+  expect(table().getByRole('button', { name: aName })).toBeTruthy()
+  expect(turnoverValues()).toEqual(['400,00 ₽', '80,00 ₽'])
+})
+
+// allureid: a8348370-2d55-45e2-8412-728c496a46bb
+it('дожидается ТО и сохраняет его вместо значений из расчёта', async () => {
+  // Given
+  const amounts = pending()
+  const requests = network(url => url.pathname === turnoverPath ? amounts.response : url.pathname === calculationPath
+    ? calculated([{ ...withTurnover(a, 300), economics_7d: { turnover: 300, margin: 25 } }, withTurnover(b, 12)])
+    : undefined)
+
+  // When
+  open()
+  await waitFor(() => expect(requests).toHaveBeenCalledTimes(5))
+
+  // Then
+  expect(table().queryByRole('button', { name: aName })).toBeNull()
+  expect(yandexTable().querySelector('tbody td .economics-skeleton')).toBeTruthy()
+
+  // When
+  await amounts.finish(turnovers([withTurnover(a, 50), withTurnover(b, 190)]))
+
+  // Then
+  expect(turnoverValues()).toEqual(['190,00 ₽', '50,00 ₽'])
+  expect(cell('Итого · 2', 'ТО, ₽')).toBe('240,00 ₽')
+  expect(cell(aName, 'Маржа, ₽')).toBe('25,00 ₽')
+  expect(cell(bName, 'Доступно к продаже')).toBe('0')
+  expect(requests.mock.calls.some(([path]) => addressed(new URL(path, 'https://ui.test')))).toBe(false)
+})
+
+// allureid: 91e09fd5-3f1a-4fdd-a03d-204d6a492a75
+it('заполняет данные кабинетов по мере получения независимых ответов', async () => {
+  // Given
+  const catalog = pending(), quantities = pending(), metrics = pending(), context = pending()
+  network(url => {
+    if (url.pathname === turnoverPath) return turnovers([
+      withTurnover(b, 20), { ...a, economics_7d: { turnover: 500, turnover_coverage: { complete: false } } },
+    ])
+    return new Map([[catalogPath, catalog], [base + '/stock', quantities], [calculationPath, metrics],
+      [contextPath, context]]).get(url.pathname)?.response
+  })
+
+  // When
+  open()
+  await waitFor(() => expect(turnoverValues()).toEqual(['500,00 ₽', '20,00 ₽']))
+  await catalog.finish(Response.json({ products: products.map(item => item.name === aName
+    ? { ...item, rating: 4.8, image_url: '/static/a.png', tag_data: { status: 'Мало' } } : item) }))
+
+  // Then
+  const first = yandexTable().tBodies[0].rows[0]
+  expect(within(first).getByRole('button', { name: aName })).toBeTruthy()
+  expect(within(first).getByText('Мало')).toBeTruthy()
+  expect(within(first).getByText('4,8')).toBeTruthy()
+  expect(first.querySelector('img')?.getAttribute('src')).toBe('/static/a.png')
+  expect(first.querySelector('[data-value-column="actual:0"]')?.getAttribute('title')).toBe('Неполные данные.')
+  expect(first.querySelector('[data-value-column="stock:0"] .economics-skeleton')).toBeTruthy()
+
+  // When
+  await metrics.finish(calculated(calculations))
+
+  // Then
+  expect(within(first).getByTitle('Цена покупателя').textContent).toBe('870,00 ₽')
+  expect(cell(aName, 'Маржа, ₽')).toBe('-30,00 ₽')
+  expect(cell(bName, 'Затраты, ₽')).toBe('—')
+
+  // When
+  await quantities.finish(Response.json({ stock }))
+  await context.finish(Response.json({ stores }))
+
+  // Then
+  expect(cell(aName, 'Доступно к продаже')).toBe('9')
+  expect(within(first).getByText('Кабинет S')).toBeTruthy()
+  expect(cell('Итого · 2', 'ТО, ₽')).toBe('520,00 ₽')
+  expect(turnoverValues()).toEqual(['500,00 ₽', '20,00 ₽'])
+})
+
+// allureid: 399211ea-fb40-4bd9-901e-bdcc0e4f564e
+it('при сбое первого ТО показывает баннер и повторяет только ТО', async () => {
+  // Given
+  const first = pending(), second = pending()
+  let attempts = 0
+  const requests = network(url => url.pathname === turnoverPath ? (++attempts === 1 ? first.response : second.response) : undefined)
+
+  // When
+  open(page + '?period_days=14')
+  await waitFor(() => expect(requests).toHaveBeenCalledTimes(5))
+  await first.finish(apiFailure(500))
+
+  // Then
+  expect(screen.queryByRole('table')).toBeNull()
+  const retry = within(screen.getByRole('alert')).getByRole('button', { name: 'Повторить' })
+
+  // When
+  fireEvent.click(retry)
+  await waitFor(() => expect(requests).toHaveBeenCalledTimes(6))
+
+  // Then
+  expect(yandexTable().querySelector('tbody td .economics-skeleton')).toBeTruthy()
+  const url = new URL(requests.mock.calls.at(-1)![0], 'https://ui.test')
+  expect(url.pathname).toBe(turnoverPath)
+  expect(Object.fromEntries(url.searchParams)).toEqual({ scope: 'unit_economics', period_days: '14' })
+  await second.finish(turnovers([withTurnover(a, 200)], url.searchParams))
+  expect(cell('Итого · 1', 'ТО, ₽')).toBe('200,00 ₽')
+})
 
 function metric(group: string, index: number, rowName = /Маяк/) {
   const row = screen.getByRole('row', { name: rowName })
   return row.querySelectorAll(`[data-column-group="${group}"]`)[index]
 }
 
+const productTitles = () => [...yandexTable().querySelectorAll('tbody .ue1c-product-name')].map(button => button.textContent)
+const productKeys = () => [...yandexTable().querySelectorAll<HTMLButtonElement>('tbody .ue1c-product-name')]
+  .map(button => JSON.parse(button.dataset.productKey!) as [string, string])
+
+// allureid: 066bd99a-55f8-4473-b0a9-7c1d836a30e8
+it('порядок ТО стабилен для равных значений и итог охватывает все страницы', async () => {
+  // Given
+  const items = [withTurnover({store_slug:'a',article:'HIGH'},200),
+    withTurnover({store_slug:'b',article:'A-TIE'},90), withTurnover({store_slug:'a',article:'B-TIE'},90),
+    withTurnover({store_slug:'a',article:'A-TIE'},90), ...Array.from({length:15}, (_,i) =>
+      withTurnover({store_slug:'a',article:'MID-' + String(i + 1).padStart(2,'0')},15 - i)),
+    withTurnover({store_slug:'b',article:'ZERO'},0), withTurnover({store_slug:'b',article:'NEGATIVE'},-30),
+    withTurnover({store_slug:'b',article:'UNKNOWN'},null)]
+  network(url => url.pathname === turnoverPath ? turnovers([...items].reverse()) : url.pathname === contextPath
+    ? Response.json({ stores: ['a','b'].map(slug => ({slug,name:slug,marketplaces:['YANDEX MARKET']})) }) : undefined)
+
+  // When
+  open()
+  await table().findByRole('button', { name: 'HIGH' })
+
+  // Then
+  expect(productKeys().slice(0,4)).toEqual([['a','HIGH'],['a','A-TIE'],['a','B-TIE'],['b','A-TIE']])
+  expect(productKeys().at(-1)).toEqual(['b','ZERO'])
+  expect(turnoverValues().at(-1)).toBe('0,00 ₽')
+  expect(cell('Итого · 22','ТО, ₽')).toBe('560,00 ₽')
+
+  // When
+  fireEvent.click(screen.getByRole('button', { name: 'Следующая страница' }))
+
+  // Then
+  expect(productTitles()).toEqual(['NEGATIVE','UNKNOWN'])
+  expect(turnoverValues()).toEqual(['-30,00 ₽','—'])
+  expect(cell('Итого · 22','ТО, ₽')).toBe('560,00 ₽')
+
+  // When
+  fireEvent.change(screen.getByRole('combobox', { name: 'Магазин' }), {target:{value:'b'}})
+
+  // Then
+  expect(turnoverValues()).toEqual(['90,00 ₽','0,00 ₽','-30,00 ₽','—'])
+  expect(cell('Итого · 4','ТО, ₽')).toBe('60,00 ₽')
+})
+
+// allureid: 147a4448-76c1-4a48-bd35-7e7c0ab0e16a
+it('сбрасывает пользовательскую сортировку к ТО и сохраняет порядок со скрытым ТО', async () => {
+  // Given
+  const items = ['A','B','C'].map((article, index) => ({...a, article, economics_7d: {
+    turnover: 300 - 100 * index, margin: [20,-5,45][index],
+  }}))
+  network(url => url.pathname === turnoverPath ? turnovers([...items].reverse()) :
+    url.pathname === calculationPath ? calculated(items) : undefined)
+  open()
+  await table().findByRole('button', {name:'A'})
+  const sorter = screen.getByRole('button', {name:'Сортировка · Маржа, ₽', exact:true})
+
+  // When
+  expect(productTitles()).toEqual(['A','B','C'])
+  for (const order of [['C','A','B'], ['B','A','C'], ['A','B','C']]) {
+    fireEvent.click(sorter)
+    expect(productTitles()).toEqual(order)
+  }
+  fireEvent.click(screen.getByRole('button', {name:'Колонки'}))
+  fireEvent.click(screen.getByRole('button', {name:'Показатели · Экономика за период'}))
+  const toggle = screen.getByRole('checkbox', {name:'ТО, ₽',exact:true})
+  fireEvent.click(toggle)
+  expect(table().queryByRole('columnheader', {name:'ТО, ₽',exact:true})).toBeNull()
+  expect(productTitles()).toEqual(['A','B','C'])
+  fireEvent.click(toggle)
+
+  // Then
+  expect(turnoverValues()).toEqual(['300,00 ₽','200,00 ₽','100,00 ₽'])
+  expect(cell('Итого · 3','ТО, ₽')).toBe('600,00 ₽')
+})
+
+// allureid: 48b658a8-2acd-4bb3-b5b7-0df129052f5c
+it('включает действия по готовым колонкам и ждёт исходные данные для поиска', async () => {
+  // Given
+  const catalog = pending(), metrics = pending()
+  network(url => url.pathname === turnoverPath ? turnovers([withTurnover(a,40),withTurnover(b,60)]) :
+    url.pathname === catalogPath ? catalog.response : url.pathname === calculationPath ? metrics.response : undefined)
+  open()
+  await waitFor(() => expect(turnoverValues()).toHaveLength(2))
+
+  // Then
+  for (const action of ['Сортировка','Фильтр']) {
+    expect(screen.getByRole('button',{name:action + ' · ТО, ₽',exact:true})).toHaveProperty('disabled',false)
+    for (const field of ['Товар','Маржа, ₽'])
+      expect(screen.getByRole('button',{name:action + ' · ' + field,exact:true})).toHaveProperty('disabled',true)
+  }
+
+  // When
+  fireEvent.change(screen.getByRole('searchbox'), {target:{value:'маяк'}})
+
+  // Then
+  expect(screen.queryByText(/Ничего не найдено/)).toBeNull()
+  expect(yandexTable().querySelector('tbody td .economics-skeleton')).toBeTruthy()
+
+  // When
+  await catalog.finish(Response.json({products}))
+
+  // Then
+  expect(productTitles()).toEqual([aName])
+  expect(screen.getByRole('button',{name:'Сортировка · Товар'})).toHaveProperty('disabled',false)
+  await metrics.finish(calculated(calculations))
+  fireEvent.change(screen.getByRole('searchbox'), {target:{value:'нет такого товара'}})
+  expect(table().getByRole('cell',{name:/Ничего не найдено/})).toBeTruthy()
+})
+
+// allureid: 965b4872-a58c-400f-9fed-5ad3e5848922
+it('ждёт расчёт для выбранного сегмента', async () => {
+  // Given
+  const metrics = pending()
+  const requests = network(url => url.pathname === turnoverPath ? turnovers([withTurnover(a,100),withTurnover(b,40)]) :
+    url.pathname === calculationPath ? metrics.response : undefined)
+  open()
+  await table().findByRole('button', {name:aName})
+
+  // When
+  fireEvent.click(screen.getByRole('button',{name:'Товары в минус'}))
+
+  // Then
+  expect(screen.queryByText(/Ничего не найдено/)).toBeNull()
+  await metrics.finish(calculated([{...a,economics_7d:{margin:50}},{...b,economics_7d:{margin:-15}}]))
+  expect(productTitles()).toEqual([bName])
+  expect(cell('Итого · 1','ТО, ₽')).toBe('40,00 ₽')
+  fireEvent.click(screen.getByRole('button',{name:'Все',exact:true}))
+  expect(productTitles()).toEqual([aName,bName])
+  expect(cell('Итого · 2','ТО, ₽')).toBe('140,00 ₽')
+  expect(requests).toHaveBeenCalledTimes(5)
+})
+
+// allureid: faafb3f3-5f77-4780-823a-8d3bdba04bdd
+it('открывает товар из поставки одним запросом с точным артикулом', async () => {
+  // Given
+  const requests = network(url => {
+    if (url.pathname === turnoverPath) return turnovers([a])
+    if (url.pathname === catalogPath) return Response.json({products:[{...b, name:bName}]})
+    if (url.pathname === base + '/stock') return Response.json({stock:[{...a,inbound:5}]})
+    if (addressed(url)) return calculated([{...a,ym_economics:{...detail(),values:{purchase_price:500,fulfillment_cost:25}}}])
+  })
+  open()
+  const urls = () => requests.mock.calls.map(([path]) => new URL(path,'https://ui.test'))
+  const item = await table().findByRole('button',{name:a.article,exact:true})
+  expect(cell(a.article.replace('+','\\+'),'В пути на склады FBO')).toBe('5')
+  expect(productTitles()).toEqual([a.article])
+  expect(urls().filter(addressed)).toHaveLength(0)
+
+  // When
+  fireEvent.click(item)
+  const drawer = within(screen.getByRole('complementary',{name:a.article}))
+  fireEvent.click(drawer.getByRole('tab',{name:'Параметры 1С'}))
+
+  // Then
+  expect(await drawer.findByText(/^500,00\s₽$/)).toBeTruthy()
+  expect(drawer.getByText(/^25,00\s₽$/)).toBeTruthy()
+  const [detailUrl] = urls().filter(addressed)
+  expect(Object.fromEntries(detailUrl.searchParams)).toEqual({store:a.store_slug,article:a.article,period_days:'7'})
+  expect(urls().filter(addressed)).toHaveLength(1)
+})
+
+// allureid: beef1e94-d7c4-48cc-97c9-fc2df24b3efb
+it('после смены периода отбрасывает поздние ТО и расчёт прежнего периода', async () => {
+  // Given
+  const oldMetrics = pending(), oldTurnover = pending()
+  const c = {...a, article:'C', economics_7d:{turnover:300,margin:30}}
+  const requests = network(url => {
+    if (url.pathname !== turnoverPath && url.pathname !== calculationPath) return undefined
+    if (url.searchParams.get('period_days') === '14') return url.pathname === turnoverPath ? oldTurnover.response : oldMetrics.response
+    const items = url.searchParams.has('date_from') ? [c] : [withTurnover(a,70)]
+    return url.pathname === turnoverPath ? turnovers(items,url.searchParams) : calculated(items,url.searchParams)
+  })
+  open()
+  await table().findByRole('button',{name:aName})
+
+  // When
+  choosePeriod('14')
+  await waitFor(() => expect(requests).toHaveBeenCalledTimes(7))
+
+  // Then
+  expect(yandexTable().querySelector('tbody td .economics-skeleton')).toBeTruthy()
+  expect(productTitles()).toEqual([])
+
+  // When
+  fireEvent.click(screen.getByRole('button',{name:'К диапазону октября'}))
+  await table().findByRole('button',{name:'C',exact:true})
+  await oldMetrics.finish(calculated([{...b,economics_7d:{margin:14}}]))
+  await oldTurnover.finish(turnovers([withTurnover(b,140)]))
+
+  // Then
+  expect(productTitles()).toEqual(['C'])
+  expect(cell('Итого · 1','ТО, ₽')).toBe('300,00 ₽')
+  expect(yandexTable().querySelector('tbody [data-value-column="actual:1"]')?.textContent).toBe('30,00 ₽')
+  const urls = requests.mock.calls.map(([path]) => new URL(path,'https://ui.test'))
+  expect(urls.filter(url => [catalogPath,base + '/stock',contextPath].includes(url.pathname))).toHaveLength(3)
+  expect(urls.filter(url => url.pathname === turnoverPath).map(url => Object.fromEntries(url.searchParams))).toEqual([
+    {period_days:'7',scope:'unit_economics'},{period_days:'14',scope:'unit_economics'},
+    {date_from:'2026-10-01',date_to:'2026-10-03',scope:'unit_economics'},
+  ])
+})
+
+// allureid: de8707af-87a6-4d26-99ac-9bb2b04d1a8e
+it('после пустого ТО показывает пустую таблицу даже при ожидающих расчётах', async () => {
+  // Given
+  const amounts = pending(), metrics = pending()
+  network(url => url.pathname === turnoverPath ? amounts.response : url.pathname === calculationPath ? metrics.response : undefined)
+  open()
+
+  // When
+  await amounts.finish(turnovers([]))
+
+  // Then
+  expect(table().getByRole('cell',{name:/Ничего не найдено/})).toBeTruthy()
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(productTitles()).toEqual([])
+  expect(table().queryByRole('status')).toBeNull()
+  expect(screen.getByRole('button',{name:'Следующая страница'})).toHaveProperty('disabled',true)
+  await metrics.finish(calculated([a]))
+  expect(productTitles()).toEqual([])
+})
+
+// allureid: 2a0ffd9a-4bb0-4b01-8e2d-c7278560fa36
+it('одной кнопкой повторяет каталог и склад после двух отказов', async () => {
+  // Given
+  const firstCatalog = pending(), firstStock = pending(), nextCatalog = pending(), nextStock = pending()
+  let catalogCalls = 0, stockCalls = 0
+  const requests = network(url => {
+    if (url.pathname === turnoverPath) return turnovers([withTurnover(a,90)])
+    if (url.pathname === catalogPath) return (++catalogCalls === 1 ? firstCatalog : nextCatalog).response
+    if (url.pathname === base + '/stock') return (++stockCalls === 1 ? firstStock : nextStock).response
+    if (url.pathname === calculationPath) return calculated([{...a,economics_7d:{margin:15}}])
+  })
+  open()
+  await waitFor(() => expect(turnoverValues()).toEqual(['90,00 ₽']))
+
+  // When
+  await firstCatalog.finish(apiFailure(500))
+  await firstStock.finish(apiFailure(500))
+
+  // Then
+  expect(screen.queryByRole('table')).toBeNull()
+  const retry = within(screen.getByRole('alert')).getByRole('button',{name:'Повторить'})
+
+  // When
+  fireEvent.click(retry)
+
+  // Then
+  expect(turnoverValues()).toEqual(['90,00 ₽'])
+  expect(yandexTable().querySelector('tbody [data-value-column="stock:0"] .economics-skeleton')).toBeTruthy()
+  expect(yandexTable().querySelector('tbody [data-value-column="actual:1"]')?.textContent).toBe('15,00 ₽')
+  await nextCatalog.finish(Response.json({products}))
+  await nextStock.finish(Response.json({stock:[{...a,total:4}]}))
+  expect(cell(aName,'Всего')).toBe('4')
+  expect(requests.mock.calls.slice(5).map(([path]) => path)).toEqual([catalogPath,base + '/stock'])
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
 function showCalculation(item: Calculation, target = page) {
-  network(url => url.pathname === calculationPath ? calculated([item], url.searchParams) : undefined)
+  network(url => url.pathname === calculationPath ? calculated([item], url.searchParams) :
+    url.pathname === turnoverPath ? turnovers([item], url.searchParams) : undefined)
   open(target)
   return screen.findByRole('button', { name: aName })
 }
@@ -171,7 +567,7 @@ it.each(priceCases)('$name', async ({ prices, sources, values }) => {
   const item = { ...a, price: { current: prices.seller_price, with_spp: prices.buyer_price, with_wallet: prices.pay_price },
     price_check: prices }
   network(url => {
-    if (url.pathname === base && prices.buyer_estimated) {
+    if (url.pathname === catalogPath && prices.buyer_estimated) {
       return Response.json({ ok: true, products: [{ ...a, name: aName, price_check: { buyer_price: 910 } }] })
     }
     if (url.pathname !== calculationPath) return undefined
@@ -238,7 +634,7 @@ it('сохраняет общий диапазон, адресную истор�
   const [request] = paths.filter(addressed)
   expect(Object.fromEntries(request.searchParams)).toEqual({ date_from: '2026-10-01', date_to: '2026-10-03',
     store: a.store_slug, article: a.article })
-  expect(paths.filter(url => [base, base + '/stock'].includes(url.pathname))).toHaveLength(2)
+  expect(paths.filter(url => [catalogPath, base + '/stock'].includes(url.pathname))).toHaveLength(2)
 })
 
 // allureid: 9f2f97c3-6050-46ac-b669-d5294ac719c1
@@ -262,7 +658,7 @@ it('повторяет только склад и использует полу�
   expect(metric('actual', 1).textContent).toBe('150,00 ₽')
   expect(screen.queryByRole('alert')).toBeNull()
   const paths = requests.mock.calls.map(([path]) => path.split('?')[0])
-  expect(paths.filter(path => path === base)).toHaveLength(1)
+  expect(paths.filter(path => path === catalogPath)).toHaveLength(1)
   expect(paths.filter(path => path === calculationPath)).toHaveLength(1)
   expect(paths.filter(path => path === base + '/stock')).toHaveLength(2)
 })
@@ -292,7 +688,7 @@ it('фильтрует исходные строки по магазину, се
   expect(screen.getByText('Итого · 0')).toBeTruthy()
   await user.click(screen.getByRole('button', { name: 'Все', exact: true }))
   expect(screen.getByText(inboundName)).toBeTruthy()
-  expect(requests.mock.calls.filter(([path]) => path.startsWith(base))).toHaveLength(3)
+  expect(requests.mock.calls.filter(([path]) => path.startsWith(base) || path === catalogPath)).toHaveLength(3)
 })
 
 function totalsItem(article: string, values: number[], store_slug = 's'): Calculation {
@@ -317,6 +713,7 @@ it('использует полную отфильтрованную выбор�
   const items = [m, ...fillers, n, other]
   network(url => {
     if (url.pathname === calculationPath) return calculated(items)
+    if (url.pathname === turnoverPath) return turnovers(items.map((item, index) => withTurnover(item, items.length - index)))
     if (url.pathname === base + '/stock') return Response.json({
       ok: true, stock: items.map(item => ({ ...item, total: item === m ? 20 : item === n ? 30 : 0, inbound: 0 })),
     })
@@ -355,7 +752,8 @@ it('оставляет прочерк для неизвестной закупк
   // Given
   const item = { ...calculations[0], current_economics: { day_profit: 30, day_purchase_value: null, expected_buyouts: 1 },
     economics_7d: { margin: 30, roi_purchase_value: null }, stock: { orders_21d: 0, average_daily_orders: 0 } }
-  network(url => url.pathname === calculationPath ? calculated([item, calculations[2]]) : undefined)
+  network(url => url.pathname === calculationPath ? calculated([item, calculations[2]]) :
+    url.pathname === turnoverPath ? turnovers([item, calculations[2]]) : undefined)
 
   // When
   open()
@@ -406,7 +804,7 @@ it('восстанавливает выбранный период в истор
   expect(cell('Маяк', 'Маржа на шт., ₽')).toMatch(/^30,00\s₽$/)
   fireEvent.click(screen.getByRole('button', { name: 'Вперёд' }))
   expect(await screen.findByRole('columnheader', { name: 'Экономика за 7 дней' })).toBeTruthy()
-  expect(requests.mock.calls.filter(([path]) => path === base || path === base + '/stock')).toHaveLength(2)
+  expect(requests.mock.calls.filter(([path]) => path === catalogPath || path === base + '/stock')).toHaveLength(2)
 })
 
 // allureid: 3671bf27-7b7e-4eb2-b1eb-4b5a5d854bed
@@ -456,7 +854,8 @@ it('сохраняет свежий пакетный расчёт после з�
   // Given
   const old = pending()
   const requests = network(url => url.pathname === calculationPath
-    ? url.searchParams.get('period_days') === '14' ? old.response : periodData(url) : undefined)
+    ? url.searchParams.get('period_days') === '14' ? old.response : periodData(url)
+    : url.pathname === turnoverPath ? turnovers([a], url.searchParams) : undefined)
   open()
   await screen.findByText(aName)
 
@@ -590,7 +989,7 @@ it('повторяет только адресное чтение после с�
   // Then
   expect(await card().findByText('История по дням')).toBeTruthy()
   expect(requests.mock.calls.filter(([path]) => path.includes('&article='))).toHaveLength(2)
-  expect(requests.mock.calls.filter(([path]) => path === base)).toHaveLength(1)
+  expect(requests.mock.calls.filter(([path]) => path === catalogPath)).toHaveLength(1)
 })
 
 // allureid: f50e03af-5742-4aab-9cda-5916c861c013
@@ -629,11 +1028,11 @@ it('отменяет адресное чтение при уходе со стр
 
 function delayedPeriod() {
   const delayed = pending()
-  const calls = network(url => url.pathname === calculationPath ? delayed.response : undefined)
+  const calls = network(url => url.pathname === turnoverPath ? delayed.response : undefined)
   open()
   const queries = () => calls.mock.calls.filter(([path]) => path.startsWith(calculationPath)).map(([path]) => path.split('?')[1])
   async function ready() {
-    await delayed.finish(Response.json({ ok: true, calculations: [calculations[0]], period_days: 7, period_mode: 'preset',
+    await delayed.finish(Response.json({ ok: true, turnovers: [], period_days: 7, period_mode: 'preset',
       period_from: '2026-12-11', period_to: '2026-12-17', last_complete_day: '2026-12-17' }))
     await screen.findByDisplayValue('17.12.2026')
   }

@@ -55,6 +55,7 @@
 
 ## Экономика и цены
 
+- [Общий каталог и товарооборот WB, Ozon и Яндекс Маркета в API v2](economics-performance.md#общий-каталог-и-товарооборот-в-api-v2)
 - [Профилирование API юнит-экономики Ozon и исходные измерения](ozon-api-profiling.md)
 - [Серверный кеш облегчённого списка Ozon, настройки и измерения](https://github.com/UegeneCrabs/CheckStock/blob/7d34afd793cca1e3b99434471bd5b6b23092ed35/docs/task-results/ozon-api-stage4.md)
 - [Полный кеш отчётов Ozon, карточки и сравнение нагрузки](https://github.com/UegeneCrabs/CheckStock/blob/7d34afd793cca1e3b99434471bd5b6b23092ed35/docs/task-results/ozon-api-stage5.md)

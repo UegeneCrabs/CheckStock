@@ -2797,6 +2797,48 @@ class YandexEconomicsApiPaths:
 YANDEX_ECONOMICS_API: Final = YandexEconomicsApiPaths()
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class MarketplaceReadPaths:
+    prefix: str = "/api/v2/marketplaces"
+
+    @property
+    def yandex_products(self) -> str:
+        return f"{self.prefix}/yandex-market/products"
+
+    @property
+    def yandex_turnover(self) -> str:
+        return f"{self.prefix}/yandex-market/turnover"
+
+    @property
+    def ozon_products(self) -> str:
+        return f"{self.prefix}/ozon/products"
+
+    @property
+    def ozon_turnover(self) -> str:
+        return f"{self.prefix}/ozon/turnover"
+
+    @property
+    def wb_products(self) -> str:
+        return f"{self.prefix}/wb/products"
+
+    @property
+    def wb_turnover(self) -> str:
+        return f"{self.prefix}/wb/turnover"
+
+    def contains(self, path: str) -> bool:
+        return path in (
+            self.yandex_products,
+            self.yandex_turnover,
+            self.ozon_products,
+            self.ozon_turnover,
+            self.wb_products,
+            self.wb_turnover,
+        )
+
+
+MARKETPLACE_READ_API: Final = MarketplaceReadPaths()
+
+
 class UiAuthError(StrEnum):
     AUTH_REQUIRED = "auth_required"
     INVALID_CREDENTIALS = "invalid_credentials"

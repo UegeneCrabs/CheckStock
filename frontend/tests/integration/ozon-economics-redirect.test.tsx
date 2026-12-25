@@ -92,6 +92,8 @@ it('ждёт сессию и чтение флага перед показом O
   // Then
   expect(screen.getByLabelText('Текущий адрес').textContent).toBe(target)
   expect(screen.queryByRole('heading', heading)).toBeNull()
+  expect(screen.getByRole('table', { name: 'Товары Ozon' }).querySelector('tbody td .economics-skeleton')).toBeTruthy()
+  expect(document.querySelector('.ui-route-skeleton')).toBeNull()
   expect(replace).not.toHaveBeenCalled()
 
   // When

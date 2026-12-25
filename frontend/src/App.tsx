@@ -7,6 +7,8 @@ import { useSession } from './auth/session'
 import { FeatureTogglesPage } from './feature-toggles/FeatureTogglesPage'
 import { useFeatureToggleRefresh, useResolvedFeatureToggle } from './feature-toggles/useFeatureToggle'
 import { Header } from './layout/Header'
+import { EconomicsLayout, ozonDashboardStyle } from './unit-economics/EconomicsLayout'
+import { EconomicsLoading } from './unit-economics/EconomicsLoading'
 import { legacyToggleUrl } from './legacy-navigation'
 import {
   featureTogglesPage, homePath, loginPath, ozonAnalyzerPath, ozonEconomicsPath, pages, returnPath, yandexEconomicsPath,
@@ -19,8 +21,8 @@ const OzonAnalyzer = lazy(() => import('./ozon-analyzer/OzonAnalyzer').then(({ O
 const ozonReactToggle = 'redirect_ozon_economics_to_react'
 const yandexReactToggle = 'redirect_yandex_economics_to_react'
 
-function FeatureToggleRoute({ path, toggle, routeReady, loadingLabel, children }: {
-  path: string; toggle: string; routeReady: boolean; loadingLabel: string; children: ReactNode
+function FeatureToggleRoute({ path, toggle, routeReady, loading, children }: {
+  path: string; toggle: string; routeReady: boolean; loading: ReactNode; children: ReactNode
 }) {
   const enabled = useResolvedFeatureToggle(toggle)
   const { search, hash } = useLocation()
@@ -34,7 +36,6 @@ function FeatureToggleRoute({ path, toggle, routeReady, loadingLabel, children }
     globalThis.location.replace(target)
   }, [path, routeReady, enabled, search, hash])
 
-  const loading = <span className="ui-route-skeleton" role="status" aria-label={loadingLabel} />
   if (!routeReady || enabled !== true) return loading
 
   return <Suspense fallback={loading}>{children}</Suspense>
@@ -88,7 +89,9 @@ function PageContent({ page, profile, routeReady }: {
     return (
       <FeatureToggleRoute
         key={profile.id} path={page.path} toggle={yandexReactToggle}
-        routeReady={routeReady} loadingLabel="Загружаем юнит-экономику Яндекс Маркета"
+        routeReady={routeReady} loading={<EconomicsLayout marketplace="Яндекс Маркет" className="yandex-economics" styles={[]}>
+          <EconomicsLoading marketplace="yandex" userId={profile.id} />
+        </EconomicsLayout>}
       >
         <YandexEconomics key={profile.id} userId={profile.id} />
       </FeatureToggleRoute>
@@ -101,7 +104,9 @@ function PageContent({ page, profile, routeReady }: {
     return (
       <FeatureToggleRoute
         key={page.path + profile.id} path={page.path} toggle={ozonReactToggle}
-        routeReady={routeReady} loadingLabel="Загружаем юнит-экономику Ozon"
+        routeReady={routeReady} loading={<EconomicsLayout marketplace="Ozon" className="ozon-economics" styles={[ozonDashboardStyle]}>
+          <EconomicsLoading marketplace="ozon" userId={profile.id} />
+        </EconomicsLayout>}
       >
         <OzonEconomics userId={profile.id} />
       </FeatureToggleRoute>
@@ -111,7 +116,7 @@ function PageContent({ page, profile, routeReady }: {
     return (
       <FeatureToggleRoute
         key={page.path + profile.id} path={page.path} toggle={ozonReactToggle}
-        routeReady={routeReady} loadingLabel="Загружаем анализатор Ozon"
+        routeReady={routeReady} loading={<span className="ui-route-skeleton" role="status" aria-label="Загружаем анализатор Ozon" />}
       >
         <OzonAnalyzer />
       </FeatureToggleRoute>

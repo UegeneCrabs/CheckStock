@@ -6,7 +6,16 @@ import { columnValue, compareValues, type VisibleGroup, type Filters, type Sort 
 import { format, totals } from './products'
 import type { Product } from './products'
 
-export type Listing = { status: 'filled' | 'loading' | 'empty' } | { status: 'error'; message: string }
+type Ready = { turnover: boolean; calculations: boolean; catalog: boolean; stock: boolean; context: boolean }
+
+export function columnReady(ready: Ready, id: string) {
+  if (!ready.turnover) return false
+  const [key, index] = id.split(':')
+  if (key === 'actual' && index === '0' || key === 'comments') return true
+  if (key === 'product' || key === 'newness' || key === 'tag') return ready.catalog
+  if (key === 'stock' && index !== '4') return ready.stock
+  return ready.calculations
+}
 
 export type ListingProps = {
   preferenceKey?: string
@@ -17,11 +26,12 @@ export type ListingProps = {
   onSort: (sort: Sort) => void
   filters: Filters
   onFilter: (id: string, value: ReadonlySet<string> | null) => void
-  listing: Listing
+  ready: Ready
+  loadingRows: boolean
+  failure?: SharedProps<Product>['failure']
   rows: Product[]
   selected: Product | null
   period?: Period
-  onRetry: () => void
   onOpen: (product: Product, trigger: HTMLButtonElement) => void
 }
 
@@ -33,8 +43,8 @@ const kinds: Record<string, TableColumn['kind']> = {
 }
 
 export function useProductTable({
-  preferenceKey, scale, tableScale, groups, filters, onFilter, sort, onSort, listing, rows: source, selected, onOpen, onRetry,
-  period,
+  preferenceKey, scale, tableScale, groups, filters, onFilter, sort, onSort, ready, loadingRows, failure, rows: source,
+  selected, onOpen, period,
 }: ListingProps): SharedProps<Product> {
   const [page, setPage] = useState(1)
   const [size, setSize] = useState(20)
@@ -43,7 +53,7 @@ export function useProductTable({
   const matches = (row: Product, except?: string) => selections.every(([id, selected]) =>
     id === except || !selected || selected.has(columnValue(row, id)))
   const rows = source.filter(row => matches(row))
-  if (sort) {
+  if (sort && columnReady(ready, sort.id)) {
     const [key, index] = sort.id.split(':')
     const group = groups.find(group => group.key === key)
     const numeric = !!group && group.columns.length > 1 && !group.columns[Number(index)].text
@@ -54,7 +64,6 @@ export function useProductTable({
   const periodLabel = period?.period_mode === 'custom'
     ? `${period.period_from} — ${period.period_to}`
     : `за ${period?.period_days ?? 7} дней`
-  const disabled = listing.status === 'loading' || listing.status === 'error'
   return {
     label: 'Товары Яндекс Маркета', page, size, onSize: setSize, onPage: setPage,
     scale, tableScale, rows, selectedKey: selected?.key, onOpen, sort, resetSort: true,
@@ -63,13 +72,16 @@ export function useProductTable({
       setPage(1)
     },
     product(row) {
-      const price = row.calculation.price?.with_spp
+      const price = row.calculation?.price?.with_spp
       return {...row, age: row.isNew === null ? 'Не проверен' : undefined,
-        price: price == null ? undefined : format(price, '₽'), estimated: !!row.calculation.price_check?.buyer_estimated}
+        detailsLoading: !ready.catalog, loading: !ready.catalog, priceLoading: !ready.calculations,
+        storeLoading: !ready.context && !row.catalog?.store_name,
+        price: price == null ? undefined : format(price, '₽'), estimated: !!row.calculation?.price_check?.buyer_estimated}
     },
     read(row, id) {
       const [key, index] = id.split(':')
-      return {formatted: row.metrics[key]?.[Number(index)] ?? '—', title: row.issues[key]?.[Number(index)]}
+      return {formatted: row.metrics[key]?.[Number(index)] ?? '—', title: row.issues[key]?.[Number(index)],
+        loading: !columnReady(ready, id)}
     },
     groups: groups.map(({key, label, columns, indices}) => {
       const nested = columns.length > 1
@@ -79,12 +91,14 @@ export function useProductTable({
           const column = columns[index]
           const id = key + ':' + index
           const numeric = nested && !column.text
-          const gaps = nested && rows.filter(row => row.issues[key]?.[index] || row.metrics[key]?.[index] === '—').length
+          const available = columnReady(ready, id)
+          const gaps = available && nested && rows.filter(row => row.issues[key]?.[index] || row.metrics[key]?.[index] === '—').length
           return {
-            id, label: column.label, help: column.help, kind: kinds[id], disabled,
+            id, label: column.label, help: column.help, kind: kinds[id], disabled: !available,
             shortLabel: id === 'tag:3' ? 'Сток до' : undefined,
+            hyphenatedLabel: column.hyphenatedLabel,
             ...sizing(column.width, key === 'comments'),
-            total: nested ? {formatted: (rows.length && summary[key][index]) || '—',
+            total: nested ? {formatted: (rows.length && summary[key][index]) || '—', loading: !available && (loadingRows || !!rows.length),
               title: gaps ? 'Неполные данные по товарам: ' + gaps : undefined} : undefined,
             filter: {
               values() {
@@ -98,7 +112,7 @@ export function useProductTable({
         }),
       }
     }),
-    loading: listing.status === 'loading' ? 'Загружаем данные Яндекс Маркета…' : undefined,
-    error: listing.status === 'error' ? {title:'Не удалось загрузить данные Яндекс Маркета', message:listing.message, retry:onRetry} : undefined,
+    loading: loadingRows ? 'Загружаем данные Яндекс Маркета…' : undefined,
+    failure,
   }
 }

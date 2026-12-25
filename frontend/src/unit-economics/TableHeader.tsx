@@ -12,6 +12,8 @@ function ColumnHeading({ column, group, first, direction, resetSort, onSort }: T
   const hint = useId()
   const drag = useRef(0)
   const { label, help, disabled, filter, resize } = column
+  const displayLabel = column.hyphenatedLabel ?? column.shortLabel ?? label
+  const labelStyle = column.hyphenatedLabel ? { hyphens: 'manual' as const } : undefined
   const numeric = group.nested && !isTextColumn(column)
   const state = direction === -1 ? 'descending' : direction === 1 ? 'ascending' : 'none'
   const next = direction === 0 ? column.initialDirection ?? -1 : direction === -1 ? 1 : resetSort ? 0 : -1
@@ -20,10 +22,11 @@ function ColumnHeading({ column, group, first, direction, resetSort, onSort }: T
     data-measure-role="heading" data-measure-id={column.id} rowSpan={group.nested ? undefined : 2} className={className}>
     <span className="tf-th-inner">
       {help ? <>
-        <button type="button" className="economics-column-help" data-measure-part="label" popoverTarget={hint}>{label}</button>
+        <button type="button" className="economics-column-help" data-measure-part="label"
+          aria-label={label} style={labelStyle} popoverTarget={hint}>{displayLabel}</button>
         <span id={hint} popover="auto" className="economics-column-explanation">{help}</span>
-      </> : <span className="tf-th-label" data-measure-part="label" title={column.shortLabel && label}>
-        {column.shortLabel ?? label}
+      </> : <span className="tf-th-label" data-measure-part="label" style={labelStyle} title={column.shortLabel && label}>
+        {displayLabel}
       </span>}
       <span className="economics-column-actions" data-measure-part="actions">
         <button type="button" className="economics-column-sort" disabled={disabled} aria-label={'Сортировка · ' + label}

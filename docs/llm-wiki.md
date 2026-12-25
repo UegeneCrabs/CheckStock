@@ -12,6 +12,10 @@ React-оболочка на TypeScript и Vite находится в `frontend/`
 
 Персональные фичи React регистрируются в `app/core/feature_toggles.py`, проверяются через API в `app/web/routers/feature_toggles.py` и читаются в интерфейсе через `useFeatureToggle`. Активный пользователь с ID 1 управляет назначениями на `/admin/feature-toggles`. [Контракт и команды проверок](feature-toggles.md).
 
+Общие GET каталога и товарооборота трёх площадок находятся в
+`app/web/routers/marketplace_read.py`. React-юнитка Яндекса использует ТО для
+состава и начального порядка строк. [Контракт API v2](economics-performance.md#общий-каталог-и-товарооборот-в-api-v2).
+
 Таблица и карточка Яндекс Маркета находятся в `frontend/src/yandex-economics/`. Страница открывается после проверки сессии и персонального флага и читает API v2 из `app/web/api/yandex_unit_economics.py`. [Правила выбора версии](unit-economics-yandex.md#выбор-версии-страницы) · [Контракт API v2](unit-economics-yandex.md#api-v2-таблицы-и-карточки).
 
 | Задача | Сначала открыть |

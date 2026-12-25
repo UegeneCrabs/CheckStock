@@ -51,6 +51,36 @@ function textMeasurer(context: CanvasRenderingContext2D, element: Element, scale
   return { measure, wrapped, amount }
 }
 
+// Only heading text needs browser layout to measure language-dependent breaks.
+const headingStyles = [
+  'font-family', 'font-size', 'font-weight', 'font-style', 'font-kerning', 'font-variant-numeric',
+  'line-height', 'letter-spacing', 'word-spacing', 'text-transform', 'white-space', 'text-wrap',
+  'word-break', 'overflow-wrap', 'hyphens', 'hyphenate-character', 'hyphenate-limit-chars',
+]
+
+function measureHeadingText(probe: HTMLElement, label: Element) {
+  const style = getComputedStyle(label)
+  const values = headingStyles.map(property => [property, style.getPropertyValue(property)] as const)
+  for (const [property, value] of values) probe.style.setProperty(property, value)
+  probe.lang = label.closest('[lang]')?.getAttribute('lang') ?? ''
+  probe.textContent = label.textContent
+
+  probe.style.width = 'max-content'
+  const natural = probe.getBoundingClientRect()
+  const singleLine = Math.ceil(natural.width)
+  const twoLineHeight = 2 * natural.height + 0.1
+  probe.style.width = 'min-content'
+  let minimum = Math.ceil(probe.getBoundingClientRect().width)
+  let maximum = singleLine
+  while (minimum < maximum) {
+    const width = Math.floor((minimum + maximum) / 2)
+    probe.style.width = width + 'px'
+    if (probe.getBoundingClientRect().height <= twoLineHeight && probe.scrollWidth <= width) maximum = width
+    else minimum = width + 1
+  }
+  return { compact: maximum, singleLine }
+}
+
 type MeasureRole = 'group' | 'heading' | 'total' | 'cell'
 
 function elementsById(scope: ParentNode | undefined, role: MeasureRole) {
@@ -60,6 +90,7 @@ function elementsById(scope: ParentNode | undefined, role: MeasureRole) {
 
 function measureColumn<Row>(
   context: CanvasRenderingContext2D,
+  probe: HTMLElement,
   column: TableColumn,
   heading: HTMLTableCellElement,
   total: HTMLTableCellElement,
@@ -72,7 +103,7 @@ function measureColumn<Row>(
 
   const label = heading.querySelector('[data-measure-part="label"]')!
   const actions = heading.querySelector('[data-measure-part="actions"]')!
-  const labelWidth = textMeasurer(context, label).wrapped(label.textContent!)
+  const labelWidth = measureHeadingText(probe, label).compact + horizontalInsets(getComputedStyle(label))
   const headingWidth = Math.max(labelWidth, actions.getBoundingClientRect().width)
     + horizontalInsets(getComputedStyle(heading)) + 2
   const totalFont = textMeasurer(context, total.querySelector('strong') ?? total)
@@ -112,20 +143,30 @@ export function measureTableColumns<Row>(table: HTMLTableElement, props: TablePr
   const cells = elementsById(table.tBodies[0].rows[0], 'cell')
   const compact: number[] = []
   const singleLine: number[] = []
-
-  for (const group of props.groups) {
-    const widths = group.columns.map(column =>
-      measureColumn(context, column, headings.get(column.id)!, totals.get(column.id)!, cells.get(column.id), props))
-    if (group.nested) {
-      const heading = groupHeadings.get(group.key)!
-      const font = textMeasurer(context, heading)
-      const inset = horizontalInsets(getComputedStyle(heading)) + 2
-      compact.push(...fitGroup(widths, font.wrapped(group.label) + inset))
-      singleLine.push(...fitGroup(widths, font.measure(group.label) + inset))
-    } else {
-      compact.push(...widths)
-      singleLine.push(...widths)
+  const container = document.createElement('div')
+  container.style.cssText = 'position:fixed;inset:0 auto auto 0;width:0;height:0;overflow:hidden;visibility:hidden'
+  container.setAttribute('aria-hidden', 'true')
+  const probe = document.createElement('div')
+  probe.style.cssText = 'padding:0;border:0;margin:0'
+  container.append(probe)
+  document.body.append(container)
+  try {
+    for (const group of props.groups) {
+      const widths = group.columns.map(column =>
+        measureColumn(context, probe, column, headings.get(column.id)!, totals.get(column.id)!, cells.get(column.id), props))
+      if (group.nested) {
+        const heading = groupHeadings.get(group.key)!
+        const groupWidth = measureHeadingText(probe, heading)
+        const inset = horizontalInsets(getComputedStyle(heading)) + 2
+        compact.push(...fitGroup(widths, groupWidth.compact + inset))
+        singleLine.push(...fitGroup(widths, groupWidth.singleLine + inset))
+      } else {
+        compact.push(...widths)
+        singleLine.push(...widths)
+      }
     }
+  } finally {
+    container.remove()
   }
 
   return { compact, singleLine }

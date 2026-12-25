@@ -6,6 +6,7 @@ export type TableColumn = {
   id: string
   label: string
   shortLabel?: string
+  hyphenatedLabel?: string
   width: number
   kind?: 'product' | 'comment' | 'newness' | 'roi' | 'drr' | 'fbs' | 'fbo' | 'warehouse' | 'status' | 'code' | 'text'
   suffix?: string
@@ -25,6 +26,7 @@ export type ProductInfo = {
   key: string; title: string; article: string; store: string; image?: string | null; barcode?: string | null
   rating?: string; reviews?: string; price?: string; estimated?: boolean; tooltip?: string
   isNew?: boolean | null; age?: string; ageTitle?: string; loading?: boolean
+  detailsLoading?: boolean; priceLoading?: boolean; storeLoading?: boolean
 }
 export type CommentState = {
   value: string; label?: string; loading?: boolean; pending?: boolean; error?: Error
@@ -45,8 +47,7 @@ export type TableProps<Row> = Pagination & {
   scale?: number
   tableScale?: number
   loading?: string
-  error?: { title: string; message: string; retry: () => void }
-  failures?: {error: Error; retry: () => void}[]
+  failure?: {error: Error; retry: () => void}
   hideEmpty?: boolean
 }
 

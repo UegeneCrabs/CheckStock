@@ -5,7 +5,7 @@ import type { Product } from './products'
 export type ColumnGroup = {
   key: string
   label: string
-  columns: { label: string; width: number; text?: boolean; help?: string }[]
+  columns: { label: string; width: number; text?: boolean; help?: string; hyphenatedLabel?: string }[]
 }
 
 export const columnGroups: readonly ColumnGroup[] = [
@@ -18,7 +18,8 @@ export const columnGroups: readonly ColumnGroup[] = [
   ] },
   { key: 'actual', label: 'Экономика за период', columns: [
     { label: 'ТО, ₽', width: 102 }, { label: 'Маржа, ₽', width: 86 }, { label: 'ROI, %', width: 68 },
-    { label: 'Доставлено, шт.', width: 88, help: 'Количество доставленных товаров по датам доставки из отчёта Яндекс Маркета.' },
+    { label: 'Доставлено, шт.', hyphenatedLabel: 'Достав\u00adлено, шт.', width: 88,
+      help: 'Количество доставленных товаров по датам доставки из отчёта Яндекс Маркета.' },
   ] },
   { key: 'advertising', label: 'Реклама за период', columns: [
     { label: 'Общий ДРР, %', width: 84 }, { label: 'Затраты, ₽', width: 86 }, { label: 'CTR, %', width: 60 }, { label: 'CPC, ₽', width: 60 },

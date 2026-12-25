@@ -4,6 +4,9 @@ import { assignToggle, choosePeriod, legacy, login, personalApi, saveAssignments
 
 const economics = '/sales/unit-economics-1c/yandex-market'
 const api = '/static/checkstock-ui/api/v2' + economics
+const marketplaceApi = '/static/checkstock-ui/api/v2/marketplaces/yandex-market'
+const catalogApi = marketplaceApi + '/products'
+const turnoverApi = marketplaceApi + '/turnover'
 const sku = 'ym-e2e-sku'
 const item = 'Тестовый товар ЯМ'
 const query = '?period_days=14&date_from=2026-10-01&date_to=2026-10-03&tag=a%2Bb&tag=&tag=c'
@@ -194,11 +197,29 @@ test('меню React открывает таблицу ЯМ для A с одно
   const ui = baseURL!
   await assignA(browser, ui)
   await startSession(page, ui, 'a')
+  let releaseModule!: () => void
+  const moduleGate = new Promise<void>(resolve => { releaseModule = resolve })
+  await page.route('**/src/yandex-economics/YandexEconomics.tsx*', async route => {
+    await moduleGate
+    await route.continue()
+  })
+  const moduleRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/src/yandex-economics/YandexEconomics.tsx')
+  const dataReads: string[] = []
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if ([catalogApi, turnoverApi, '/static/checkstock-ui/api/ui/context'].includes(url.pathname) ||
+        url.pathname.startsWith(api)) dataReads.push(url.pathname)
+  })
 
   // When
   await openEconomicsMenu(page)
+  await moduleRequest
 
   // Then
+  await expect(page.getByRole('table', { name: 'Товары Яндекс Маркета' }).locator('tbody td .economics-skeleton').first()).toBeVisible()
+  await expect(page.locator('.ui-route-skeleton, .ue1c-load-state')).toHaveCount(0)
+  expect(dataReads).toEqual([])
+  releaseModule()
   await expectReact(page, ui + economics)
   const response = page.waitForResponse(value => {
     const url = new URL(value.url())
@@ -242,15 +263,16 @@ test('таблица и карточка ЯМ используют прокси�
   // Then
   await expect(page).toHaveURL(ui + economics + '?period_days=30&tag=a%2Bb&tag=&tag=c' + hash)
   expect(await readStorage()).toEqual(storage)
-  const subject = requests.filter(({ url }) => url.pathname.startsWith(api))
+  const subject = requests.filter(({ url }) => url.pathname.startsWith(api) || url.pathname.startsWith(marketplaceApi))
   expect(subject.map(({ url, method }) => [method, url.pathname])).toEqual([
-    ['GET', api], ['GET', api + '/stock'], ['GET', api + '/calculations'],
-    ['GET', api + '/calculations'], ['GET', api + '/calculations'],
+    ['GET', catalogApi], ['GET', turnoverApi], ['GET', api + '/stock'], ['GET', api + '/calculations'],
+    ['GET', turnoverApi], ['GET', api + '/calculations'], ['GET', api + '/calculations'],
   ])
   expect(subject.at(-1)?.url.searchParams.get('article')).toBe(sku)
   expect(subject.at(-1)?.url.searchParams.get('store')).toBe('rimili')
   expect(subject.at(-1)?.url.searchParams.get('period_days')).toBe('30')
-  const reads = ['/api/auth/session', personalApi, '/static/checkstock-ui/api/ui/context', api, api + '/stock', api + '/calculations']
+  const reads = ['/api/auth/session', personalApi, '/static/checkstock-ui/api/ui/context', catalogApi, turnoverApi,
+    api + '/stock', api + '/calculations']
   for (const { method, url, type } of requests) {
     expect(method, url.href).toBe('GET')
     if (type === 'fetch' || type === 'xhr') expect(reads, url.href).toContain(url.pathname)

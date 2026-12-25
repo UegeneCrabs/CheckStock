@@ -1,10 +1,12 @@
 import { useEffect, type ReactNode } from 'react'
 import './layout.css'
+import '../yandex-economics/yandex-economics.css'
 
 const sharedStyles = [
   'shared/dashboard.css?v=20261224-economics-layout',
   'shared/categories.css?v=20261020',
 ]
+export const ozonDashboardStyle = 'ozon/dashboard-layout.css?v=20261224-economics-layout'
 
 type LayoutProps = {
   marketplace: string
