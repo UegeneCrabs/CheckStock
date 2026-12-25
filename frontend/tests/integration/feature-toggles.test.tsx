@@ -5,6 +5,7 @@ import { Link, MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../../src/App'
 import { useSession } from '../../src/auth/session'
+import { requestPath } from '../fixtures/request-path'
 
 const adminPath = '/admin/feature-toggles'
 const adminApi = '/static/checkstock-ui/api/admin/feature-toggles'
@@ -51,7 +52,7 @@ function stubNetwork(options: MockOptions = {}) {
   let userId = options.userId === undefined ? 1 : options.userId
   function profile() {
     const user = users.find(({ id }) => id === userId)
-    if (!user) return httpError(401)
+    if (!user) return Response.json({ detail: 'auth_required' }, { status: 401 })
     return Response.json({ id: user.id, full_name: user.full_name, first_store_slug: null })
   }
 
@@ -80,7 +81,7 @@ function stubNetwork(options: MockOptions = {}) {
     throw new Error(`Unexpected request ${init?.method ?? 'GET'} ${path}`)
   })
 
-  vi.stubGlobal('fetch', fetchMock)
+  vi.stubGlobal('fetch', (input: string, init?: RequestInit) => fetchMock(requestPath(input), init))
   return {
     endSession: () => { userId = null },
     catalogReads: () => fetchMock.mock.calls.filter(([path]) => path === adminApi).length,
@@ -203,14 +204,20 @@ describe('Управление фичами в React', () => {
   // allureid: 399966e1-e530-43a8-8cca-7d9eac3b2956
   it('сохраняет ошибку проверки сессии и не запрашивает административные данные', async () => {
     // Given
+    vi.useFakeTimers()
     const network = stubNetwork({ sessionStatus: 500 })
 
     // When
-    renderApp()
+    try {
+      renderApp()
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
 
-    // Then
-    expect((await screen.findByRole('alert')).textContent).toMatch(/не удалось проверить сессию/i)
-    expect(network.catalogReads()).toBe(0)
+      // Then
+      expect(screen.getByRole('alert').textContent).toBe('Сайт не отвечает')
+      expect(network.catalogReads()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   // allureid: 73a6a850-1588-4e07-b6c5-5cd84fa0676c

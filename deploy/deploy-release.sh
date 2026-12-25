@@ -46,14 +46,21 @@ if ((${#deployed_tags[@]})); then
 fi
 echo "Checking current Compose configuration: $old_compose_file"
 "${compose[@]}" config --quiet </dev/null
-ui_origin="$("${compose[@]}" config --environment </dev/null | sed -n 's/^CHECKSTOCK_UI_ORIGIN=//p')"
+react_origins="$("${compose[@]}" config --environment </dev/null | sed -n '/^CHECKSTOCK_\(UI\|LEGACY\)_ORIGIN=/p')"
+ui_origin="$(sed -n 's/^CHECKSTOCK_UI_ORIGIN=//p' <<< "$react_origins")"
 if [[ -n "$ui_origin" ]]; then
+  api_origin="$(sed -n 's/^CHECKSTOCK_LEGACY_ORIGIN=//p' <<< "$react_origins")"
+  api_origin="${api_origin:-https://rocketbm.ru}"
   [[ "$ui_origin" =~ ^https://[^/@?#[:space:]]+$ ]] || {
     echo 'Set CHECKSTOCK_UI_ORIGIN to the HTTPS origin of the React subdomain, without a path' >&2
     exit 1
   }
+  [[ "$api_origin" =~ ^https://[^/@?#[:space:]]+$ && "$api_origin" != "$ui_origin" ]] || {
+    echo 'Set CHECKSTOCK_LEGACY_ORIGIN to the HTTPS origin of the main FastAPI site, without a path' >&2
+    exit 1
+  }
   command -v curl >/dev/null || { echo 'Install curl to verify the React subdomain' >&2; exit 1; }
-  ui_curl=(curl --disable --globoff --proto '=https' --silent --show-error --connect-timeout 5 --max-time 15)
+  ui_curl=(curl --disable --globoff --proto '=https' --silent --show-error --suppress-connect-headers --connect-timeout 5 --max-time 15)
   echo "Checking TLS for React at $ui_origin"
   "${ui_curl[@]}" --head --output /dev/null "$ui_origin/" </dev/null || {
     echo 'React TLS check failed; verify DNS, the Nginx virtual host and its certificate before deploying' >&2
@@ -152,8 +159,70 @@ service_running() {
   return 1
 }
 
+check_react_api() {
+  local path response headers status methods allowed_headers
+  local session=/api/auth/session catalog=/static/checkstock-ui/api/unit-economics-1c/ozon/catalog
+  for path in "$session" "$catalog"; do
+    response="$("${ui_curl[@]}" --include --header "Origin: $ui_origin" "$api_origin$path" </dev/null)" || return 1
+    response="${response//$'\r'/}"
+    headers="${response%%$'\n\n'*}"
+    status="${response%%$'\n'*}"
+    if [[ ! "$status" =~ ^HTTP/[^[:space:]]+[[:blank:]]+401([[:space:]]|$) ||
+        "$(react_header content-type "$headers")" != application/json* ]]; then
+      echo "React API $api_origin$path returned $status; expected anonymous HTTP 401 JSON" >&2
+      return 1
+    fi
+    if ! react_cors_allowed "$headers"; then
+      echo "React API $api_origin$path did not allow credentialed CORS from $ui_origin" >&2
+      return 1
+    fi
+    if [[ "$path" == "$session" && "${response#*$'\n\n'}" != '{"detail":"auth_required"}' ]]; then
+      echo 'React session did not return auth_required for an anonymous request' >&2
+      return 1
+    fi
+  done
+
+  response="$("${ui_curl[@]}" --include --request OPTIONS --header "Origin: $ui_origin" \
+    --header 'Access-Control-Request-Method: POST' --header 'Access-Control-Request-Headers: content-type' \
+    "$api_origin/api/auth/login" </dev/null)" || return 1
+  response="${response//$'\r'/}"
+  headers="${response%%$'\n\n'*}"
+  status="${response%%$'\n'*}"
+  methods="$(react_header access-control-allow-methods "$headers")"
+  allowed_headers="$(react_header access-control-allow-headers "$headers")"
+  allowed_headers="${allowed_headers,,}"
+  if [[ ! "$status" =~ ^HTTP/[^[:space:]]+[[:blank:]]+2[0-9][0-9]([[:space:]]|$) ||
+      ",${methods// /}," != *,POST,* || ",${allowed_headers// /}," != *,content-type,* ]] ||
+      ! react_cors_allowed "$headers"; then
+    echo "React login preflight at $api_origin did not allow credentialed CORS for JSON POST from $ui_origin" >&2
+    return 1
+  fi
+
+  response="$("${ui_curl[@]}" --include --header 'Origin: https://checkstock-cors-check.invalid' \
+    "$api_origin$session" </dev/null)" || return 1
+  response="${response//$'\r'/}"
+  headers="${response%%$'\n\n'*}"
+  if [[ -n "$(react_header access-control-allow-origin "$headers")" ||
+      -n "$(react_header access-control-allow-credentials "$headers")" ]]; then
+    echo "React API at $api_origin allowed CORS from an unrelated origin" >&2
+    return 1
+  fi
+}
+
+react_header() {
+  awk -v name="$1" 'tolower(substr($0, 1, index($0, ":") - 1)) == name {sub(/^[^:]*:[ \t]*/, ""); print}' <<< "$2"
+}
+
+react_cors_allowed() {
+  local vary
+  vary="$(react_header vary "$1")"
+  vary="${vary//$'\n'/,}"
+  [[ "$(react_header access-control-allow-origin "$1")" == "$ui_origin" &&
+     "$(react_header access-control-allow-credentials "$1")" == true && ",${vary,,}," =~ [[:space:],]origin[[:space:],] ]]
+}
+
 check_react_ui() {
-  local index home stock ozon_page entry asset session api
+  local index home stock ozon_page entry asset
   local module='<script[[:space:]][^>]*src="(/assets/[^"[:space:]]+\.js)"'
   if ! index="$("${compose[@]}" exec -T app cat /app/static/checkstock-ui/index.html </dev/null)" ||
       [[ ! "$index" =~ $module ]]; then
@@ -173,18 +242,8 @@ check_react_ui() {
     '200 text/javascript'*|'200 application/javascript'*) ;;
     *) echo "React JavaScript $entry returned $asset" >&2; return 1 ;;
   esac
-  session="$("${ui_curl[@]}" --output /dev/null --write-out '%{http_code} %{content_type}' "$ui_origin/api/auth/session" </dev/null)" || return 1
-  if [[ "$session" != '401 application/json'* ]]; then
-    echo "React session returned $session; expected HTTP 401 JSON for an anonymous request. Verify CHECKSTOCK_UI_ORIGIN and the Nginx Host header" >&2
-    return 1
-  fi
-  api="$("${ui_curl[@]}" --output /dev/null --write-out '%{http_code} %{content_type}' \
-    "$ui_origin/static/checkstock-ui/api/unit-economics-1c/ozon/catalog" </dev/null)" || return 1
-  if [[ "$api" != '401 application/json'* ]]; then
-    echo "React Ozon catalog returned $api; expected HTTP 401 JSON for an anonymous request" >&2
-    return 1
-  fi
-  echo "React index, JavaScript, session and the Ozon API verified at $ui_origin"
+  check_react_api || return 1
+  echo "React index and JavaScript verified at $ui_origin; session, Ozon API and CORS verified at $api_origin"
 }
 
 rollback() {
@@ -280,7 +339,7 @@ echo 'Grafana dashboard mounts match release files'
 deploy_stage='app healthcheck'
 wait_healthy app 120 true
 if [[ -n "$ui_origin" ]]; then
-  deploy_stage='React subdomain verification'
+  deploy_stage='React subdomain and main API verification'
   check_react_ui
 fi
 deploy_stage='scheduler healthcheck'

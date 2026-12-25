@@ -25,8 +25,7 @@ export function useFeatureToggleRefresh() {
     const { scope, resolved } = useFeatureToggleStore.getState()
     if (!scope) return
     if (resolved && refreshing.current?.scope !== scope) cancelRead()
-    await checkSession()
-    if (!resolved || useFeatureToggleStore.getState().scope !== scope) return
+    if (!(await checkSession()) || !resolved || useFeatureToggleStore.getState().scope !== scope) return
     if (refreshing.current?.scope === scope) return refreshing.current.result
 
     const current = { scope, result: refresh() }

@@ -12,11 +12,30 @@ MIN_PBKDF2_ITERATIONS = 100_000
 MAX_PBKDF2_ITERATIONS = 5_000_000
 TRUE_VALUES = {"1", "true", "yes", "on"}
 FALSE_VALUES = {"0", "false", "no", "off"}
-LOCAL_UI_ORIGIN = "http://localhost:5189"
+LOCAL_LEGACY_ORIGIN = "http://localhost:8000"
+PUBLIC_LEGACY_ORIGIN = "https://rocketbm.ru"
 MCP_DEFAULT_REDIRECT_URIS = (
     "https://claude.ai/api/mcp/auth_callback https://chatgpt.com/connector_platform_oauth_redirect"
 )
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+def _browser_origin(value: str | None, variable: str) -> str | None:
+    if value is None:
+        return None
+    origin = urlsplit(value)
+    if (
+        (origin.scheme != "https" and (origin.scheme, origin.hostname) != ("http", "localhost"))
+        or not origin.hostname
+        or origin.username is not None
+        or origin.netloc != origin.netloc.lower()
+        or value != f"{origin.scheme}://{origin.netloc}"
+        or any(character.isspace() for character in value)
+    ):
+        raise ValueError(f"{variable} must be an HTTPS origin or an HTTP localhost origin without a path")
+    if origin.port in (0, 80 if origin.scheme == "http" else 443) or origin.netloc.endswith(":"):
+        raise ValueError(f"{variable} must use a canonical port")
+    return value
 
 
 def _load_local_env(path: Path) -> None:
@@ -504,6 +523,7 @@ class Settings(BaseModel):
     session_ttl_days: int = Field(ge=1)
     session_cookie_secure: bool
     ui_origin: str | None = None
+    legacy_origin: str | None = None
     pbkdf2_iterations: int = Field(ge=MIN_PBKDF2_ITERATIONS, le=MAX_PBKDF2_ITERATIONS)
     warehouse_display_limit: int = Field(ge=1)
     operation_history_limit: int = Field(ge=1)
@@ -528,19 +548,20 @@ class Settings(BaseModel):
     @field_validator("ui_origin")
     @classmethod
     def validate_ui_origin(cls, value: str | None) -> str | None:
-        if value is None or value == LOCAL_UI_ORIGIN:
-            return value
-        origin = urlsplit(value)
-        if (
-            origin.scheme != "https"
-            or not origin.hostname
-            or origin.username is not None
-            or origin.netloc != origin.netloc.lower()
-            or value != f"https://{origin.netloc}"
-            or any(character.isspace() for character in value)
-        ):
-            raise ValueError("CHECKSTOCK_UI_ORIGIN must be an HTTPS origin without a path")
-        return value
+        return _browser_origin(value, "CHECKSTOCK_UI_ORIGIN")
+
+    @field_validator("legacy_origin")
+    @classmethod
+    def validate_legacy_origin(cls, value: str | None) -> str | None:
+        return _browser_origin(value, "CHECKSTOCK_LEGACY_ORIGIN")
+
+    @property
+    def browser_api_origin(self) -> str:
+        if self.legacy_origin:
+            return self.legacy_origin
+        if self.ui_origin and self.ui_origin.startswith("http://localhost"):
+            return LOCAL_LEGACY_ORIGIN
+        return PUBLIC_LEGACY_ORIGIN
 
     @model_validator(mode="after")
     def validate_runtime_settings(self) -> "Settings":
@@ -698,6 +719,7 @@ class Settings(BaseModel):
             session_ttl_days=_env_int("CHECKSTOCK_SESSION_TTL_DAYS", 14, minimum=1),
             session_cookie_secure=_env_bool("CHECKSTOCK_SESSION_COOKIE_SECURE", False),
             ui_origin=os.getenv("CHECKSTOCK_UI_ORIGIN", "").strip() or None,
+            legacy_origin=os.getenv("CHECKSTOCK_LEGACY_ORIGIN", "").strip() or None,
             pbkdf2_iterations=_env_int(
                 "CHECKSTOCK_PBKDF2_ITERATIONS",
                 200_000,

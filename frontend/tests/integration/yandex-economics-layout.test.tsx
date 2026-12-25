@@ -226,7 +226,8 @@ it('показывает ошибку расчёта и восстанавлив
   expect(screen.queryByText(aName)).toBeNull()
   fail = false
   fireEvent.click(alert.getByRole('button', { name: 'Повторить' }))
-  expect(screen.getByRole('table').querySelector('tbody [data-value-column="actual:1"] .economics-skeleton')).toBeTruthy()
+  expect(screen.queryByRole('table')).toBeNull()
+  expect(screen.getByRole('img', { name: 'Курьер ищет коробку на складе' })).toBeTruthy()
   await waiting.finish(calculated(calculations))
   expect(await screen.findByText(aName)).toBeTruthy()
   expect(screen.queryByRole('alert')).toBeNull()

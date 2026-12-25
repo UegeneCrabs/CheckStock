@@ -5,6 +5,7 @@ import '../../../static/economics/ozon/history-bars.js'
 import { ProductDrawer } from '../../src/ozon/ProductDrawer'
 import { resetOzon } from '../../src/ozon/store'
 import { card, date, fortnight, legacy, month, storageApi, week } from '../fixtures/ozon-storage.mjs'
+import { requestPath } from '../fixtures/request-path'
 
 const average = /(?:оценк|средн).*хранени|хранени.*(?:средн|магазин)/i
 const preferences = 'checkstock.unit-economics-ozon.chart.1'
@@ -35,7 +36,7 @@ async function flush() {
 
 async function showCard(points: object, source = 'fbs') {
   const api = storageApi(source, points)
-  vi.stubGlobal('fetch', api.fetch)
+  vi.stubGlobal('fetch', (input: string, options?: RequestInit) => api.fetch(requestPath(input), options))
   const user = userEvent.setup({delay: null})
   const view = render(<ProductDrawer product={card} userId={1} period="" onClose={vi.fn()} openProduct={vi.fn()} />)
   await user.click(await screen.findByRole('switch', {name: 'Подробный расчёт'}))

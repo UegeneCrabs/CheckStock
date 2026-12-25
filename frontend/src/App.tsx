@@ -7,6 +7,7 @@ import { useSession } from './auth/session'
 import { FeatureTogglesPage } from './feature-toggles/FeatureTogglesPage'
 import { useFeatureToggleRefresh, useResolvedFeatureToggle } from './feature-toggles/useFeatureToggle'
 import { Header } from './layout/Header'
+import { StartupError } from './layout/WarehouseError'
 import { EconomicsLayout, ozonDashboardStyle } from './unit-economics/EconomicsLayout'
 import { EconomicsLoading } from './unit-economics/EconomicsLoading'
 import { legacyToggleUrl } from './legacy-navigation'
@@ -128,22 +129,31 @@ function PageContent({ page, profile, routeReady }: {
 export default function App() {
   const session = useSession((state) => state.session)
   const checkSession = useSession((state) => state.checkSession)
+  const cancelCheck = useSession((state) => state.cancelCheck)
   const location = useLocation()
   const routeReady = useFeatureToggleRefresh()
 
   useEffect(() => {
-    void checkSession()
-  }, [checkSession])
+    let active = true
+    queueMicrotask(() => { if (active) void checkSession() })
+    return () => {
+      active = false
+      cancelCheck()
+    }
+  }, [cancelCheck, checkSession])
 
-  if (session.status === 'checking' || session.status === 'unavailable') {
-    const checking = session.status === 'checking'
+  if (session.status === 'unavailable') {
+    return <StartupError onRetry={() => { void checkSession() }} />
+  }
+
+  if (session.status === 'checking') {
     return (
       <main className="admin-login-shell">
-        <div className="admin-login-card">
-          <p role={checking ? 'status' : 'alert'}>
-            {checking ? 'Проверяем сессию…' : 'Не удалось проверить сессию.'}
-          </p>
-          {!checking && <button className="btn-primary" type="button" onClick={checkSession}>Повторить</button>}
+        <div className="admin-login-card session-startup">
+          <div className="session-startup-status" role="status">
+            <span className="session-startup-spinner" aria-hidden="true" />
+            <span>Загружаем РАКЕТУ…</span>
+          </div>
         </div>
       </main>
     )

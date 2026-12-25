@@ -8,7 +8,7 @@ from sqlalchemy.exc import OperationalError
 
 from app.access import auth
 from app.config import settings
-from app.core.constants import UI_AUTH, UI_ECONOMICS
+from app.core.constants import UI_ECONOMICS
 from app.dto.identity import User
 from app.dto.ozon_economics import OzonProducts, OzonProductsQuery
 from app.infrastructure.feature_toggles_repository import SqlAlchemyFeatureToggleRepository
@@ -30,10 +30,14 @@ ROUTER = "app.web.routers.ozon_economics"
 class OzonEconomicsRedirectTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self.config = settings.model_copy(
-            update={"ui_origin": UI, "economics_preview_enabled": True, "ozon_full_cache_enabled": False}
+            update={
+                "ui_origin": UI,
+                "legacy_origin": MAIN,
+                "economics_preview_enabled": True,
+                "ozon_full_cache_enabled": False,
+            }
         )
         self.enterContext(patch("app.web.middleware.settings", self.config))
-        self.enterContext(patch("app.web.routers.ui_auth.settings", self.config))
         self.enterContext(patch("app.access.economics_preview.settings", self.config))
         self.enterContext(patch(f"{ROUTER}.settings", self.config))
         users = {
@@ -72,8 +76,8 @@ class OzonEconomicsRedirectTests(unittest.IsolatedAsyncioTestCase):
 
     async def api(self, store: str) -> Response:
         return await self.client.get(
-            f"{UI}{API}?store={store}&period_days=14",
-            headers={"Cookie": f"{UI_AUTH.secure_cookie}={USER_A}", "Accept": "application/json"},
+            f"{MAIN}{API}?store={store}&period_days=14",
+            headers={"Cookie": f"{auth.SESSION_COOKIE}={USER_A}", "Accept": "application/json", "Origin": UI},
         )
 
     def assert_html(self, response: Response, marker: str) -> None:

@@ -192,7 +192,7 @@ test('прямой переход FastAPI сохраняет период, query
 })
 
 // allureid: 7baff9be-fd79-4f1a-974c-e1d3a4282c8e
-test('меню React открывает таблицу ЯМ для A с одной React-сессией', async ({ browser, baseURL, page }) => {
+test('меню React открывает таблицу ЯМ для A с общей сессией', async ({ browser, baseURL, page }) => {
   // Given
   const ui = baseURL!
   await assignA(browser, ui)
@@ -231,7 +231,7 @@ test('меню React открывает таблицу ЯМ для A с одно
 })
 
 // allureid: c186807a-1c05-4034-9826-a1faa3d28623
-test('таблица и карточка ЯМ используют проксированные GET без записи', async ({ browser, baseURL, page }) => {
+test('таблица и карточка ЯМ используют GET на основном origin без записи', async ({ browser, baseURL, page }) => {
   // Given
   const ui = baseURL!
   const target = ui + economics + query + hash
@@ -275,7 +275,10 @@ test('таблица и карточка ЯМ используют прокси�
     api + '/stock', api + '/calculations']
   for (const { method, url, type } of requests) {
     expect(method, url.href).toBe('GET')
-    if (type === 'fetch' || type === 'xhr') expect(reads, url.href).toContain(url.pathname)
+    if (type === 'fetch' || type === 'xhr') {
+      expect(url.origin).toBe(legacy)
+      expect(reads, url.href).toContain(url.pathname)
+    }
   }
 })
 
@@ -301,7 +304,7 @@ test('меню React возвращает B в FastAPI с рабочими пе�
 })
 
 // allureid: 820eaeea-e169-42bf-a9e3-4e6f7359bb78
-test('возврат завершается при сессии A на FastAPI и B на React', async ({ browser, baseURL, page }) => {
+test('возврат завершается после смены общей сессии A на B через React', async ({ browser, baseURL, page }) => {
   // Given
   const ui = baseURL!
   await assignA(browser, ui)
@@ -322,7 +325,7 @@ test('возврат завершается при сессии A на FastAPI �
 })
 
 // allureid: 324a6dcc-5cd7-4d30-ae53-5036a507088a
-test('после входа A в React восстанавливается адрес прямого перехода FastAPI', async ({ browser, baseURL, page }) => {
+test('общая сессия A открывает адрес прямого перехода FastAPI в React', async ({ browser, baseURL, page }) => {
   // Given
   const ui = baseURL!
   await assignA(browser, ui)
@@ -330,11 +333,9 @@ test('после входа A в React восстанавливается адр
   const target = economics + query + hash
 
   // When
-  await page.goto(legacy + target)
-  await expect(page).toHaveURL(ui + '/login')
-  await expect(page.getByText(placeholder, { exact: true })).toHaveCount(0)
   const personal = page.waitForResponse(isPersonalResponse)
-  await login(page, 'a')
+  await page.goto(legacy + target)
+  await expect(page.getByText(placeholder, { exact: true })).toHaveCount(0)
 
   // Then
   await expectPersonalFlag(await personal, true)
@@ -343,7 +344,7 @@ test('после входа A в React восстанавливается адр
 })
 
 // allureid: 1d7a15d5-3608-43f9-9279-5080455911ed
-test('вход B в React после перехода из FastAPI возвращает A к шаблону', async ({ browser, baseURL, page }) => {
+test('вход B в React после выхода A возвращает открытый раздел в шаблон FastAPI', async ({ browser, baseURL, page }) => {
   // Given
   const ui = baseURL!
   await assignA(browser, ui)
@@ -351,6 +352,8 @@ test('вход B в React после перехода из FastAPI возвра�
 
   // When
   await page.goto(legacy + economics + query + hash)
+  await expectReact(page, ui + economics + query + hash)
+  await page.getByRole('button', { name: 'Выйти' }).click()
   await expect(page).toHaveURL(ui + '/login')
   const personal = page.waitForResponse(isPersonalResponse)
   await login(page, 'b')
@@ -362,12 +365,16 @@ test('вход B в React после перехода из FastAPI возвра�
 })
 
 // allureid: 39088666-4f8a-4a4c-9641-682ff7180f51
-test('возврат B без сессии FastAPI ведёт через штатную форму входа на stock', async ({ baseURL, page }) => {
+test('отзыв общей сессии при возврате B ведёт через штатную форму входа на stock', async ({ baseURL, page }) => {
   // Given
   const ui = baseURL!
   await startSession(page, ui, 'b')
   const documents = observeDocuments(page)
   const reactUrl = ui + economics + query
+  await page.route(legacy + economics + query + '&ui=legacy', async route => {
+    await page.context().request.get(legacy + '/logout', { maxRedirects: 0 })
+    await route.continue()
+  })
 
   // When
   await page.goto(reactUrl + hash, { waitUntil: 'commit' })
@@ -395,11 +402,12 @@ test('фото ЯМ в таблице и карточке обрабатываю
   await page.route('/static/photo-missing.svg', route => route.fulfill({ status: 404 }))
   for (const src of [good, '/static/photo-missing.svg', null]) {
     // When
-    await page.route(api, async route => {
+    await page.route(legacy + catalogApi, async route => {
       const response = await route.fetch()
+      expect(response.ok()).toBe(true)
       const data = await response.json()
       data.products[0].image_url = src
-      await route.fulfill({ response, json: data })
+      await route.fulfill({ json: data })
     })
     await page.goto(ui + economics)
     await expectReact(page, ui + economics)
@@ -417,6 +425,6 @@ test('фото ЯМ в таблице и карточке обрабатываю
         await expect(thumb.locator('img')).toHaveCount(0)
       }
     }
-    await page.unroute(api)
+    await page.unroute(legacy + catalogApi)
   }
 })

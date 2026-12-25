@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { Link, MemoryRouter, Route, Routes } from 'react-router'
 import { expect, it } from 'vitest'
 import {
-  catalog, connectWith, deferredResponse, flags, installTransport, personalPath, profile, renderValue,
+  catalog, connectWith, deferredResponse, flags, installTransport, personalPath, profile, renderValue, sessionPath,
   signIn, toggleApi, toggleStore, transport, useFeatureToggle, useFeatureToggleRefresh,
 } from './harness'
 
@@ -81,7 +81,7 @@ it('обновляет оба потребителя после перехода
   let enabled = false
   const rechecking = deferredResponse()
   transport.mockImplementation(async (url) => {
-    if (url === '/api/auth/session') return rechecking.promise
+    if (url === sessionPath) return rechecking.promise
     expect(url).toBe(personalPath)
     return flags(enabled)
   })
@@ -91,7 +91,7 @@ it('обновляет оба потребителя после перехода
   // When
   enabled = true
   await act(async () => { fireEvent.click(screen.getByRole('link', { name: 'Второй маршрут' })) })
-  expect(transport).toHaveBeenLastCalledWith('/api/auth/session', expect.anything())
+  expect(transport).toHaveBeenLastCalledWith(sessionPath, expect.anything())
   expect(screen.getByLabelText('Второй потребитель').textContent).toBe('false')
   await act(async () => { rechecking.resolve(Response.json(profile(2))) })
   // Then
@@ -113,7 +113,7 @@ it('обновляет показ при возврате фокуса', async (
     fireEvent.focus(window)
     fireEvent(document, new Event('visibilitychange'))
   })
-  expect(transport).toHaveBeenLastCalledWith('/api/auth/session', expect.anything())
+  expect(transport).toHaveBeenLastCalledWith(sessionPath, expect.anything())
   expect(transport.mock.calls.filter(([url]) => url === personalPath)).toHaveLength(1)
   await act(async () => { rechecking.resolve(Response.json(profile(2))) })
   // Then

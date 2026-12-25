@@ -13,7 +13,7 @@ from sqlalchemy.exc import OperationalError
 from app.access import auth
 from app.application.ozon_analytics import OzonAnalyticsService
 from app.config import settings
-from app.core.constants import UI_AUTH, UI_ECONOMICS
+from app.core.constants import UI_ECONOMICS
 from app.core.stores import STORES
 from app.dto.identity import User
 from app.dto.ozon_analytics import OzonAnalyticsCommentChange, OzonAnalyticsForecastSettings
@@ -98,12 +98,16 @@ class OzonAnalyticsTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self) -> None:
         config = settings.model_copy(
-            update={"ui_origin": UI, "economics_preview_enabled": True, "ozon_full_cache_enabled": False}
+            update={
+                "ui_origin": UI,
+                "legacy_origin": MAIN,
+                "economics_preview_enabled": True,
+                "ozon_full_cache_enabled": False,
+            }
         )
         self.config = config
         self.enterContext(patch(f"{ROUTER}.settings", config))
         self.enterContext(patch("app.web.middleware.settings", config))
-        self.enterContext(patch("app.web.routers.ui_auth.settings", config))
         self.enterContext(patch("app.access.economics_preview.settings", config))
         test_stores = {name: STORES["rimili"] for name in (STORE, SECOND_STORE)}
         self.enterContext(patch.dict(STORES, test_stores))
@@ -144,12 +148,12 @@ class OzonAnalyticsTests(unittest.IsolatedAsyncioTestCase):
         method: str = "GET",
         payload: dict | None = None,
         origin: str | None = UI,
-        cookie: str = f"{UI_AUTH.secure_cookie}={UI_A}",
+        cookie: str = f"{auth.SESSION_COOKIE}={UI_A}",
     ) -> Response:
         headers = {"Accept": "application/json", "Cookie": cookie}
         if origin is not None:
             headers["Origin"] = origin
-        return await self.client.request(method, UI + PROXY + path, headers=headers, json=payload)
+        return await self.client.request(method, MAIN + PROXY + path, headers=headers, json=payload)
 
     def assert_html(self, response: Response, marker: str = "Анализатор товаров") -> None:
         self.assertEqual(response.status_code, 200, response.text[:300])
@@ -344,17 +348,16 @@ class OzonAnalyticsTests(unittest.IsolatedAsyncioTestCase):
         # Then
         self.assert_error(response, 422, "invalid_period")
 
-    # Тест-кейс: JSON анализатора требует сессию React.
+    # Тест-кейс: JSON анализатора требует общую сессию.
     # allureid: 77d886a6-e9b4-474a-bc82-5b6a3b52549f
-    async def test_proxy_requires_active_ui_session(self) -> None:
-        """Тест-кейс: JSON анализатора требует сессию React.
+    async def test_proxy_requires_active_shared_session(self) -> None:
+        """Тест-кейс: JSON анализатора требует общую сессию.
 
         Ожидается: 401 для чтения и записи, заметка не создаётся.
         """
         # Given
         payload = self.note_payload("Проверить поставку")
-        legacy_cookie = f"{auth.SESSION_COOKIE}={LEGACY_A}"
-        cookies = (legacy_cookie, f"{legacy_cookie}; {UI_AUTH.secure_cookie}=invalid-ui-session")
+        cookies = ("", f"{auth.SESSION_COOKIE}=invalid-session", f"__Host-paketa_ui_session={LEGACY_A}")
         for cookie in cookies:
             with self.subTest(cookie=cookie):
                 # When
@@ -431,9 +434,11 @@ class OzonAnalyticsTests(unittest.IsolatedAsyncioTestCase):
             payload={**comment, "version": initial["version"], "text": "Изменение"},
         )
         deletion = await self.ui(f"/analyzer/notes/{note_id}", method="DELETE")
-        legacy_host = await self.legacy(PROXY + "/analyzer", html=False)
+        noncanonical_host = await self.client.get(
+            UI + PROXY + "/analyzer", headers={"cookie": f"{auth.SESSION_COOKIE}={LEGACY_A}", "origin": UI}
+        )
         # Then
-        for response in (*reads, write, legacy_host):
+        for response in (*reads, write, noncanonical_host):
             self.assert_error(response, 404, "not_found")
         self.assertIn(deletion.status_code, (404, 405))
         self.assertEqual(await self.stored_notes(), ["Исходная заметка"])
@@ -488,7 +493,7 @@ class OzonAnalyticsTests(unittest.IsolatedAsyncioTestCase):
                 f"/analyzer/notes/{note['id']}",
                 method="PUT",
                 payload={"note": "Остаток проверен", "previous_note": payload["note"]},
-                cookie=f"{UI_AUTH.secure_cookie}={UI_B}",
+                cookie=f"{auth.SESSION_COOKIE}={UI_B}",
             )
         )
         # Then
@@ -515,7 +520,7 @@ class OzonAnalyticsTests(unittest.IsolatedAsyncioTestCase):
                 target,
                 method="PUT",
                 payload={"note": "v2", "previous_note": "v1"},
-                cookie=f"{UI_AUTH.secure_cookie}={UI_B}",
+                cookie=f"{auth.SESSION_COOKIE}={UI_B}",
             )
         )
         # When
@@ -598,7 +603,7 @@ class OzonAnalyticsTests(unittest.IsolatedAsyncioTestCase):
         old = await self.repository.forecast_settings(STORE)
         winner = self.forecast(old.revision, 2)
         updated = self.assert_ok(
-            await self.ui(target, method="PUT", payload=winner, cookie=f"{UI_AUTH.secure_cookie}={UI_B}")
+            await self.ui(target, method="PUT", payload=winner, cookie=f"{auth.SESSION_COOKIE}={UI_B}")
         )
         # When
         stale = await self.ui(target, method="PUT", payload=self.forecast(old.revision))

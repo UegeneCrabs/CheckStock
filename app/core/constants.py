@@ -2754,12 +2754,6 @@ class UiAuthConstants:
     login_path: str = "/api/auth/login"
     session_path: str = "/api/auth/session"
     logout_path: str = "/api/auth/logout"
-    secure_cookie: str = "__Host-paketa_ui_session"
-    local_cookie: str = "paketa_ui_session"
-
-    @property
-    def paths(self) -> tuple[str, ...]:
-        return self.login_path, self.session_path, self.logout_path
 
 
 UI_AUTH: Final = UiAuthConstants()
@@ -2773,9 +2767,51 @@ class UiEconomicsConstants:
     comments_path: str = "/api/unit-economics-1c/product-comments/OZON"
     legacy_view_param: str = "ui"
     legacy_view_value: str = "legacy"
+    ozon_read_suffixes: frozenset[str] = frozenset(
+        (
+            "",
+            "/catalog",
+            "/category",
+            "/history",
+            "/logistics/tariffs",
+            "/metrics",
+            "/prices",
+            "/prices/limits",
+            "/products",
+            "/promotions",
+            "/promotions/entry",
+            "/related",
+            "/reports/target-price",
+            "/table-events",
+            "/table-version",
+            "/tariffs",
+        )
+    )
+    ozon_post_suffixes: frozenset[str] = frozenset(
+        (
+            "/calculator/calculate",
+            "/calculator/target",
+            "/logistics/calculate",
+            "/prices/calculate",
+            "/prices/preview",
+            "/promotions/calculate",
+            "/promotions/entry/preview",
+        )
+    )
+    ozon_operation_roots: frozenset[str] = frozenset(("/prices", "/promotions/entry"))
+    ozon_operation_actions: frozenset[str] = frozenset(("check", "confirm"))
 
 
 UI_ECONOMICS: Final = UiEconomicsConstants()
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class UiCorsConstants:
+    request_headers: frozenset[str] = frozenset(("accept", "content-type", "x-ozon-report-version"))
+    report_headers: str = "X-Ozon-Report-Version, X-Ozon-Report-Published-At"
+
+
+UI_CORS: Final = UiCorsConstants()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

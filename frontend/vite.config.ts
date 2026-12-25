@@ -3,8 +3,7 @@ import { defineConfig } from 'vite'
 
 const backend = process.env.CHECKSTOCK_UI_BACKEND || 'http://127.0.0.1:8000'
 const proxy = {
-  '^/api/auth(?:/|$)': { target: backend, changeOrigin: false },
-  '/static/': { target: backend },
+  '^/static/(?!checkstock-ui/api(?:/|$))': { target: backend },
 }
 
 export default defineConfig({

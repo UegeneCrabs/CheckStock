@@ -64,7 +64,7 @@ test('из меню анализатора возвращается на FastAPI
 })
 
 // allureid: 0255e004-3122-4068-96e6-de419422b41d
-test('сохраняет прямой адрес FastAPI при входе в React', async ({ browser, baseURL, page }) => {
+test('сохраняет прямой адрес FastAPI при переходе в React с общей сессией', async ({ browser, baseURL, page }) => {
   // Given
   const ui = baseURL!
   const target = analyzer + query + hash
@@ -73,9 +73,6 @@ test('сохраняет прямой адрес FastAPI при входе в Re
 
   // When
   await page.goto(legacy + target)
-  await expect(page).toHaveURL(ui + '/login')
-  await login(page, 'a')
-
   // Then
   await expectReactAnalyzer(page, ui + target)
   await page.reload()
@@ -83,7 +80,7 @@ test('сохраняет прямой адрес FastAPI при входе в Re
 })
 
 // allureid: 2a3e5ae1-c128-4c4c-abd7-88f0d9bd01d2
-test('при разных аккаунтах анализатор возвращается на FastAPI без цикла', async ({ browser, baseURL, page }) => {
+test('после смены аккаунта анализатор возвращается на FastAPI без цикла', async ({ browser, baseURL, page }) => {
   // Given
   const ui = baseURL!
   await assignAnalyzer(browser, ui, [2])
@@ -95,12 +92,12 @@ test('при разных аккаунтах анализатор возвращ
   })
 
   // When
-  await page.goto(legacy + analyzer + query + hash)
+  await page.goto(ui + analyzer + query + hash)
 
   // Then
   const target = analyzer + query + '&ui=legacy'
   await expectLegacyAnalyzer(page, target + hash)
-  expect(documents).toEqual([legacy + analyzer + query, ui + analyzer + query, legacy + target])
+  expect(documents).toEqual([ui + analyzer + query, legacy + target])
   await page.reload()
   await expectLegacyAnalyzer(page, target + hash)
 })
@@ -156,11 +153,15 @@ test('из меню анализатора открывает FastAPI при с�
 })
 
 // allureid: b9e1d5c6-f1cc-4602-a93b-85cda1d9a35b
-test('возврат без сессии FastAPI ведёт на его вход и стартовую страницу', async ({ browser, baseURL, page }) => {
+test('отзыв общей сессии во время возврата ведёт на вход FastAPI и стартовую страницу', async ({ browser, baseURL, page }) => {
   // Given
   const ui = baseURL!
   await assignAnalyzer(browser, ui, [])
   await startSession(page, ui, 'b')
+  await page.route(legacy + analyzer + '?tag=a&ui=legacy', async route => {
+    await page.context().request.get(legacy + '/logout', { maxRedirects: 0 })
+    await route.continue()
+  })
 
   // When
   await page.goto(ui + analyzer + '?tag=a#details')

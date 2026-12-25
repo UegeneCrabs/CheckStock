@@ -1,23 +1,20 @@
-from collections.abc import Awaitable, Callable
-from datetime import timedelta
+from collections.abc import Callable, Coroutine
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from pydantic import ValidationError
 
-from app.access.auth import SESSION_TTL_DAYS
 from app.access.resources import accessible_stores
-from app.config import LOCAL_UI_ORIGIN, settings
 from app.core.constants import UI_AUTH, HTTPStatus, UiAuthError
-from app.dto.identity import Credentials, SessionToken, User, UserId
+from app.dto.identity import Credentials, User, UserId
 from app.dto.ui import UiSession, UiSessionError
 from app.web.dependencies import IdentityServiceDependency
+from app.web.session_cookie import delete_session_cookie, session_token, set_session_cookie
 
 
 class UiAuthRoute(APIRoute):
-    def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
+    def get_route_handler(self) -> Callable[[Request], Coroutine[None, None, Response]]:
         handler = super().get_route_handler()
 
         async def handle(request: Request) -> Response:
@@ -46,17 +43,6 @@ def session_view(user: User) -> UiSession:
     )
 
 
-def session_cookie() -> str:
-    return UI_AUTH.local_cookie if settings.ui_origin == LOCAL_UI_ORIGIN else UI_AUTH.secure_cookie
-
-
-def session_token(request: Request) -> SessionToken | None:
-    try:
-        return SessionToken(value=request.cookies.get(session_cookie(), ""))
-    except ValidationError:
-        return None
-
-
 @router.post(
     UI_AUTH.login_path,
     responses={
@@ -65,21 +51,15 @@ def session_token(request: Request) -> SessionToken | None:
         HTTPStatus.UNPROCESSABLE_ENTITY: {"model": UiSessionError},
     },
 )
-def login(credentials: Credentials, response: Response, identities: IdentityServiceDependency) -> UiSession:
+def login(
+    request: Request, credentials: Credentials, response: Response, identities: IdentityServiceDependency
+) -> UiSession:
     user = identities.authenticate(credentials)
     if user is None:
         raise HTTPException(HTTPStatus.UNAUTHORIZED, UiAuthError.INVALID_CREDENTIALS)
 
     token = identities.start_session(UserId(user.id))
-    response.set_cookie(
-        session_cookie(),
-        token.value,
-        httponly=True,
-        secure=settings.ui_origin != LOCAL_UI_ORIGIN,
-        samesite="lax",
-        max_age=timedelta(days=SESSION_TTL_DAYS) // timedelta(seconds=1),
-        path="/",
-    )
+    set_session_cookie(request, response, token)
     return session_view(user)
 
 
@@ -95,18 +75,11 @@ def session(request: Request, identities: IdentityServiceDependency) -> UiSessio
 @router.post(
     UI_AUTH.logout_path,
     status_code=HTTPStatus.NO_CONTENT,
+    response_class=Response,
     responses={HTTPStatus.FORBIDDEN: {"model": UiSessionError}},
 )
-def logout(request: Request, identities: IdentityServiceDependency) -> Response:
+def logout(request: Request, response: Response, identities: IdentityServiceDependency) -> None:
     token = session_token(request)
     if token is not None:
         identities.end_session(token)
-    response = Response(status_code=HTTPStatus.NO_CONTENT)
-    response.delete_cookie(
-        session_cookie(),
-        httponly=True,
-        secure=settings.ui_origin != LOCAL_UI_ORIGIN,
-        samesite="lax",
-        path="/",
-    )
-    return response
+    delete_session_cookie(request, response)

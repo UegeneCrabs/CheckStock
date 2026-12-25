@@ -12,8 +12,11 @@ export function toggleStore() {
   return useFeatureToggleStore.getState()
 }
 
-export const personalPath = '/static/checkstock-ui/api/ui/feature-toggles'
-export const adminPath = '/static/checkstock-ui/api/admin/feature-toggles'
+const origin = 'http://localhost:8000'
+export const personalPath = origin + '/static/checkstock-ui/api/ui/feature-toggles'
+export const adminPath = origin + '/static/checkstock-ui/api/admin/feature-toggles'
+export const sessionPath = origin + '/api/auth/session'
+export const logoutPath = origin + '/api/auth/logout'
 export const transport = vi.fn<typeof fetch>()
 
 export const profile = (id: number): SessionProfile => ({ id, full_name: `Пользователь ${id}`, first_store_slug: null })
@@ -50,6 +53,7 @@ export function installTransport() {
     transport.mockReset()
     transport.mockImplementation(async (input) => { throw new Error(`Unexpected request: ${String(input)}`) })
     vi.stubGlobal('fetch', transport)
+    vi.stubEnv('VITE_CHECKSTOCK_LEGACY_ORIGIN', origin)
     window.localStorage.clear()
     useSession.setState({ session: { status: 'anonymous' }, pending: false })
   })
@@ -58,5 +62,6 @@ export function installTransport() {
     cleanup()
     useSession.setState({ session: { status: 'anonymous' }, pending: false })
     vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
   })
 }

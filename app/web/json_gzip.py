@@ -11,7 +11,7 @@ from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.core.constants import WEB
+from app.core.constants import UI_ECONOMICS, WEB
 from app.core.request_profile import current_profile, response_sizes, stage
 
 OZON_API = "/api/unit-economics-1c/ozon"
@@ -19,7 +19,7 @@ OZON_PAGE = "/sales/unit-economics-1c/ozon"
 
 
 def ozon_json_scope(scope: Scope) -> bool:
-    path = scope["path"]
+    path = scope["path"].removeprefix(UI_ECONOMICS.proxy_prefix)
     return (
         path == "/api/ui/context"
         or path == OZON_API

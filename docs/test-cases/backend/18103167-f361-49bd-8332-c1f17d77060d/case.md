@@ -4,17 +4,17 @@ task: codex/feature-toggles
 type: automated
 ---
 
-# BH2 · Адрес сохранения недоступен на основном сайте (AC4)
+# BH2 · Origin основного сайта не разрешает запись назначений React (AC4)
 
 [План](../../../tasks/codex/feature-toggles/plan.md) · [Краткие сценарии](../../../tasks/codex/feature-toggles/test-cases.md) · [Автотест](../../../../tests/web/routers/test_feature_toggles.py)
 
 ## Предусловия
 
-Backend HTTP integration. Полная цепочка ASGI, middleware, маршруты, identity, cookie и тестовая БД. Для записи на UI-хосте использовать точный UI Origin, если сценарий не меняет эти условия. Флаги и пользователи соответствуют [соглашению о тестовых данных](../../../tasks/codex/feature-toggles/test-cases.md).
+Backend HTTP integration. Полная цепочка ASGI, middleware, маршруты, identity, cookie и тестовая БД. Флаги и пользователи соответствуют [соглашению о тестовых данных](../../../tasks/codex/feature-toggles/test-cases.md).
 
 ## Данные
 
-ID 1 вошёл на основной сайт. Отправить на адрес этого сайта запрос `PUT /api/admin/feature-toggles/alpha` с действующей cookie основного сайта.
+ID 1 вошёл на основной сайт. Отправить на канонический API запрос `PUT /api/admin/feature-toggles/alpha` с общей cookie и `Origin` основного сайта.
 
 ## Шаги
 
@@ -24,4 +24,4 @@ ID 1 вошёл на основной сайт. Отправить на адре
 
 ## Ожидаемый результат
 
-`404` и `no-store`, прежние назначения сохранены.
+`403` и `no-store`, прежние назначения сохранены.

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useSession } from '../auth/session'
+import { fetchApi, reactDataUrl } from '../browser-api'
 
 export const base = '/api/v2/sales/unit-economics-1c/yandex-market'
 const marketplaceBase = '/api/v2/marketplaces/yandex-market'
@@ -101,10 +102,7 @@ export class ApiError extends Error {
 }
 
 async function read<T>(path: string, signal: AbortSignal): Promise<T> {
-  const response = await fetch('/static/checkstock-ui' + path, {
-    signal, cache: 'no-store', credentials: 'same-origin', redirect: 'error',
-    headers: { Accept: 'application/json' },
-  })
+  const response = await fetchApi(reactDataUrl(path), { signal })
   if (response.status === 401 && !signal.aborted) await useSession.getState().checkSession()
   if (!response.ok) {
     const body = await response.json().catch(() => null) as { error?: unknown } | null

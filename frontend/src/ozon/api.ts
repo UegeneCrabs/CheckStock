@@ -1,4 +1,5 @@
 import { useSession } from '../auth/session'
+import { fetchApi, reactDataUrl } from '../browser-api'
 
 export const ozon = '/api/unit-economics-1c/ozon'
 export const commentsUrl = '/api/unit-economics-1c/product-comments/OZON'
@@ -198,12 +199,7 @@ export class ApiError extends Error {
 }
 
 export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const headers = new Headers(options.headers)
-  headers.set('Accept', 'application/json')
-  if (options.body) headers.set('Content-Type', 'application/json')
-  const response = await fetch('/static/checkstock-ui' + path, {
-    ...options, credentials: 'same-origin', cache: 'no-store', redirect: 'error', headers,
-  })
+  const response = await fetchApi(reactDataUrl(path), options)
   if (response.status === 401 && !options.signal?.aborted) await useSession.getState().checkSession()
   if (response.ok) {
     const body = await response.json() as T

@@ -14,7 +14,7 @@ from sqlalchemy import insert, update
 from app.access.auth import SESSION_COOKIE
 from app.config import settings
 from app.container import ApplicationContainer
-from app.core.constants import UI_AUTH, UI_ECONOMICS
+from app.core.constants import UI_ECONOMICS
 from app.core.domain import MOSCOW_TIMEZONE
 from app.core.stores import StoreSlug
 from app.dto.identity import CreateUserCommand, User
@@ -50,8 +50,9 @@ class YandexUnitEconomicsV2Tests(YandexEconomicsDataCases, unittest.IsolatedAsyn
     async def asyncSetUp(self) -> None:
         path = Path(self.enterContext(TemporaryDirectory())) / "yandex-v2.sqlite3"
         self.enterContext(patch("app.repositories.core.DB_PATH", path))
-        self.addCleanup(object.__setattr__, settings, "ui_origin", settings.ui_origin)
-        object.__setattr__(settings, "ui_origin", UI_ORIGIN)
+        for key, value in (("ui_origin", UI_ORIGIN), ("legacy_origin", MAIN_ORIGIN)):
+            self.addCleanup(object.__setattr__, settings, key, getattr(settings, key))
+            object.__setattr__(settings, key, value)
         self.now = TODAY
         for module in ("app.web.routers.unit_economics", "app.web.api.yandex_unit_economics"):
             clock = self.enterContext(patch(module + ".datetime", wraps=datetime))
@@ -73,9 +74,8 @@ class YandexUnitEconomicsV2Tests(YandexEconomicsDataCases, unittest.IsolatedAsyn
         self.user = container.identity.get_user(user)
         self.assertIsNotNone(self.user)
         self.main_token = container.identity.start_session(user).value
-        self.ui_token = container.identity.start_session(user).value
         self.main_cookie = f"{SESSION_COOKIE}={self.main_token}"
-        self.ui_cookie = f"{UI_AUTH.secure_cookie}={self.ui_token}"
+        self.retired_cookie = f"__Host-paketa_ui_session={self.main_token}"
         self.stores = (STORE, SECOND_STORE, EMPTY)
         self.enterContext(
             patch("app.web.routers.unit_economics.accessible_stores", side_effect=self.accessible)
@@ -205,20 +205,18 @@ class YandexUnitEconomicsV2Tests(YandexEconomicsDataCases, unittest.IsolatedAsyn
                 # Then: получаем ровно один запрошенный ключ.
                 self.assertEqual([(row["store_slug"], row["article"]) for row in rows], [(STORE, "SKU")])
 
-    # Тест-кейс: Точные прокси-пути читаются с React-сессией.
+    # Тест-кейс: Точные прокси-пути читаются с общей сессией.
     # allureid: 326f48a3-47c9-4f83-8b5d-d96a2672053c
     async def test_proxy(self) -> None:
-        """Тест-кейс: React-сессия для v2.
+        """Тест-кейс: Общая сессия для v2.
         Ожидается успешный JSON через три точных прокси-пути.
         """
-        # Given: React-сессия и выключенный флаг.
+        # Given: общая сессия и выключенный флаг.
         for path, key in COLLECTIONS.items():
             # When: читаем коллекцию через прокси.
             response = await self.request(
                 UI_ECONOMICS.proxy_prefix + path,
                 {"store": STORE, "article": "SKU"},
-                origin=UI_ORIGIN,
-                cookie=self.ui_cookie,
             )
             # Then: прокси возвращает коллекцию выбранного товара.
             self.assertEqual(self.assert_contract(response)[key][0]["article"], "SKU")
@@ -236,25 +234,18 @@ class YandexUnitEconomicsV2Tests(YandexEconomicsDataCases, unittest.IsolatedAsyn
         for accept in ("*/*", "text/html", "application/json"):
             for path in COLLECTIONS:
                 for proxy in (False, True):
-                    origin = UI_ORIGIN if proxy else MAIN_ORIGIN
                     url = UI_ECONOMICS.proxy_prefix + path if proxy else path
-                    cookie = "" if mode == "missing" else self.ui_cookie if proxy else self.main_cookie
-                    if mode == "opposite":
-                        cookie = self.main_cookie if proxy else self.ui_cookie
-                    response = await self.request(
-                        url, {"article": ""}, origin=origin, cookie=cookie, accept=accept
-                    )
+                    cookie = {"missing": "", "active": self.main_cookie, "retired": self.retired_cookie}[mode]
+                    response = await self.request(url, {"article": ""}, cookie=cookie, accept=accept)
                     self.assert_contract(response, 401)
                     self.assertNotIn("location", response.headers)
 
     async def check_proxy_rejection(
-        self, paths: tuple[str, ...], *, origin: str = UI_ORIGIN, methods: tuple[str, ...] = ("GET",)
+        self, paths: tuple[str, ...], *, origin: str = MAIN_ORIGIN, methods: tuple[str, ...] = ("GET",)
     ) -> None:
         for path in paths:
             for method in methods:
-                response = await self.request(
-                    UI_ECONOMICS.proxy_prefix + path, method=method, origin=origin, cookie=self.ui_cookie
-                )
+                response = await self.request(UI_ECONOMICS.proxy_prefix + path, method=method, origin=origin)
                 self.assertEqual(response.status_code, 404)
                 self.assertNotIn("location", response.headers)
 
@@ -292,17 +283,17 @@ class YandexUnitEconomicsV2Tests(YandexEconomicsDataCases, unittest.IsolatedAsyn
         response = await self.request(CALCULATIONS, {"store": STORE, **query})
         self.assert_contract(response, 400)
 
-    # Тест-кейс: Недоступный прокси на основном хосте.
+    # Тест-кейс: Недоступный прокси на неканоническом хосте.
     # allureid: 42829ccb-66b6-4368-9371-89e693f21679
     async def test_wrong_proxy_host(self) -> None:
-        """Тест-кейс: Недоступный прокси на основном хосте.
+        """Тест-кейс: Недоступный прокси на неканоническом хосте.
         Ожидается ответ по контракту сценария.
         """
         # Given: HTTP-приложение с изолированной базой.
         # When: выполняем запросы с параметрами сценария.
         # Then: проверяем результаты по контракту.
         self.assert_rejected_sources()
-        await self.check_proxy_rejection(tuple(COLLECTIONS), origin=MAIN_ORIGIN)
+        await self.check_proxy_rejection(tuple(COLLECTIONS), origin=UI_ORIGIN)
 
     # Тест-кейс: Отказ для соседних путей.
     # allureid: 757101d4-e527-4616-b816-629e8948cf08
@@ -369,16 +360,16 @@ class YandexUnitEconomicsV2Tests(YandexEconomicsDataCases, unittest.IsolatedAsyn
             conn.execute(update(UserRecord).where(UserRecord.id == self.user_id).values(is_active=0))
         await self.check_sessions(mode="active")
 
-    # Тест-кейс: Отказ для cookie другого хоста.
+    # Тест-кейс: Отказ для прежней React-cookie.
     # allureid: 0618ab46-23da-4c85-9480-2f2d2253a9bb
-    async def test_opposite_host_cookies(self) -> None:
-        """Тест-кейс: Отказ для cookie другого хоста.
+    async def test_retired_ui_cookie(self) -> None:
+        """Тест-кейс: Отказ для прежней React-cookie.
         Ожидается ответ по контракту сценария.
         """
         # Given: HTTP-приложение с изолированной базой.
         # When: выполняем запросы с параметрами сценария.
         # Then: проверяем результаты по контракту.
-        await self.check_sessions(mode="opposite")
+        await self.check_sessions(mode="retired")
 
     # Тест-кейс: Адресация кабинета и SKU со специальными символами.
     # allureid: 031cf9b9-5b98-42b1-85a6-e7075ac5f4e7

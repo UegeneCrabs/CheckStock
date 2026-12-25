@@ -57,10 +57,12 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--ui-origin", required=True)
+    parser.add_argument("--api-origin")
     options = parser.parse_args()
     object.__setattr__(settings, "database_url", None)
     object.__setattr__(settings, "log_file", None)
     object.__setattr__(settings, "ui_origin", options.ui_origin)
+    object.__setattr__(settings, "legacy_origin", options.api_origin or f"http://localhost:{options.port}")
     object.__setattr__(settings, "session_cookie_secure", False)
     object.__setattr__(settings, "economics_preview_enabled", True)
 
@@ -68,7 +70,6 @@ def main() -> None:
     from app.core.feature_toggles import FEATURE_TOGGLES, FeatureToggleDefinition
     from app.core.stores import STORES
     from app.main import create_app
-    from app.web.routers import ui_auth
 
     registry = replace(
         FEATURE_TOGGLES,
@@ -94,6 +95,7 @@ def main() -> None:
                     barcode="46010001",
                     mp_sku="16",
                     mp_product_id="16",
+                    image_url="/static/images/favicon.svg",
                 )
             )
             sku = {"store_slug": "rimili", "marketplace": "YANDEX MARKET", "article": "ym-e2e-sku"}
@@ -188,7 +190,6 @@ def main() -> None:
         try:
             with (
                 patch.object(assembly, "FEATURE_TOGGLES", registry),
-                patch.object(ui_auth, "LOCAL_UI_ORIGIN", options.ui_origin),
                 patch.object(core, "DB_PATH", path),
                 patch(
                     "app.infrastructure.ozon_analytics_repository.tokens.has_performance_credentials",

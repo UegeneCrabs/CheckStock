@@ -6,7 +6,8 @@ const wbPath = '/sales/unit-economics-1c'
 const ozonPath = wbPath + '/ozon'
 const yandexPath = wbPath + '/yandex-market'
 const ozonApi = '/api/unit-economics-1c/ozon'
-const yandexApi = '/static/checkstock-ui/api/v2' + yandexPath
+const yandexApi = legacy + '/static/checkstock-ui/api/v2' + yandexPath
+const yandexMarketApi = legacy + '/static/checkstock-ui/api/v2/marketplaces/yandex-market'
 const versions = [
   { name: 'WB FastAPI', path: wbPath, react: false, marketplace: 'WB' },
   { name: 'Ozon FastAPI', path: ozonPath, react: false, marketplace: 'OZON' },
@@ -86,15 +87,19 @@ async function open(page: Page, ui: string, version: Version, statuses: StockSta
       period_from: '2026-10-01', period_to: '2026-10-07', period_mode: 'preset' } })
   }
   if (version.react) {
-    await page.route('/static/checkstock-ui/api/ui/context', route => route.fulfill({ json: {
+    await page.route(legacy + '/static/checkstock-ui/api/ui/context', route => route.fulfill({ json: {
       economics_preview: true, stores: ['rimili', 'test-ozon'].map(slug => ({ slug, name: slug, marketplaces: [version.marketplace] })),
     } }))
     if (version.path === ozonPath) {
-      const api = '/static/checkstock-ui' + ozonApi
+      const api = legacy + '/static/checkstock-ui' + ozonApi
       await page.route(api + '/catalog**', route => route.fulfill({ json: { products: data } }))
       await page.route(api + '/metrics**', result)
     } else {
-      await page.route(yandexApi, route => route.fulfill({ json: { products: data } }))
+      await page.route(yandexMarketApi + '/products', route => route.fulfill({ json: { products: data } }))
+      await page.route(yandexMarketApi + '/turnover**', route => route.fulfill({ json: {
+        ok: true, turnovers: data.map(row => ({ store_slug: row.store_slug, product_key: row.article, turnover: row.economics_7d.turnover })),
+        period_days: 7, period_mode: 'preset', period_from: '2026-10-01', period_to: '2026-10-07',
+      } }))
       await page.route(yandexApi + '/stock', route => route.fulfill({ json: { stock: data.map(row => ({ ...row, ...row.stock })) } }))
       await page.route(yandexApi + '/calculations**', result)
     }
@@ -106,7 +111,7 @@ async function open(page: Page, ui: string, version: Version, statuses: StockSta
       route => route.fulfill({ json: { ok: true, items: [] } }))
   }
   if (version.path === ozonPath) {
-    const api = origin + (version.react ? '/static/checkstock-ui' : '') + ozonApi
+    const api = legacy + (version.react ? '/static/checkstock-ui' : '') + ozonApi
     await page.route(api + '/table-version**', route => route.fulfill({ json: {} }))
     await page.route(api + '/table-events**', route => route.fulfill({ status: 204 }))
   }

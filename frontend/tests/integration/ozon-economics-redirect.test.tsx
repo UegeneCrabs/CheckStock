@@ -3,6 +3,7 @@ import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import App from '../../src/App'
 import { useSession } from '../../src/auth/session'
+import { requestPath } from '../fixtures/request-path'
 
 vi.mock('../../src/ozon/OzonEconomics', () => ({
   default: () => <h1>Юнит-экономика Ozon</h1>,
@@ -35,12 +36,12 @@ function flagResponse(enabled: boolean) {
 }
 
 function stubRequests(session: () => Response | Promise<Response>, flags: () => Response | Promise<Response>) {
-  const fetchMock = vi.fn(async (path: string) => {
+  const fetchMock = vi.fn(async (path: string, _options?: RequestInit) => {
     if (path === '/api/auth/session') return session()
     if (path === personalApi) return flags()
     throw new Error('Unexpected request ' + path)
   })
-  vi.stubGlobal('fetch', fetchMock)
+  vi.stubGlobal('fetch', (input: string, options?: RequestInit) => fetchMock(requestPath(input), options))
   return fetchMock
 }
 

@@ -153,7 +153,8 @@ it('при сбое первого ТО показывает баннер и п�
   await waitFor(() => expect(requests).toHaveBeenCalledTimes(6))
 
   // Then
-  expect(yandexTable().querySelector('tbody td .economics-skeleton')).toBeTruthy()
+  expect(screen.queryByRole('table')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Повторить' }).hasAttribute('disabled')).toBe(true)
   const url = new URL(requests.mock.calls.at(-1)![0], 'https://ui.test')
   expect(url.pathname).toBe(turnoverPath)
   expect(Object.fromEntries(url.searchParams)).toEqual({ scope: 'unit_economics', period_days: '14' })
@@ -411,11 +412,13 @@ it('одной кнопкой повторяет каталог и склад п
   fireEvent.click(retry)
 
   // Then
-  expect(turnoverValues()).toEqual(['90,00 ₽'])
-  expect(yandexTable().querySelector('tbody [data-value-column="stock:0"] .economics-skeleton')).toBeTruthy()
-  expect(yandexTable().querySelector('tbody [data-value-column="actual:1"]')?.textContent).toBe('15,00 ₽')
+  expect(screen.queryByRole('table')).toBeNull()
   await nextCatalog.finish(Response.json({products}))
+  expect(screen.queryByRole('table')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Повторить' }).hasAttribute('disabled')).toBe(true)
   await nextStock.finish(Response.json({stock:[{...a,total:4}]}))
+  expect(turnoverValues()).toEqual(['90,00 ₽'])
+  expect(yandexTable().querySelector('tbody [data-value-column="actual:1"]')?.textContent).toBe('15,00 ₽')
   expect(cell(aName,'Всего')).toBe('4')
   expect(requests.mock.calls.slice(5).map(([path]) => path)).toEqual([catalogPath,base + '/stock'])
   expect(screen.queryByRole('alert')).toBeNull()

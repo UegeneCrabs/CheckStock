@@ -160,7 +160,10 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
             ("GET", "/api/unit-economics-1c/yandex", True, 200, "private, no-store"),
             ("GET", "/api/unit-economics-1c/wb", True, 200, "private, no-store"),
         ]
-        with patch("app.web.middleware.settings", settings.model_copy(update={"ui_origin": "http://test"})):
+        with patch(
+            "app.web.middleware.settings",
+            settings.model_copy(update={"ui_origin": "http://ui.test", "legacy_origin": "http://test"}),
+        ):
             async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
                 for method, path, logged, status, cache in cases:
                     with self.subTest(path=path):

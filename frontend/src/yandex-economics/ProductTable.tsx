@@ -28,7 +28,6 @@ export type ListingProps = {
   onFilter: (id: string, value: ReadonlySet<string> | null) => void
   ready: Ready
   loadingRows: boolean
-  failure?: SharedProps<Product>['failure']
   rows: Product[]
   selected: Product | null
   period?: Period
@@ -43,7 +42,7 @@ const kinds: Record<string, TableColumn['kind']> = {
 }
 
 export function useProductTable({
-  preferenceKey, scale, tableScale, groups, filters, onFilter, sort, onSort, ready, loadingRows, failure, rows: source,
+  preferenceKey, scale, tableScale, groups, filters, onFilter, sort, onSort, ready, loadingRows, rows: source,
   selected, onOpen, period,
 }: ListingProps): SharedProps<Product> {
   const [page, setPage] = useState(1)
@@ -113,6 +112,5 @@ export function useProductTable({
       }
     }),
     loading: loadingRows ? 'Загружаем данные Яндекс Маркета…' : undefined,
-    failure,
   }
 }

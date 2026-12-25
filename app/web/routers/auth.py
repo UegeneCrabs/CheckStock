@@ -3,37 +3,33 @@ from typing import Annotated
 from fastapi import APIRouter, Form, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse
-from pydantic import ValidationError
 
-from app.access import auth
 from app.access.sections import landing_path
-from app.config import settings
-from app.dto.identity import Credentials, SessionToken, UserId
+from app.dto.identity import Credentials, UserId
 from app.web.dependencies import IdentityServiceDependency
+from app.web.session_cookie import delete_session_cookie, session_token, set_session_cookie
 from app.web.templating import fill_template
 
 router = APIRouter()
 
+type LoginResponse = HTMLResponse | RedirectResponse
 
-@router.get("/login", response_class=HTMLResponse)
-async def login_form(request: Request, identities: IdentityServiceDependency):
-    raw_token = request.cookies.get(auth.SESSION_COOKIE, "")
-    try:
-        token = SessionToken(value=raw_token)
-    except ValidationError:
-        user = None
-    else:
-        user = await run_in_threadpool(identities.user_for_token, token)
+
+@router.get("/login", response_class=HTMLResponse, response_model=None)
+async def login_form(request: Request, identities: IdentityServiceDependency) -> LoginResponse:
+    token = session_token(request)
+    user = await run_in_threadpool(identities.user_for_token, token) if token is not None else None
     if user is not None:
         return RedirectResponse(landing_path(user), status_code=303)
-    return fill_template("auth/login.html", error="")
+    return HTMLResponse(fill_template("auth/login.html", error=""))
 
 
-@router.post("/login", response_class=HTMLResponse)
+@router.post("/login", response_class=HTMLResponse, response_model=None)
 async def login_submit(
+    request: Request,
     credentials: Annotated[Credentials, Form()],
     identities: IdentityServiceDependency,
-):
+) -> LoginResponse:
     user = await run_in_threadpool(identities.authenticate, credentials)
     if user is None:
         page = fill_template(
@@ -44,15 +40,7 @@ async def login_submit(
 
     token = await run_in_threadpool(identities.start_session, UserId(user.id))
     response = RedirectResponse(landing_path(user), status_code=303)
-    response.set_cookie(
-        auth.SESSION_COOKIE,
-        token.value,
-        httponly=True,
-        secure=settings.session_cookie_secure,
-        samesite="lax",
-        max_age=auth.SESSION_TTL_DAYS * 24 * 3600,
-        path="/",
-    )
+    set_session_cookie(request, response, token)
     return response
 
 
@@ -60,14 +48,10 @@ async def login_submit(
 async def logout(
     request: Request,
     identities: IdentityServiceDependency,
-):
-    raw_token = request.cookies.get(auth.SESSION_COOKIE, "")
-    try:
-        token = SessionToken(value=raw_token)
-    except ValidationError:
-        token = None
+) -> RedirectResponse:
+    token = session_token(request)
     if token is not None:
         await run_in_threadpool(identities.end_session, token)
     response = RedirectResponse("/login", status_code=303)
-    response.delete_cookie(auth.SESSION_COOKIE, path="/")
+    delete_session_cookie(request, response)
     return response

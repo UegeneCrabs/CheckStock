@@ -15,10 +15,10 @@ from app.access.auth import SESSION_COOKIE
 from app.access.security import Pbkdf2PasswordService
 from app.config import MIN_PBKDF2_ITERATIONS, settings
 from app.container import ApplicationContainer
-from app.core.constants import UI_AUTH, UI_ECONOMICS
+from app.core.constants import UI_ECONOMICS
 from app.core.domain import MOSCOW_TIMEZONE
 from app.core.feature_toggles import FEATURE_TOGGLES
-from app.dto.identity import CreateUserCommand, PasswordHashRequest, UserId
+from app.dto.identity import CreateUserCommand, PasswordHashRequest
 from app.infrastructure.async_database import AsyncDatabase
 from app.infrastructure.async_resources import AsyncResources
 from app.infrastructure.database import database_for_path
@@ -62,8 +62,9 @@ class YandexEconomicsRedirectTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         path = Path(self.enterContext(TemporaryDirectory())) / "yandex-toggle.sqlite3"
         self.enterContext(patch("app.repositories.core.DB_PATH", path))
-        self.addCleanup(object.__setattr__, settings, "ui_origin", settings.ui_origin)
-        object.__setattr__(settings, "ui_origin", UI_ORIGIN)
+        for key, value in (("ui_origin", UI_ORIGIN), ("legacy_origin", MAIN_ORIGIN)):
+            self.addCleanup(object.__setattr__, settings, key, getattr(settings, key))
+            object.__setattr__(settings, key, value)
         date_mock = self.enterContext(patch(f"{ROUTER}.datetime", wraps=datetime))
         date_mock.now.return_value = TODAY
         self.database = database_for_path(path)
@@ -116,11 +117,10 @@ class YandexEconomicsRedirectTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def _ui(self, path: str, user_id: int, *, payload: dict[str, object] | None = None) -> Response:
-        token = self.identity.start_session(UserId(user_id)).value
         return await self.client.request(
             "GET" if payload is None else "PUT",
-            UI_ORIGIN + UI_ECONOMICS.proxy_prefix + path,
-            headers={"Cookie": f"{UI_AUTH.secure_cookie}={token}", "Origin": UI_ORIGIN},
+            MAIN_ORIGIN + UI_ECONOMICS.proxy_prefix + path,
+            headers={"Cookie": f"{SESSION_COOKIE}={self.tokens[user_id]}", "Origin": UI_ORIGIN},
             json=payload,
         )
 
