@@ -129,7 +129,7 @@ export default function YandexEconomics({ userId }: { userId?: number }) {
   const pendingFilter = rows.length > 0 && ((segment === 'new' && !ready.catalog) ||
     (segment === 'negative' && !ready.calculations) ||
     Object.entries(filters).some(([id, value]) => value && !columnReady(ready, id)))
-  const pendingSearch = rows.length > 0 && term !== '' && !filtered.length && waiting
+  const pendingSearch = rows.length > 0 && term !== '' && !filtered.length && (waiting || comments.loading)
   const loadingRows = !ready.turnover || pendingFilter || pendingSearch
 
   return <EconomicsLayout marketplace="Яндекс Маркет" className="yandex-economics" styles={styles}>

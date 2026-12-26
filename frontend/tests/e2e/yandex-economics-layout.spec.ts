@@ -306,7 +306,7 @@ test('диапазон и панель колонок доступны вмес�
   await page.getByRole('button', { name: 'Фильтр · Комментарии' }).click()
   await expect(page.getByRole('checkbox', { name: '(пусто)' })).toBeVisible()
   await page.getByRole('button', { name: 'Отмена' }).click()
-  await expect(page.locator('textarea').first()).toBeDisabled()
+  await expect(page.locator('textarea').first()).toBeEnabled()
   await expect(page.getByText('Итого · 101')).toBeVisible()
   expect(await page.locator('tbody').textContent()).toBe(rows)
   expect(requests.filter(url => url.includes('/api/'))).toEqual([])
@@ -1997,6 +1997,7 @@ async function checkScales(f:WidthFixture, ozon:boolean) {
   await settings(page).click()
   // Then
   await expect(page.locator('tbody tr')).toHaveCount(20)
+  if (!ozon) await expect(page.locator('textarea').first()).toBeEnabled()
   const initial = await stats()
   expect(initial.calls).toBeGreaterThan(0)
   await page.getByLabel('Следующая страница').click()

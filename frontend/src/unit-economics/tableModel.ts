@@ -29,7 +29,7 @@ export type ProductInfo = {
   detailsLoading?: boolean; priceLoading?: boolean; storeLoading?: boolean
 }
 export type CommentState = {
-  value: string; label?: string; loading?: boolean; pending?: boolean; error?: Error; saved?: boolean
+  value: string; label?: string; loading?: boolean; pending?: boolean; error?: Error
   blurOnEnter?: boolean; onChange?: (text: string) => void; onBlur?: () => void; onRetry?: () => void
 }
 export type TableProps<Row> = Pagination & {

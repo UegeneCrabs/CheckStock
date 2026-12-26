@@ -54,7 +54,6 @@ function CommentField({state, article}: {state?: CommentState; article: string})
       } : undefined} />
     {state?.pending && <Shimmer label="Сохраняем комментарий" />}
     {state?.error && <Failure error={state.error} retry={state.onRetry ?? state.onBlur} />}
-    {state?.saved && <small role="status">Комментарий сохранён</small>}
   </>
 }
 

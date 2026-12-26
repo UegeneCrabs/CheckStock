@@ -2,6 +2,7 @@
 import { act, render, screen, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { vi } from 'vitest'
+import { BackgroundProcesses } from '../../src/BackgroundProcesses'
 import YandexEconomics from '../../src/yandex-economics/YandexEconomics'
 import type { AddressedCalculation, Calculation } from '../../src/yandex-economics/api'
 import { requestPath } from './request-path'
@@ -108,10 +109,14 @@ export function Navigation() {
 }
 
 export function open(target = page) {
-  render(<MemoryRouter initialEntries={[target]}>
-    <Routes><Route path={page} element={<YandexEconomics />} /><Route path="/other" element={<h1>Другой раздел</h1>} /></Routes>
-    <Navigation />
-  </MemoryRouter>)
+  const view = (userId: number) => <MemoryRouter initialEntries={[target]}>
+    <BackgroundProcesses key={userId}>
+      <Routes><Route path={page} element={<YandexEconomics />} /><Route path="/other" element={<h1>Другой раздел</h1>} /></Routes>
+      <Navigation />
+    </BackgroundProcesses>
+  </MemoryRouter>
+  const result = render(view(1))
+  return { switchUser: (id: number) => result.rerender(view(id)) }
 }
 
 export async function openCard(name = aName) {

@@ -1259,6 +1259,8 @@ it('F12 · ошибка PUT сохраняет черновик, повтор о
 
   // When
   editComment('Новый план')
+  await screen.findByRole('button', { name: 'Повторить' })
+  leaveAndReturn()
   const retry = await screen.findByRole('button', { name: 'Повторить' })
 
   // Then
@@ -1395,7 +1397,75 @@ it('F17 · поиск находит подтверждённый текст и 
 
   // Then
   expect(sortedProducts()).toEqual([])
+  expect(screen.getByText('Комментарий сохранён')).toBeTruthy()
   fireEvent.change(search, { target: { value: 'новыймаркер' } })
   expect(sortedProducts()).toEqual([aName])
   expect(calls.mock.calls.slice(before).map(([path, options]) => [path, options?.method])).toEqual([[commentsPath, 'PUT']])
+})
+
+function leaveAndReturn() {
+  fireEvent.click(screen.getByRole('button', { name: 'Другой раздел' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Назад' }))
+}
+
+// allureid: 27afc702-96c8-4e31-b292-40d20bf860de
+it('F21 · сохранение продолжается при переходе между разделами', async () => {
+  // Given
+  const saving = pending()
+  const calls = commentsNetwork(options => options?.method === 'PUT' ? saving.response : undefined)
+  open()
+  await screen.findByDisplayValue('План')
+
+  // When
+  fireEvent.change(editor(), { target: { value: 'Новый' } })
+  expect(commentCalls(calls)).toHaveLength(1)
+  editComment('Новый план')
+  leaveAndReturn()
+
+  // Then
+  const writes = commentCalls(calls).filter(([, options]) => options?.method === 'PUT')
+  expect(writes).toHaveLength(1)
+  expect(JSON.parse(String(writes[0][1]?.body))).toEqual({ ...a, text: 'Новый план' })
+  expect(writes[0][1]?.signal?.aborted).toBe(false)
+  expect(await screen.findByDisplayValue('Новый план')).toHaveProperty('disabled', true)
+  await saving.finish(Response.json({ ...a, text: 'Новый план' }))
+  expect(editor()).toHaveProperty('value', 'Новый план')
+  expect(screen.getByText('Комментарий сохранён')).toBeTruthy()
+})
+
+// allureid: 6926ffda-c803-4697-8fa9-8c25998b3db6
+it('F22 · поиск ждёт комментарии при отсутствии совпадений', async () => {
+  // Given
+  const loading = pending()
+  commentsNetwork(() => loading.response)
+  open()
+  await screen.findByRole('button', { name: aName })
+
+  // When
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'редкиймаркер' } })
+
+  // Then
+  expect(screen.queryByText(/Ничего не найдено/)).toBeNull()
+  expect(yandexTable().querySelector('tbody .economics-skeleton')).toBeTruthy()
+  await loading.finish(commentsJson({ ...a, text: 'редкиймаркер' }))
+  expect(sortedProducts()).toEqual([aName])
+})
+
+// allureid: d957761e-7dc5-4c24-b973-6fd8a3c2938a
+it('F23 · поздний результат записи изолирован от следующей сессии', async () => {
+  // Given
+  const saving = pending()
+  commentsNetwork(options => options?.method === 'PUT' ? saving.response : undefined)
+  const session = open()
+  await screen.findByDisplayValue('План')
+  editComment('Первый пользователь')
+
+  // When
+  session.switchUser(2)
+  expect(await screen.findByDisplayValue('План')).toHaveProperty('disabled', false)
+  await saving.finish(Response.json({ ...a, text: 'Первый пользователь' }))
+
+  // Then
+  expect(editor()).toHaveProperty('value', 'План')
+  expect(screen.queryByText('Комментарий сохранён')).toBeNull()
 })
