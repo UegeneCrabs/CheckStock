@@ -57,7 +57,7 @@ React-оболочка на TypeScript и Vite находится в `frontend/`
 | Скорость таблиц, графиков и отчётов WB и Яндекс Маркета | `app/yandex/economics.py`, `app/web/routers/unit_economics.py`, [область оптимизаций](economics-performance.md) |
 | Реклама и продаваемые остатки Яндекс Маркета | `app/yandex/advertising_metrics.py`, `app/economics/yandex/advertising_report.py`, [юнит-экономика ЯМ](unit-economics-yandex.md) |
 | Юнит-экономика и цены | `app/economics/`, `app/yandex/economics*.py`, `app/web/routers/unit_economics.py` |
-| Общие комментарии к товарам в юнит-экономике | `app/web/routers/product_comments.py`, `app/infrastructure/product_comments_repository.py`, `static/economics/shared/product-comments.js`, [хранение и перенос](unit-economics-comments.md) |
+| Общие комментарии к товарам в юнит-экономике | `app/web/routers/product_comments.py`, `app/infrastructure/product_comments_repository.py`, `static/economics/shared/product-comments.js`, `frontend/src/BackgroundProcesses.tsx`, `frontend/src/yandex-economics/useProductComments.ts`, [хранение, React и перенос](unit-economics-comments.md) |
 | Дневные снимки экономики WB/Ozon/ЯМ | `app/repositories/daily_economics.py`, `app/infrastructure/{daily_economics_orm,ozon_calendar_repository}.py`, [хранение и потребители](daily-economics-calendar.md) |
 | Эфемериды и недельные комментарии WB | `app/analytics/ephemerides.py`, `app/repositories/ephemerides.py`, `app/jobs/wb_transit.py`, [контракт](ephemerides.md) |
 | Отчёт WB «Рейтинг товаров» | `app/economics/wb/rating_report.py`, `app/web/routers/rating_report.py`, `app/application/wb_product_rating.py`, [полнота данных](f05-economics-completeness.md) |
