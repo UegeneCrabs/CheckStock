@@ -58,7 +58,6 @@ export type Sort = { id: string; direction: number } | null
 export function columnValue(row: Product, id: string) {
   const [key, index] = id.split(':')
   if (key === 'product') return [row.title, row.article, row.store, row.barcode].join(' · ')
-  if (key === 'comments') return ''
   if (key === 'newness') return row.isNew === null ? 'Не проверен' : row.isNew ? 'Новинка' : 'Обычный'
   const value = row.metrics[key]?.[Number(index)]
   return value === '—' ? '' : value ?? ''

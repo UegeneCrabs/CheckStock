@@ -2,8 +2,9 @@ import { checkRange, choosePeriod } from '../fixtures/period'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
-import { a, aName, b, bName, base, calculated, calculations, calculationPath, catalogPath, cell, contextPath, detail,
+import { a, aName, b, bName, base, calculated, calculations, calculationPath, catalogPath, cell, commentsPath, contextPath, detail,
   inboundName, network, open, openCard, page, pending, products, stock, stores, turnoverPath, turnovers } from '../fixtures/yandex-economics'
+import { useSession } from '../../src/auth/session'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import type { Calculation } from '../../src/yandex-economics/api'
@@ -11,6 +12,8 @@ import type { Calculation } from '../../src/yandex-economics/api'
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  useSession.getState().cancelCheck()
+  useSession.setState({ session: { status: 'checking' } })
 })
 
 const address = () => screen.getByLabelText('Текущий адрес').textContent
@@ -46,7 +49,7 @@ it('показывает отсортированные строки и итог
   expect(cell('Итого · 2', 'ТО, ₽')).toBe('480,00 ₽')
   expect(yandexTable().querySelector('tbody [data-value-column="actual:1"] .economics-skeleton')).toBeTruthy()
   expect(requests.mock.calls.map(([path]) => new URL(path, 'https://ui.test').pathname).sort())
-    .toEqual([...responses.keys()].sort())
+    .toEqual([...responses.keys(), commentsPath].sort())
 
   // When
   await catalog.finish(Response.json({ products }))
@@ -69,7 +72,7 @@ it('дожидается ТО и сохраняет его вместо знач
 
   // When
   open()
-  await waitFor(() => expect(requests).toHaveBeenCalledTimes(5))
+  await waitFor(() => expect(requests).toHaveBeenCalledTimes(6))
 
   // Then
   expect(table().queryByRole('button', { name: aName })).toBeNull()
@@ -141,7 +144,7 @@ it('при сбое первого ТО показывает баннер и п�
 
   // When
   open(page + '?period_days=14')
-  await waitFor(() => expect(requests).toHaveBeenCalledTimes(5))
+  await waitFor(() => expect(requests).toHaveBeenCalledTimes(6))
   await first.finish(apiFailure(500))
 
   // Then
@@ -294,7 +297,7 @@ it('ждёт расчёт для выбранного сегмента', async (
   fireEvent.click(screen.getByRole('button',{name:'Все',exact:true}))
   expect(productTitles()).toEqual([aName,bName])
   expect(cell('Итого · 2','ТО, ₽')).toBe('140,00 ₽')
-  expect(requests).toHaveBeenCalledTimes(5)
+  expect(requests).toHaveBeenCalledTimes(6)
 })
 
 // allureid: faafb3f3-5f77-4780-823a-8d3bdba04bdd
@@ -342,7 +345,7 @@ it('после смены периода отбрасывает поздние �
 
   // When
   choosePeriod('14')
-  await waitFor(() => expect(requests).toHaveBeenCalledTimes(7))
+  await waitFor(() => expect(requests).toHaveBeenCalledTimes(8))
 
   // Then
   expect(yandexTable().querySelector('tbody td .economics-skeleton')).toBeTruthy()
@@ -420,7 +423,7 @@ it('одной кнопкой повторяет каталог и склад п
   expect(turnoverValues()).toEqual(['90,00 ₽'])
   expect(yandexTable().querySelector('tbody [data-value-column="actual:1"]')?.textContent).toBe('15,00 ₽')
   expect(cell(aName,'Всего')).toBe('4')
-  expect(requests.mock.calls.slice(5).map(([path]) => path)).toEqual([catalogPath,base + '/stock'])
+  expect(requests.mock.calls.slice(6).map(([path]) => path)).toEqual([catalogPath,base + '/stock'])
   expect(screen.queryByRole('alert')).toBeNull()
 })
 
@@ -1080,4 +1083,319 @@ it.each([
   ['17.12.2026', '17.12.2026', ''],
 ])('проверяет диапазон %s — %s перед отправкой', async (from, to, error) => {
   await checkRange(delayedPeriod(), from, to, error)
+})
+
+
+const savedComment = { ...a, text: 'План' }
+const commentsJson = (...comments: typeof savedComment[]) => Response.json({ comments })
+
+function commentsNetwork(override?: (options?: RequestInit) => Response | Promise<Response> | undefined) {
+  return network((url, options) => url.pathname === commentsPath
+    ? override?.(options) ?? commentsJson(savedComment, { ...b, text: 'Мята' })
+    : undefined)
+}
+
+const editor = (name = aName) => within(screen.getByRole('row', { name: new RegExp(name) })).getByRole('textbox')
+const sortedProducts = () => [...yandexTable().querySelectorAll('tbody .ue1c-product-name')].map(button => button.textContent)
+const commentButton = (action: string) => screen.getByRole<HTMLButtonElement>('button', { name: action + ' · Комментарии' })
+const commentCalls = (calls: ReturnType<typeof network>) => calls.mock.calls.filter(([path]) => path === commentsPath)
+
+function editComment(text: string) {
+  fireEvent.change(editor(), { target: { value: text } })
+  fireEvent.blur(editor())
+}
+
+function commentMenu() {
+  vi.stubGlobal('OzonTableLayout', { anchorFilter: vi.fn() })
+  const button = commentButton('Фильтр')
+  const popover = document.getElementById(button.getAttribute('popovertarget')!)!
+  let visible = true
+  const matches = popover.matches.bind(popover)
+  popover.matches = selector => selector === ':popover-open' ? visible : matches(selector)
+  popover.hidePopover = () => {
+    visible = false
+    fireEvent(popover, new Event('toggle'))
+  }
+  fireEvent.click(button)
+  fireEvent(popover, new Event('toggle'))
+  return within(popover)
+}
+
+function filterComment(text: string) {
+  const menu = commentMenu()
+  fireEvent.click(menu.getByText('Сбросить'))
+  fireEvent.click(menu.getByLabelText(text))
+  fireEvent.click(menu.getByText('OK'))
+}
+
+// allureid: cceaeec3-a195-40e7-8e19-b0f193652304
+it('F01 · таблица появляется до GET комментариев и ждёт его для редактирования', async () => {
+  // Given
+  const loading = pending()
+  const calls = commentsNetwork(() => loading.response)
+
+  // When
+  open()
+  await screen.findByText(aName)
+
+  // Then
+  expect(commentCalls(calls)).toHaveLength(1)
+  expect(commentButton('Сортировка').disabled).toBe(true)
+  expect(commentButton('Фильтр').disabled).toBe(true)
+  expect(screen.queryByRole('textbox', { name: /комментарий/i })).toBeNull()
+  await loading.finish(commentsJson(savedComment, { ...b, text: 'Юг' }))
+  expect(editor()).toHaveProperty('value', 'План')
+  expect(editor(bName)).toHaveProperty('value', 'Юг')
+  expect(commentButton('Фильтр').disabled).toBe(false)
+})
+
+// allureid: 2131adf9-118d-4688-9380-95eeb9aa39f9
+it('F02 · ошибка комментариев оставляет таблицу и повторяет только GET комментариев', async () => {
+  // Given
+  let attempts = 0
+  const calls = commentsNetwork(() => ++attempts === 1 ? apiFailure(500) : commentsJson(savedComment))
+  open()
+  await screen.findByText(aName)
+  const retry = await screen.findByRole('button', { name: 'Повторить' })
+  const before = calls.mock.calls.length
+
+  // When
+  fireEvent.click(retry)
+
+  // Then
+  await screen.findByDisplayValue('План')
+  expect(calls.mock.calls.slice(before).map(([path]) => path)).toEqual([commentsPath])
+  expect(commentButton('Фильтр').disabled).toBe(false)
+})
+
+// allureid: ac7aef31-daf0-4655-8fc1-7a6e4095211d
+it('F03 · период, пагинация и локальный поиск используют уже загруженные комментарии', async () => {
+  // Given
+  const rows = [withTurnover(a, 100), ...calculations.slice(1),
+    ...Array.from({ length: 22 }, (_, i) => ({ ...a, article: 'SKU-extra-' + i }))]
+  const calls = network(url => {
+    if (url.pathname === turnoverPath) return turnovers(rows, url.searchParams)
+    if (url.pathname === commentsPath) return commentsJson(savedComment)
+  })
+  const user = userEvent.setup()
+  open()
+  await screen.findByDisplayValue('План')
+
+  // When
+  await user.click(screen.getByRole('button', { name: 'Следующая страница' }))
+  expect(screen.queryByDisplayValue('План')).toBeNull()
+  await user.click(screen.getByRole('combobox', { name: 'Период экономики' }))
+  await user.click(screen.getByRole('option', { name: '14 дней' }))
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'План' } })
+
+  // Then
+  await waitFor(() => expect(editor()).toHaveProperty('value', 'План'))
+  expect(commentCalls(calls)).toHaveLength(1)
+  expect(sortedProducts()).toEqual([aName])
+})
+
+// allureid: eb5b94ba-f1a1-45bf-992b-b39812240e94
+it('F09 · очистка сохраняет пустую строку только после ответа PUT', async () => {
+  // Given
+  const waiting = pending()
+  const calls = commentsNetwork(options => options?.method === 'PUT' ? waiting.response : undefined)
+  open()
+  await screen.findByDisplayValue('План')
+
+  // When
+  editComment('')
+
+  // Then
+  expect(JSON.parse(String(commentCalls(calls)[1]?.[1]?.body))).toEqual({ ...a, text: '' })
+  filterComment('План')
+  expect(sortedProducts()).toEqual([aName])
+  await waiting.finish(Response.json({ ...a, text: '' }))
+  expect(sortedProducts()).toEqual([])
+  filterComment('(пусто)')
+  expect(sortedProducts()).toContain(aName)
+})
+
+// allureid: 449ae333-6235-4234-9789-a5f7f4d5d915
+it('F11 · завершение отменённого чтения не затирает новый комментарий', async () => {
+  // Given
+  const old = pending()
+  let reads = 0
+  const calls = commentsNetwork(options => options?.method === 'PUT'
+    ? Response.json(JSON.parse(String(options.body)))
+    : ++reads === 1 ? old.response : commentsJson(savedComment))
+  open()
+  await waitFor(() => expect(commentCalls(calls)).toHaveLength(1))
+  const previous = commentCalls(calls)[0][1]?.signal
+  fireEvent.click(screen.getByRole('button', { name: 'Другой раздел' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Назад' }))
+  await screen.findByDisplayValue('План')
+
+  // When
+  editComment('Новый план')
+  await waitFor(() => expect(editor()).toHaveProperty('disabled', false))
+  await old.finish(commentsJson(savedComment))
+
+  // Then
+  expect(previous?.aborted).toBe(true)
+  expect(editor()).toHaveProperty('value', 'Новый план')
+  filterComment('Новый план')
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Новый план' } })
+  expect(sortedProducts()).toEqual([aName])
+  expect(commentCalls(calls).filter(([, options]) => options?.method === 'PUT')).toHaveLength(1)
+})
+
+// allureid: e432dd90-37e9-485f-b5cd-eaf24b8f8ba1
+it('F12 · ошибка PUT сохраняет черновик, повтор отправляет тот же текст', async () => {
+  // Given
+  const writes: unknown[] = []
+  commentsNetwork(options => {
+    if (options?.method !== 'PUT') return
+    const record = JSON.parse(String(options.body))
+    writes.push(record)
+    return writes.length === 1 ? apiFailure(500) : Response.json(record)
+  })
+  open()
+  await screen.findByDisplayValue('План')
+
+  // When
+  editComment('Новый план')
+  const retry = await screen.findByRole('button', { name: 'Повторить' })
+
+  // Then
+  expect(editor()).toHaveProperty('value', 'Новый план')
+  filterComment('План')
+  fireEvent.blur(editor())
+  expect(writes).toEqual([{ ...a, text: 'Новый план' }])
+  fireEvent.click(retry)
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  filterComment('Новый план')
+  expect(sortedProducts()).toEqual([aName])
+  expect(writes).toEqual([{ ...a, text: 'Новый план' }, { ...a, text: 'Новый план' }])
+})
+
+// allureid: 47da4b06-79f1-419d-95e0-b50a65ed2682
+it('F13 · повторный выход из поля во время записи не дублирует PUT', async () => {
+  // Given
+  const saving = pending()
+  const calls = commentsNetwork(options => options?.method === 'PUT' ? saving.response : undefined)
+  open()
+  await screen.findByDisplayValue('План')
+
+  // When
+  editComment('Новый план')
+  fireEvent.blur(editor())
+  expect(editor()).toHaveProperty('disabled', true)
+  await saving.finish(Response.json({ ...a, text: 'Новый план' }))
+  fireEvent.blur(editor())
+
+  // Then
+  expect(editor()).toHaveProperty('value', 'Новый план')
+  expect(commentCalls(calls).filter(([, options]) => options?.method === 'PUT')).toHaveLength(1)
+})
+
+// allureid: e54c7846-30c1-412b-970f-78c84c673c1b
+it('F14 · ответ 401 при PUT запускает штатную проверку сессии', async () => {
+  // Given
+  useSession.setState({ session: { status: 'authenticated', profile: {
+    id: 2, full_name: 'Сотрудник', first_store_slug: 's',
+  } } })
+  const calls = network((url, options) => {
+    if (url.pathname === '/api/auth/session') return Response.json({ detail: 'auth_required' }, { status: 401 })
+    if (url.pathname === commentsPath) {
+      return options?.method === 'PUT'
+        ? Response.json({ ok: false, error: 'Требуется вход в систему' }, { status: 401 })
+        : commentsJson(savedComment)
+    }
+  })
+  open()
+  await screen.findByDisplayValue('План')
+
+  // When
+  editComment('Новый план')
+
+  // Then
+  await waitFor(() => expect(useSession.getState().session.status).toBe('anonymous'))
+  expect(calls.mock.calls.filter(([path]) => path === '/api/auth/session')).toHaveLength(1)
+  expect(commentCalls(calls).filter(([, options]) => options?.method === 'PUT')).toHaveLength(1)
+  expect(commentMenu().getByLabelText('План')).toBeTruthy()
+})
+
+// allureid: 9b5496bc-fb3f-42cf-90d1-cc514ba58937
+it('F15 · фильтр отличает сохранённые значения и объединяет пустые', async () => {
+  // Given
+  const extra = { ...a, article: 'SKU-EXTRA' }
+  const calls = network(url => {
+    if (url.pathname === turnoverPath) return turnovers([...calculations, extra], url.searchParams)
+    if (url.pathname === catalogPath) return Response.json({ products: [...products, { ...extra, name: 'Ещё товар' }] })
+    if (url.pathname === commentsPath) return commentsJson({ ...a, text: 'Альфа' }, { ...b, text: '' },
+      { ...extra, text: 'Бета' })
+  })
+  open()
+  await screen.findByDisplayValue('Альфа')
+
+  // When
+  const menu = commentMenu()
+  for (const label of ['Альфа', 'Бета', '(пусто)']) expect(menu.getByLabelText(label)).toBeTruthy()
+  fireEvent.click(menu.getByText('Отмена'))
+  filterComment('Альфа')
+  expect(sortedProducts()).toEqual([aName])
+  filterComment('(пусто)')
+
+  // Then
+  expect(sortedProducts()).toEqual(expect.arrayContaining([bName, inboundName]))
+  expect(sortedProducts()).toHaveLength(2)
+  expect(commentCalls(calls)).toHaveLength(1)
+})
+
+// allureid: 1d31cb1d-a923-4347-854a-fd6349f0ac53
+it('F16 · сортировка обновляется после ответа PUT', async () => {
+  // Given
+  const waiting = pending()
+  const calls = commentsNetwork(options => options?.method === 'PUT' ? waiting.response
+    : commentsJson({ ...a, text: 'Альфа' }, { ...b, text: 'Мята' }))
+  open()
+  await screen.findByDisplayValue('Альфа')
+  const sort = commentButton('Сортировка')
+  fireEvent.click(sort)
+  if (sort.closest('th')?.getAttribute('aria-sort') === 'descending') fireEvent.click(sort)
+  const order = () => sortedProducts().filter(name => name === aName || name === bName)
+  const before = calls.mock.calls.length
+
+  // When
+  expect(order()).toEqual([aName, bName])
+  fireEvent.change(editor(), { target: { value: 'Янтарь' } })
+  expect(order()).toEqual([aName, bName])
+  fireEvent.blur(editor())
+  expect(order()).toEqual([aName, bName])
+  await waiting.finish(Response.json({ ...a, text: 'Янтарь' }))
+
+  // Then
+  expect(order()).toEqual([bName, aName])
+  expect(calls.mock.calls.slice(before).map(([path, options]) => [path, options?.method])).toEqual([[commentsPath, 'PUT']])
+})
+
+// allureid: 50384d04-9e04-4f6f-9cf7-b7cccd29f787
+it('F17 · поиск находит подтверждённый текст и не обращается к серверу', async () => {
+  // Given
+  const waiting = pending()
+  const calls = commentsNetwork(options => options?.method === 'PUT' ? waiting.response
+    : commentsJson({ ...a, text: 'редкиймаркер' }))
+  open()
+  await screen.findByDisplayValue('редкиймаркер')
+  await screen.findByRole('button', { name: aName })
+  const before = calls.mock.calls.length
+  const search = screen.getByRole('searchbox')
+
+  // When
+  fireEvent.change(search, { target: { value: 'редкиймаркер' } })
+  expect(sortedProducts()).toEqual([aName])
+  editComment('новыймаркер')
+  expect(sortedProducts()).toEqual([aName])
+  await waiting.finish(Response.json({ ...a, text: 'новыймаркер' }))
+
+  // Then
+  expect(sortedProducts()).toEqual([])
+  fireEvent.change(search, { target: { value: 'новыймаркер' } })
+  expect(sortedProducts()).toEqual([aName])
+  expect(calls.mock.calls.slice(before).map(([path, options]) => [path, options?.method])).toEqual([[commentsPath, 'PUT']])
 })

@@ -8,6 +8,7 @@ import { requestPath } from './request-path'
 
 export const page = '/sales/unit-economics-1c/yandex-market'
 export const base = '/static/checkstock-ui/api/v2' + page
+export const commentsPath = '/static/checkstock-ui/api/unit-economics-1c/product-comments/YANDEX%20MARKET'
 export const contextPath = '/static/checkstock-ui/api/ui/context'
 export const calculationPath = base + '/calculations'
 export const catalogPath = '/static/checkstock-ui/api/v2/marketplaces/yandex-market/products'
@@ -77,6 +78,7 @@ export function network(override?: (url: URL, options?: RequestInit) => Response
     const url = new URL(path, 'https://ui.example.test')
     const response = override?.(url, options)
     if (response) return response
+    if (url.pathname === commentsPath && (!options?.method || options.method === 'GET')) return Response.json({ comments: [] })
     if (url.pathname === catalogPath) return Response.json({ ok: true, products })
     if (url.pathname === turnoverPath) return turnovers(calculations, url.searchParams)
     if (url.pathname === base + '/stock') return Response.json({ ok: true, stock })

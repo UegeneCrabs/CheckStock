@@ -8,6 +8,7 @@ const api = legacy + '/static/checkstock-ui/api/v2' + path
 const marketplaceApi = legacy + '/static/checkstock-ui/api/v2/marketplaces/yandex-market'
 const catalogApi = marketplaceApi + '/products'
 const turnoverApi = marketplaceApi + '/turnover'
+const yandexComments = legacy + '/static/checkstock-ui/api/unit-economics-1c/product-comments/YANDEX%20MARKET'
 const contextPath = legacy + '/static/checkstock-ui/api/ui/context'
 const mobile = { width: 390, height: 844 }
 const title = 'Светильник настольный с регулируемой яркостью и сенсорным управлением'
@@ -41,6 +42,7 @@ async function mockTable(page: Page, offset = 0) {
   rows.splice(offset, 0, products[0], products[1])
   await page.route('**/lamp.svg', route => route.fulfill({ contentType: 'image/svg+xml',
     body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 70 90"><path fill="#4476af" d="M12 38L26 10H44L58 38H38V72H52V78H18V72H32V38Z"/></svg>' }))
+  await page.route(yandexComments, route => route.fulfill({ json: { comments: [] } }))
   await page.route(contextPath, route => route.fulfill({ json: { ok: true,
     stores: ['north', 'south'].map(slug => ({ slug, name: slug, marketplaces: ['YANDEX MARKET'] })) } }))
   await page.route(catalogApi, route => route.fulfill({ json: { ok: true, products: [
@@ -1266,7 +1268,7 @@ test('ЯМ оставляет один вложенный ROI и восстан�
 })
 
 // allureid: 1b4929f2-32dd-4eaf-8ad0-b6d1e2cdd65d
-test('ЯМ пропускает отключённый комментарий при Tab и не записывает его', async ({page}) => {
+test('ЯМ переводит фокус в загруженный комментарий по Tab без записи', async ({page}) => {
   // Given
   const writes: string[] = []
   page.on('request',req => { if (req.method() !== 'GET') writes.push(req.url()) })
@@ -1275,9 +1277,9 @@ test('ЯМ пропускает отключённый комментарий п
   // When
   await page.locator('tbody tr').first().getByLabel(/Скопировать баркод/).press('Tab')
   // Then
-  await expect(field).toBeDisabled()
-  await expect(field).toHaveAccessibleName('Комментарий: SKU-01')
-  await expect(page.locator('tbody tr').nth(1).locator('.ue1c-product-name')).toBeFocused()
+  await expect(field).toBeEnabled()
+  await expect(field).toHaveAccessibleName('Комментарий к товару ' + title)
+  await expect(field).toBeFocused()
   expect(writes).toEqual([])
 })
 
@@ -3011,4 +3013,193 @@ test('Ozon сохраняет 30 дней в таблице и карточке 
   expect(Object.fromEntries(new URLSearchParams(addressed.at(-1)))).toEqual({
     period_days: '30', stock: 'all', store: 'north', article: 'SKU-01',
   })
+})
+
+
+async function openYandexComments(page: Page) {
+  await mockTable(page)
+  const requests: { method: string; body?: { store_slug: string; article: string; text: string } }[] = []
+  let release!: () => void
+  const saving = new Promise<void>(resolve => { release = resolve })
+  await page.route(yandexComments, async route => {
+    const request = route.request()
+    const method = request.method()
+    const body = method === 'PUT' ? request.postDataJSON() : undefined
+    requests.push({ method, body })
+    if (method === 'PUT') {
+      await saving
+      return route.fulfill({ json: body })
+    }
+    return route.fulfill({ json: { comments: [
+      { store_slug: 'north', article: 'SKU-01', text: 'План' },
+      { store_slug: 'south', article: 'SKU-01', text: 'Юг' },
+    ] } })
+  })
+  await page.goto(path)
+  const field = page.getByRole('textbox', { name: 'Комментарий к товару ' + title })
+  await expect(field).toHaveValue('План')
+  return { field, requests, release }
+}
+
+const commentPayload = (text: string) => ({ method: 'PUT', body: { store_slug: 'north', article: 'SKU-01', text } })
+
+// allureid: 0d15f789-ea0b-4be7-a9cc-81608196ec2c
+test('F04 · наведение, фокус и набор комментария не отправляют запрос', async ({page}) => {
+  // Given
+  const { field, requests } = await openYandexComments(page)
+
+  // When
+  await field.hover()
+  await field.focus()
+  await field.fill('Черновик')
+
+  // Then
+  await expect(field).toBeFocused()
+  await expect(field).toHaveValue('Черновик')
+  expect(requests.map(request => request.method)).toEqual(['GET'])
+})
+
+// allureid: 89e2ceae-0ecd-403e-a316-a285d9dc56a3
+test('F05 · клик вне поля нормализует черновик и сохраняет его один раз', async ({page}) => {
+  // Given
+  const { field, requests, release } = await openYandexComments(page)
+
+  // When
+  await field.fill('  План  закупки   ')
+  expect(requests).toHaveLength(1)
+  await page.getByRole('searchbox').click()
+
+  // Then
+  await expect.poll(() => requests.slice(1)).toEqual([commentPayload('План  закупки')])
+  await expect(page.getByLabel('Сохраняем комментарий')).toBeVisible()
+  await expect(page.getByText('Комментарий сохранён', { exact: true })).toHaveCount(0)
+  release()
+  await expect(field).toHaveValue('План  закупки')
+  await expect(field).toBeEnabled()
+  await expect(page.getByText('Комментарий сохранён', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('Сохраняем комментарий')).toHaveCount(0)
+})
+
+// allureid: ea317c74-121b-4d37-9c2b-a7cd08e7c2b1
+test('F06 · Enter снимает фокус и сохраняет комментарий один раз', async ({page}) => {
+  // Given
+  const { field, requests, release } = await openYandexComments(page)
+  await field.fill('Новый план')
+  expect(requests).toHaveLength(1)
+
+  // When
+  await field.press('Enter')
+  await page.getByRole('searchbox').click()
+
+  // Then
+  await expect(field).not.toBeFocused()
+  await expect.poll(() => requests.slice(1)).toEqual([commentPayload('Новый план')])
+  await expect(page.getByLabel('Сохраняем комментарий')).toBeVisible()
+  release()
+  await expect(field).toBeEnabled()
+  await expect(field).toHaveValue('Новый план')
+  expect(requests.slice(1)).toEqual([commentPayload('Новый план')])
+})
+
+// allureid: f5a2976e-81ac-49b7-b8a5-c7bf1351618b
+test('F07 · Shift+Enter добавляет строку, Tab сохраняет комментарий', async ({page}) => {
+  // Given
+  const { field, requests, release } = await openYandexComments(page)
+  await field.focus()
+  await field.press('End')
+
+  // When
+  await field.press('Shift+Enter')
+  await field.press('End')
+  await page.keyboard.insertText('Вторая строка')
+  await expect(field).toBeFocused()
+  await expect(field).toHaveValue('План\nВторая строка')
+  expect(requests).toHaveLength(1)
+  await field.press('Tab')
+
+  // Then
+  await expect.poll(() => requests.slice(1)).toEqual([commentPayload('План\nВторая строка')])
+  release()
+  await expect(field).toBeEnabled()
+})
+
+// allureid: 6d8c945e-481e-40ac-91ef-2d43b90d240a
+test('F08 · редактор и PUT соблюдают лимит в 480 символов', async ({page}) => {
+  // Given
+  const { field, requests, release } = await openYandexComments(page)
+
+  // When
+  await field.fill('a'.repeat(481))
+  await expect(field).toHaveValue('a'.repeat(480))
+  expect(requests).toHaveLength(1)
+  await field.press('Tab')
+
+  // Then
+  await expect.poll(() => requests.slice(1)).toEqual([commentPayload('a'.repeat(480))])
+  release()
+  await expect(field).toBeEnabled()
+})
+
+
+// allureid: 39648200-65d3-4a54-bb72-969bfe8559b4
+test('F18а · клик без изменений не отправляет запрос', async ({page}) => {
+  // Given
+  const { field, requests } = await openYandexComments(page)
+  await field.focus()
+
+  // When
+  await page.getByRole('searchbox').click()
+
+  // Then
+  await expect(field).not.toBeFocused()
+  await expect(field).toHaveValue('План')
+  expect(requests.map(request => request.method)).toEqual(['GET'])
+})
+
+
+// allureid: 0c348a55-7869-4d69-b4dc-8321ee2f4d93
+test('F18б · Enter без изменений не отправляет запрос', async ({page}) => {
+  // Given
+  const { field, requests } = await openYandexComments(page)
+  await field.focus()
+
+  // When
+  await field.press('Enter')
+
+  // Then
+  await expect(field).not.toBeFocused()
+  await expect(field).toHaveValue('План')
+  expect(requests.map(request => request.method)).toEqual(['GET'])
+})
+
+
+// allureid: 2a9e66c1-b6e2-430a-872f-ea6835e8b57e
+test('F19а · клик после пробела по краю не отправляет запрос', async ({page}) => {
+  // Given
+  const { field, requests } = await openYandexComments(page)
+  await field.fill(' План ')
+
+  // When
+  await page.getByRole('searchbox').click()
+
+  // Then
+  await expect(field).not.toBeFocused()
+  await expect(field).toHaveValue('План')
+  expect(requests.map(request => request.method)).toEqual(['GET'])
+})
+
+
+// allureid: 2d0b6555-3eba-4a84-9e10-67ebfe4484c5
+test('F19б · Enter после пробела по краю не отправляет запрос', async ({page}) => {
+  // Given
+  const { field, requests } = await openYandexComments(page)
+  await field.fill(' План ')
+
+  // When
+  await field.press('Enter')
+
+  // Then
+  await expect(field).not.toBeFocused()
+  await expect(field).toHaveValue('План')
+  expect(requests.map(request => request.method)).toEqual(['GET'])
 })

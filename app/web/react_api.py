@@ -73,7 +73,7 @@ def account_method(path: str, *, proxied: bool) -> HTTPMethod | None:
 
 
 def allows_data_route(path: str, method: str) -> bool:
-    if path == UI_ECONOMICS.comments_path:
+    if path in (UI_ECONOMICS.comments_path, UI_ECONOMICS.yandex_comments_path):
         return method in (HTTPMethod.GET, HTTPMethod.PUT)
     if _under(path, UI_ECONOMICS.ozon_path):
         return _ozon_report(path, method)

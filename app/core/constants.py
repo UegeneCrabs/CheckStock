@@ -2765,6 +2765,7 @@ class UiEconomicsConstants:
     ozon_path: str = "/api/unit-economics-1c/ozon"
     context_path: str = "/api/ui/context"
     comments_path: str = "/api/unit-economics-1c/product-comments/OZON"
+    yandex_comments_path: str = f"/api/unit-economics-1c/product-comments/{Marketplace.YANDEX_MARKET}"
     legacy_view_param: str = "ui"
     legacy_view_value: str = "legacy"
     ozon_read_suffixes: frozenset[str] = frozenset(

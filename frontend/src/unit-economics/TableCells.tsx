@@ -46,9 +46,15 @@ function CommentField({state, article}: {state?: CommentState; article: string})
   return <>
     <textarea className="ue1c-comment-input" maxLength={480} disabled={!state?.onChange || state.pending}
       aria-label={state?.label ?? 'Комментарий: ' + article} placeholder="Добавить комментарий…"
-      value={state?.value ?? ''} onChange={event => state?.onChange?.(event.target.value)} onBlur={state?.onBlur} />
+      value={state?.value ?? ''} onChange={event => state?.onChange?.(event.target.value)} onBlur={state?.onBlur}
+      onKeyDown={state?.blurOnEnter ? event => {
+        if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
+        event.preventDefault()
+        event.currentTarget.blur()
+      } : undefined} />
     {state?.pending && <Shimmer label="Сохраняем комментарий" />}
-    {state?.error && <Failure error={state.error} retry={state.onBlur} />}
+    {state?.error && <Failure error={state.error} retry={state.onRetry ?? state.onBlur} />}
+    {state?.saved && <small role="status">Комментарий сохранён</small>}
   </>
 }
 
