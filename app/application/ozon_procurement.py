@@ -14,7 +14,7 @@ from app.core.constants import (
     ProcurementIssue,
 )
 from app.core.constants import ProcurementColumn as Column
-from app.core.stores import STORES
+from app.core.stores import STORES, StoreSlug
 from app.dto.ozon_procurement import (
     ProcurementDates,
     ProcurementError,
@@ -136,6 +136,7 @@ def _candidate(day: date, item: ProcurementItem) -> ProcurementRow:
         roi=_number(snapshot.roi) if snapshot and confirmed else None,
         margin_percent=_number(snapshot.margin_percent) if snapshot and confirmed else None,
         coinvest=_number(discount_percent(item.seller, item.storefront), OZON_PROCUREMENT.spp_quantum),
+        drr=_number(item.drr, OZON_PROCUREMENT.drr_quantum),
     )
 
 
@@ -312,13 +313,9 @@ def validate_transition(table: ProcurementTable) -> None:
         for offset, (prior, current) in enumerate(zip(before, after, strict=True)):
             if prior and prior != current and not upgrades[offset]:
                 raise ProcurementError(ProcurementIssue.PROVENANCE)
-        allowed = (False, False, False, False, *upgrades, False, False, False, False, any(upgrades[:2]))
-        if any(
-            known is not None and known != updated and not can_change
-            for known, updated, can_change in zip(old, new, allowed, strict=True)
-        ):
+        if _supplement(old, before, new, after, table.day).row != new:
             raise ProcurementError(ProcurementIssue.CONTENT)
-        if (any(upgrades[:2]) or old.coinvest != new.coinvest) and new.coinvest != _discount(new):
+        if old.coinvest != new.coinvest and new.coinvest != _discount(new):
             raise ProcurementError(ProcurementIssue.CONTENT)
 
 
@@ -383,6 +380,8 @@ def _merge(
         result = _DatedRow(new, after)
     row = result.row
     issues = [*_price_issues(item, row), *_economics_issues(item, row, conflict)]
+    if row.drr is None and item.drr_issue is not None:
+        issues.append(_Issue(store=item.product.store_slug, reason=item.drr_issue, fields=(Column.DRR,)))
     for column, stamp, detail in zip(
         (Column.SELLER, Column.STOREFRONT, Column.CARD),
         result.dates,
@@ -429,6 +428,8 @@ def _unavailable(
     reason: ProcurementIssue,
     dates: ProcurementDates,
     day: date,
+    *,
+    has_drr_column: bool = True,
 ) -> None:
     carried = tuple(
         col
@@ -441,6 +442,7 @@ def _unavailable(
         *_missing_prices(row),
         *((Column.BUYOUT,) if row.buyout is None else ()),
         *_missing_metrics(row),
+        *((Column.DRR,) if has_drr_column and row.drr is None else ()),
     )
     if fields:
         summary.add_product((_Issue(store=_STORES[row.account], reason=reason, fields=fields),))
@@ -550,13 +552,14 @@ class ProcurementService:
                     return _published(version)
                 partial = True
             stage = ProcurementIssue.SOURCE
+            stores = tuple(StoreSlug(slug) for slug in STORES)
             try:
-                items = await self.source.load(tuple(STORES), day)
+                items = await self.source.load(stores, day)
             except ProcurementError as exc:
                 if exc.code != ProcurementIssue.REVISION:
                     raise
                 reread = True
-                items = await self.source.load(tuple(STORES), day)
+                items = await self.source.load(stores, day)
             table = build_table(day, items, version)
             if reread:
                 table = replace(table, summary=f"{table.summary or day} rereads=1")
@@ -567,6 +570,7 @@ class ProcurementService:
             if (
                 version
                 and partial
+                and version.width == OZON_PROCUREMENT.width
                 and version.rows == table.rows
                 and version.status == table.status
                 and (not version.dates or version.dates == table.dates)
@@ -601,6 +605,7 @@ class ProcurementService:
                     ProcurementIssue.RECOVERED,
                     version.dates[index] if version.dates else ProcurementDates(),
                     day,
+                    has_drr_column=version.width == OZON_PROCUREMENT.width,
                 )
             return _published(version, summary.format(day, recovered=True))
         except Exception as exc:

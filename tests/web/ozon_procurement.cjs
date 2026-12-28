@@ -116,6 +116,111 @@ async function open(t, ...states) {
     return {page, row, filter, dialog, history, close, api, histories, poll};
 }
 
+// allureid: 6a42c085-52fa-40df-b5af-7039161ff8a9
+test('Ожидание недельной рекламы и оборота при переносе цен', async t => {
+    // Given
+    const summary = '2026-12-27 products=2 carried=2 restored=1; advertising_pending 2026-12-27 tris M count=1; ' +
+        'carried_price 2026-12-27 tris F count=1; carried_price 2026-12-27 tris G count=1; ' +
+        'missing_buyout 2026-12-27 tris H count=1; orders_incomplete 2026-12-27 tris M count=1 rereads=1; SECRET 98765';
+    const {api, page, row, history, poll, filter, close} = await open(t, state('partial', summary, {
+        last_success_at: '2026-12-27T02:06:00Z', last_started_at: '2026-12-28T02:00:00Z',
+        next_run_at: '2026-12-28T02:01:00Z',
+    }));
+    api.runs[supply] = [run('partial', '2026-12-28T02:00:00Z', summary)];
+    // When
+    const first = await row.innerText();
+    await poll();
+    await page.setViewportSize({width: 390, height: 844});
+    const attempts = await history(1, 0);
+    // Then
+    for (const text of [first, attempts]) {
+        assert.match(text, /27\.12\.2026.*2 товара.*ТРИС/is);
+        assert.match(text, /реклам[^.]*поля M/is);
+        assert.match(text, /оборот[^.]*поля M/is);
+        assert.match(text, /поля F.*поля G.*поля H/s);
+        assert.doesNotMatch(text, /SECRET|98765/);
+    }
+    await close();
+    assert.equal(await row.locator('[data-procurement-summary]').count(), 1);
+    assert.match(await row.locator('[data-sync-last-run]').innerText(), /27\.12\.2026.*05:06/);
+    assert.match(await row.locator('[data-sync-next-run]').innerText(), /28\.12\.2026.*05:01/);
+    await filter.selectOption('success');
+    assert.equal(await row.isVisible(), false);
+});
+
+// allureid: 1c1c6ef1-9ea4-4e75-873d-25a5e8fa134c
+test('Восстановление показывает строки с прочерками G и M без догадок о причине', async t => {
+    // Given
+    const summary = '2026-12-15 gaps=2; recovered_partial 2026-12-15 tris M count=1; ' +
+        'recovered_partial 2026-12-15 toyka G count=1';
+    const {api, row, history, close, filter, poll} = await open(t, state('partial', summary, {last_success_at: null}));
+    api.runs[supply] = [run('partial', stamp('00'), summary)];
+    // When
+    await poll();
+    const attempts = await history(1, 0);
+    await close();
+    // Then
+    for (const text of [await row.innerText(), attempts, await history(1, 0)]) {
+        assert.match(text, /Строк с прочерками 2.*неизвестны.*ТРИС.*поля M.*TOYKA.*поля G/is);
+        assert.doesNotMatch(text, /2 товара/);
+    }
+    await close();
+    assert.doesNotMatch(await row.locator('[data-sync-last-run]').innerText(), /\d\d:\d\d/);
+    await filter.selectOption('empty');
+    assert.equal(await row.isVisible(), false);
+});
+
+// allureid: d67fa551-3aa5-432a-82a1-48bf3c935835
+test('Недельное ожидание, ошибка и успех рядом с историей A–L', async t => {
+    // Given
+    const prior = '2026-12-27T02:06:00Z';
+    const completed = '2026-12-28T02:06:00Z';
+    const summary = '2026-12-27 products=1; orders_incomplete 2026-12-27 tris M count=1';
+    const neighbor = status => state(status, null, {name: prices});
+    const {api, row, history, poll, close, filter} = await open(t,
+        state('partial', summary, {last_success_at: prior}), neighbor('running'));
+    api.runs[supply] = [run('partial', '2026-12-28T02:00:00Z', summary), run('success', prior),
+        run('partial', '2026-12-27T02:00:00Z', price.replaceAll('2026-12-15', '2026-12-26'))];
+    api.runs[prices] = [run('running', '2026-12-28T02:00:00Z', null, prices)];
+    // When
+    assert.match(await row.innerText(), /Частично.*поля M/s);
+    assert.match(await history(3, 1), /поля M.*F, L/s);
+    await close();
+    const error = 'source_revision_changed 2026-12-27';
+    api.states = [state('error', error, {last_success_at: prior}), neighbor('error')];
+    api.runs[supply].unshift(run('error', '2026-12-28T02:01:00Z', error));
+    await poll();
+    assert.match(await row.innerText(), /Данные изменились/i);
+    assert.match(await row.locator('[data-sync-last-run]').innerText(), /27\.12\.2026.*05:06/);
+    assert.match(await history(4, 1), /Ошибка.*Частично.*поля M/s);
+    await close();
+    api.states = [state('success', null, {last_success_at: completed}), neighbor('success')];
+    api.runs[supply].unshift(run('success', completed));
+    api.runs[prices].unshift(run('success', completed, null, prices));
+    await poll();
+    // Then
+    await filter.selectOption('success');
+    assert.match(await row.locator('[data-sync-last-run]').innerText(), /28\.12\.2026.*05:06/);
+    assert.doesNotMatch(await history(2, 1, prices), /ТРИС|поля M/);
+    await close();
+    assert.match(await history(5, 2), /Успешно.*Ошибка.*поля M.*F, L/s);
+});
+
+// allureid: a95f69b2-4ace-4386-9261-46d1c626686b
+test('Недостающий выкуп для ДРР не затрагивает H', async t => {
+    // Given
+    const summary = '2026-12-27 products=1; missing_buyout 2026-12-27 tris M count=1';
+    const {api, row, history} = await open(t, state('partial', summary));
+    api.runs[supply] = [run('partial', '2026-12-28T02:00:00Z', summary)];
+    // When
+    const attempts = await history(1, 0);
+    // Then
+    for (const text of [await row.innerText(), attempts]) {
+        assert.match(text, /27\.12\.2026.*1 товар.*ТРИС.*выкуп.*ДРР.*поля M/is);
+        assert.doesNotMatch(text, /поля H/);
+    }
+});
+
 // allureid: 111c730d-022d-463a-8c18-3201ebd86c79
 test('Частичный итог с прошлым успехом и сроком повтора', async t => {
     // Given

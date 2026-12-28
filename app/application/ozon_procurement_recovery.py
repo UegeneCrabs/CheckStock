@@ -5,7 +5,7 @@ from typing import NamedTuple
 
 from app.application.ports import RecoverySource, RecoveryStore
 from app.core.constants import TIME, OzonCalendarField, ProcurementEvidenceSource, ProcurementPriceIssue
-from app.core.stores import STORES
+from app.core.stores import STORES, StoreSlug
 from app.dto.ozon_margin import OzonMarginInputs
 from app.dto.ozon_procurement import (
     ProcurementDates,
@@ -120,7 +120,7 @@ class RecoveryService:
         self.store = store
 
     async def preview(
-        self, day: date, stores: tuple[str, ...], rows: tuple[ProcurementEvidence, ...]
+        self, day: date, stores: tuple[StoreSlug, ...], rows: tuple[ProcurementEvidence, ...]
     ) -> RecoveryReport:
         request_hash = _request(day, stores, rows)
         stamp = await self.store.stamp()
@@ -175,7 +175,7 @@ class RecoveryService:
     async def apply(
         self,
         day: date,
-        stores: tuple[str, ...],
+        stores: tuple[StoreSlug, ...],
         rows: tuple[ProcurementEvidence, ...],
         *,
         version: str,

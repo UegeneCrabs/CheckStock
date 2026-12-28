@@ -1971,6 +1971,7 @@ class ProcurementColumn(StrEnum):
     ROI = "J"
     PERCENT = "K"
     DISCOUNT = "L"
+    DRR = "M"
 
 
 class ProcurementIssue(StrEnum):
@@ -2044,6 +2045,7 @@ class OzonProcurementConfig:
         "ROI",
         "Маржинальность",
         "ПроцентСоинвеста",
+        "ДРР",
     )
     accounts: tuple[tuple[str, str], ...] = (
         ("trusthome", "ByTrustHome"),
@@ -2055,12 +2057,17 @@ class OzonProcurementConfig:
         ("toyka", "TOYKA"),
     )
     buyout_quantum: Decimal = Decimal("0.01")
+    drr_quantum: Decimal = Decimal("0.01")
     spp_quantum: Decimal = Decimal("0.0001")
     max_id_digits: int = 15
 
     @property
     def width(self) -> int:
         return len(self.header)
+
+    @property
+    def legacy_width(self) -> int:
+        return self.width - 1
 
 
 OZON_PROCUREMENT: Final = OzonProcurementConfig()

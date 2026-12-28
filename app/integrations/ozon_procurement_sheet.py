@@ -14,7 +14,7 @@ from pydantic import UUID4, AwareDatetime, BaseModel, Field, TypeAdapter
 
 from app.application.ozon_procurement import price_dates, validate_transition
 from app.application.ports import ProcurementPublications
-from app.core.constants import GOOGLE_WEEK, OZON_PROCUREMENT, JobStatus, ProcurementIssue
+from app.core.constants import GOOGLE_WEEK, OZON_PROCUREMENT, JobStatus, ProcurementColumn, ProcurementIssue
 from app.dto.google_week import GridBounds, GridRange, SheetProperties, WeekError
 from app.dto.ozon_procurement import (
     ProcurementDates,
@@ -58,7 +58,7 @@ class _Properties(SheetProperties):
         return (
             self.hidden
             and self.sheetType == "GRID"
-            and self.gridProperties.columnCount == OZON_PROCUREMENT.width
+            and self.gridProperties.columnCount in (OZON_PROCUREMENT.legacy_width, OZON_PROCUREMENT.width)
             and re.fullmatch(
                 re.escape(OZON_PROCUREMENT.stage_title) + r"_[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}",
                 self.title,
@@ -86,6 +86,7 @@ class _Document(BaseModel):
 @dataclass(frozen=True, slots=True, kw_only=True)
 class _State:
     target: _Properties
+    width: int
     sheets: tuple[_Properties, ...]
     metadata: _Metadata | None
     marker: _Version | None
@@ -131,25 +132,31 @@ def _checksum(rows: tuple[_Row, ...]) -> str:
     ).hexdigest()
 
 
-def _product(values: list[object]) -> ProcurementRow:
-    if len(values) != OZON_PROCUREMENT.width or any(
-        value is None or isinstance(value, bool) for value in values
-    ):
-        raise ProcurementError(ProcurementIssue.CONTENT)
-    try:
-        return _ROW.validate_python(
-            tuple(
+class _SheetValues(BaseModel, frozen=True):
+    values: tuple[_Row, ...] = ()
+
+    def products(self, width: int) -> tuple[ProcurementRow, ...]:
+        products: list[ProcurementRow] = []
+        for line in self.values:
+            if len(line) != width:
+                raise ProcurementError(ProcurementIssue.CONTENT)
+            cells = tuple(
                 None
                 if value == OZON_PROCUREMENT.dash and i not in (0, 3)
                 else int(value)
                 if isinstance(value, float) and value.is_integer()
                 else value
-                for i, value in enumerate(values)
-            ),
-            strict=True,
-        )
-    except ValueError as exc:
-        raise ProcurementError(ProcurementIssue.CONTENT) from exc
+                for i, value in enumerate(line)
+            )
+            try:
+                products.append(_ROW.validate_python(cells, strict=True))
+            except ValueError as exc:
+                raise ProcurementError(ProcurementIssue.CONTENT) from exc
+        return tuple(products)
+
+    @property
+    def checksum(self) -> str:
+        return _checksum(self.values)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -157,29 +164,29 @@ class _Chunk:
     address: str
     rows: tuple[_Row, ...]
 
-    def check(self, values: list[list[object]]) -> None:
-        if len(values) != len(self.rows):
+    def check(self, actual: _SheetValues) -> None:
+        if len(actual.values) != len(self.rows):
             raise ProcurementError(ProcurementIssue.ROW_COUNT)
-        for expected, line in zip(self.rows, values, strict=True):
-            if tuple(line) != expected or any(isinstance(cell, bool) for cell in line):
-                raise ProcurementError(ProcurementIssue.CONTENT)
+        if actual.values != self.rows:
+            raise ProcurementError(ProcurementIssue.CONTENT)
 
 
-def _chunks(title: str, raw: tuple[_Row, ...]) -> Iterator[_Chunk]:
-    rows: tuple[_Row, ...] = (OZON_PROCUREMENT.header, *raw)
-    widest = f"'{title}'!A{len(rows)}:L{len(rows)}"
+def _chunks(title: str, raw: _SheetValues) -> Iterator[_Chunk]:
+    rows: tuple[_Row, ...] = (OZON_PROCUREMENT.header, *raw.values)
+    last = ProcurementColumn.DRR
+    widest = f"'{title}'!A{len(rows)}:{last}{len(rows)}"
     envelope = {"valueInputOption": "RAW", "data": [{"range": widest, "values": []}]}
-    available = GOOGLE_WEEK.max_payload_bytes - len(json.dumps(envelope).encode())
+    available = GOOGLE_WEEK.max_payload_bytes - len(json.dumps(envelope, separators=(",", ":")).encode())
     start = size = 0
     for index, row in enumerate(rows):
-        length = len(json.dumps(row, allow_nan=False).encode())
+        length = len(json.dumps(row, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode())
         if length > available:
             raise ProcurementError(ProcurementIssue.STAGING)
         if size + length > available:
-            yield _Chunk(address=f"'{title}'!A{start + 1}:L{index}", rows=rows[start:index])
+            yield _Chunk(address=f"'{title}'!A{start + 1}:{last}{index}", rows=rows[start:index])
             start, size = index, 0
-        size += length + len(", ")
-    yield _Chunk(address=f"'{title}'!A{start + 1}:L{len(rows)}", rows=rows[start:])
+        size += length + len(",")
+    yield _Chunk(address=f"'{title}'!A{start + 1}:{last}{len(rows)}", rows=rows[start:])
 
 
 class OzonProcurementSheet:
@@ -193,16 +200,16 @@ class OzonProcurementSheet:
         self.google = google
         self.destination = destination
 
-    async def _read(self, address: str, *, formulas: bool = False) -> list[list[object]]:
+    async def _read(self, address: str, *, formulas: bool = False) -> _SheetValues:
         response = await self.google.request(
             "GET",
             f"{self.destination.document_id}/values/{quote(address, safe='')}",
             params=[("valueRenderOption", "FORMULA" if formulas else "UNFORMATTED_VALUE")],
         )
-        values = response.json().get("values", [])
-        if not isinstance(values, list) or not all(isinstance(row, list) for row in values):
-            raise ValueError
-        return values
+        try:
+            return _SheetValues.model_validate_json(response.content, strict=True)
+        except ValueError as exc:
+            raise ProcurementError(ProcurementIssue.CONTENT) from exc
 
     async def _inspect(self) -> _State:
         doc_id = self.destination.document_id
@@ -237,14 +244,29 @@ class OzonProcurementSheet:
             ):
                 raise ValueError
             title = f"'{props.title}'"
-            header = await self._read(f"{title}!1:1", formulas=True)
+            header = (await self._read(f"{title}!1:1", formulas=True)).values
+            width = 0
             if header:
-                if tuple(header[0]) != OZON_PROCUREMENT.header:
+                width = len(header[0])
+                if (
+                    width not in (OZON_PROCUREMENT.legacy_width, OZON_PROCUREMENT.width)
+                    or tuple(header[0]) != OZON_PROCUREMENT.header[:width]
+                ):
                     raise ValueError
-            elif marker or await self._read(title, formulas=True):
+                if not isinstance(marker, _Publication):
+                    if marker and width != OZON_PROCUREMENT.legacy_width:
+                        raise ValueError
+                    if props.gridProperties.columnCount >= OZON_PROCUREMENT.width:
+                        column = ProcurementColumn.DRR
+                        address = f"{title}!{column}2:{column}"
+                        formulas = await self._read(address, formulas=True)
+                        if formulas.values or (await self._read(address)).values:
+                            raise ValueError
+            elif marker or (await self._read(title, formulas=True)).values:
                 raise ValueError
             return _State(
                 target=props,
+                width=width,
                 sheets=tuple(sheet.properties for sheet in document.sheets),
                 metadata=markers[0] if markers else None,
                 marker=marker,
@@ -252,16 +274,20 @@ class OzonProcurementSheet:
         except (WeekError, StopIteration, ValueError, AttributeError) as exc:
             raise ProcurementError(ProcurementIssue.DESTINATION) from exc
 
-    async def _confirmed_rows(self, marker: _Publication) -> tuple[ProcurementRow, ...]:
-        address = f"'{OZON_PROCUREMENT.sheet_title}'!A2:L"
-        values = await self._read(address)
-        if len(values) != marker.row_count:
+    async def _confirmed_rows(self, marker: _Publication, state: _State) -> tuple[ProcurementRow, ...]:
+        last = (
+            ProcurementColumn.DRR
+            if state.target.gridProperties.columnCount >= OZON_PROCUREMENT.width
+            else ProcurementColumn.DISCOUNT
+        )
+        address = f"'{OZON_PROCUREMENT.sheet_title}'!A2:{last}"
+        stored = await self._read(address)
+        if len(stored.values) != marker.row_count:
             raise ProcurementError(ProcurementIssue.ROW_COUNT)
-        rows = tuple(_product(line) for line in values)
-        raw = tuple(_raw(row) for row in rows)
-        if _checksum(raw) != marker.checksum:
+        rows = stored.products(state.width)
+        if stored.checksum != marker.checksum:
             raise ProcurementError(ProcurementIssue.CONTENT)
-        _Chunk(address=address, rows=raw).check(await self._read(address, formulas=True))
+        _Chunk(address=address, rows=stored.values).check(await self._read(address, formulas=True))
         return rows
 
     async def _version(self, state: _State, day: date) -> ProcurementVersion | None:
@@ -275,20 +301,20 @@ class OzonProcurementSheet:
         dates: tuple[ProcurementDates, ...] = ()
         if isinstance(marker, _Publication):
             status = marker.status
-            if marker.day == day:
-                try:
-                    checked = await self._confirmed_rows(marker)
-                except (WeekError, ValueError, AttributeError) as exc:
-                    raise ProcurementError(ProcurementIssue.DESTINATION) from exc
-                if marker.provenance:
-                    verified = await self.publications.confirm(
-                        self.destination, str(marker.version), marker.checksum, day, checked, status
-                    )
-                    if status == JobStatus.PARTIAL:
-                        dates = verified
-                if status == JobStatus.PARTIAL:
-                    rows = checked
+            try:
+                checked = await self._confirmed_rows(marker, state)
+            except (WeekError, ValueError, AttributeError) as exc:
+                raise ProcurementError(ProcurementIssue.DESTINATION) from exc
+            verified: tuple[ProcurementDates, ...] = ()
+            if marker.provenance:
+                verified = await self.publications.confirm(
+                    self.destination, str(marker.version), marker.checksum, marker.day, checked, status
+                )
+            if marker.day == day and status == JobStatus.PARTIAL:
+                rows = checked
+                dates = verified
         return ProcurementVersion(
+            width=state.width,
             day=marker.day,
             status=status,
             token=str(marker.version),
@@ -305,7 +331,7 @@ class OzonProcurementSheet:
         version = await self.read(day)
         return version is not None and version.day == day and version.status == JobStatus.SUCCESS
 
-    async def _stage(self, state: _State, stage: _Properties, rows: tuple[_Row, ...]) -> None:
+    async def _stage(self, state: _State, stage: _Properties, rows: _SheetValues) -> None:
         chunks = tuple(_chunks(stage.title, rows))
         requests: list[dict[str, object]] = [
             {"deleteSheet": {"sheetId": tab.sheetId}} for tab in state.sheets if tab.is_stage()
@@ -423,7 +449,7 @@ class OzonProcurementSheet:
         if previous and previous.day == table.day:
             if previous.status == JobStatus.SUCCESS:
                 return previous
-            marker_only = previous.rows == table.rows
+            marker_only = previous.width == OZON_PROCUREMENT.width and previous.rows == table.rows
         validate_transition(table)
         if not table.dates:
             table = replace(table, dates=tuple(price_dates(row, table.day) for row in table.rows))
@@ -435,16 +461,16 @@ class OzonProcurementSheet:
         ):
             return previous
 
-        raw = tuple(_raw(row) for row in table.rows)
+        raw = _SheetValues(values=tuple(_raw(row) for row in table.rows))
         version = uuid4()
         stage = None
         if not marker_only:
-            stage = state.next_stage(version, len(raw) + 1)
+            stage = state.next_stage(version, len(raw.values) + 1)
             try:
                 await self._stage(state, stage, raw)
             except (WeekError, ValueError, AttributeError) as exc:
                 raise ProcurementError(ProcurementIssue.STAGING) from exc
-        checksum = _checksum(raw)
+        checksum = raw.checksum
         await self.publications.prepare(self.destination, str(version), checksum, table)
         try:
             if stage:
@@ -455,7 +481,11 @@ class OzonProcurementSheet:
                 except (WeekError, ValueError, AttributeError) as exc:
                     raise ProcurementError(ProcurementIssue.STAGING) from exc
             current = await self._inspect()
-            if await self._version(current, table.day) != previous or current.metadata != state.metadata:
+            if (
+                await self._version(current, table.day) != previous
+                or current.metadata != state.metadata
+                or current.width != state.width
+            ):
                 raise ProcurementError(ProcurementIssue.CONTENT)
             if stage and stage not in current.sheets:
                 raise ProcurementError(ProcurementIssue.STAGING)
@@ -465,7 +495,7 @@ class OzonProcurementSheet:
                 published_at=datetime.now(UTC),
                 stage_id=stage.sheetId if stage else current.last_stage_id,
                 status=status,
-                row_count=len(raw),
+                row_count=len(raw.values),
                 checksum=checksum,
                 provenance=True,
             )

@@ -1,12 +1,14 @@
 ---
 allureid: 50c10686-ed0f-468d-b803-ce50374bf2ac
-task: codex/5784-ozon-procurement-export
+task: codex/5784-ozon-procurement-drr-coverage
 type: automated
 ---
 
-# Ч4 · Конфликт известного B
+# К1, К5 · Конфликт SKU
 
-[План](../../../tasks/codex/5784-ozon-procurement-export/plan.md#приёмка-дополнения) · [Краткие сценарии](../../../tasks/codex/5784-ozon-procurement-export/test-cases.md#дополнение-строк) · [Автотест](../../../../tests/application/test_ozon_procurement.py)
+[План](../../../tasks/codex/5784-ozon-procurement-drr-coverage/plan.md#критерии-приёмки) · [Краткие сценарии](../../../tasks/codex/5784-ozon-procurement-drr-coverage/test-cases.md#дополнение-и-история)
+
+[Исходный план](../../../tasks/codex/5784-ozon-procurement-export/plan.md#приёмка-дополнения) · [Прежние сценарии](../../../tasks/codex/5784-ozon-procurement-export/test-cases.md#дополнение-строк) · [Автотест исходной версии](../../../../tests/application/test_ozon_procurement.py)
 
 ## Предусловия
 
@@ -16,7 +18,7 @@ type: automated
 
 ## Входные данные
 
-B = 7001, C неизвестен. При повторе B = 7002 и C = 2233, появились цены.
+B = 7001, C и M неизвестны. При повторе B = 7002 и C = 2233, появились цены и M = 11.
 
 ## Шаги
 
@@ -25,4 +27,4 @@ B = 7001, C неизвестен. При повторе B = 7002 и C = 2233, п
 
 ## Ожидаемый результат
 
-Известный B сохранён, C и пропущенные цены с `—`. Конфликт не разрешает восстановить C или перенести его цены. Без других улучшений `partial` не вызывает записи.
+Известный B сохранён, C, M и пропущенные цены с `—`. Конфликт не разрешает восстановить C или перенести его цены. Конфликт отражён и для M. Без других улучшений `partial` не вызывает записи.

@@ -253,7 +253,7 @@ class PricesCase(fixtures.ProcurementDatabaseCase):
         self.assertEqual(flow.google.marker["day"], Y.isoformat())
         self.assertEqual(len(flow.google.tabs), 3)
         rows = flow.google.read_rows("'ОзонRBM'")[1:]
-        self.assertTrue(all(len(r) == 12 for r in rows))
+        self.assertTrue(all(len(r) == 13 for r in rows))
         return rows, await flow.state()
 
     async def catalog(self, day=Y, view=OzonStockView.ALL):
@@ -268,7 +268,7 @@ class ProcurementPriceHistory(PricesCase):
 
     async def row(self, e, f, g, discount, *, status="success", reason=None, now=D, product=2233):
         rows, state = await self.issue(now=now)
-        self.assertEqual(rows, [["ТРИС", 7001, product, OFFER, e, f, g, 80, "—", "—", "—", discount]])
+        self.assertEqual(rows, [["ТРИС", 7001, product, OFFER, e, f, g, 80, "—", "—", "—", discount, "—"]])
         self.assertEqual(state.status, status, state.error)
         if reason:
             self.assertIn(reason, state.error)
@@ -700,7 +700,7 @@ class ProcurementPriceCollection(PricesCase):
         rows, _ = await self.issue()
         # Then
         self.assertEqual([i.article for i in catalog], [OFFER])
-        self.assertEqual(rows, [["ТРИС", 7001, 2233, OFFER, 500, 400, 350, 80, "—", "—", "—", 20]])
+        self.assertEqual(rows, [["ТРИС", 7001, 2233, OFFER, 500, 400, 350, 80, "—", "—", "—", 20, "—"]])
 
     # Тест-кейс: Сбор на пересечении наборов.
     # allureid: d9095fda-c6c5-4592-b85e-18f1560e876e
@@ -913,7 +913,7 @@ class ProcurementPriceCollection(PricesCase):
 
         rows, _ = await self.issue()
         self.assertEqual(
-            [r[4:] for r in rows],
+            [r[4:12] for r in rows],
             [[1000, 840, 750, 80, 200, 50, 20, 16], [1000, 840, 750, 80, 100, 20, 10, 16]],
         )
         for item in await self.repository().load((STORE,), Y):
@@ -986,7 +986,7 @@ class ProcurementPriceCollection(PricesCase):
         # When
         rows, state = await self.issue()
         # Then
-        self.assertIn(["ТРИС", 7001, 2233, OFFER] + ["—"] * 8, rows)
+        self.assertIn(["ТРИС", 7001, 2233, OFFER] + ["—"] * 9, rows)
         self.assertEqual(state.status, "partial")
         self.assertEqual(self.calls, [])
 

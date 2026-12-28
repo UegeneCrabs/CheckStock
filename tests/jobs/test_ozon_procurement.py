@@ -31,6 +31,7 @@ from app.jobs import ozon, ozon_price_recovery
 from app.jobs.async_scheduling import run_scheduled_step
 from app.jobs.locks import SyncJobBusyError
 from app.jobs.scheduling import AsyncBackgroundJob
+from tests.infrastructure import test_ozon_procurement_repository as fixtures
 from tests.integrations import test_ozon_procurement_sheet as sheets
 
 OLD = date(2026, 12, 15)
@@ -424,7 +425,7 @@ class ProcurementScheduleTests(ProcurementScheduleCase):
         # Then
         self.assertEqual(regular, BOUNDARY)
         await self.saved_schedule(BOUNDARY)
-        self.assertEqual(self.tris()[4:], [1000, 800, 750, 80, "—", "—", "—", 20])
+        self.assertEqual(self.tris()[4:12], [1000, 800, 750, 80, "—", "—", "—", 20])
         self.assertEqual(self.google.swaps, 1)
         self.sheet.publish.assert_awaited_once()
         history = (await self.history())[1:]
@@ -924,7 +925,7 @@ class ProcurementScheduleTests(ProcurementScheduleCase):
             following = await self.step(due)
             await self.saved_schedule(following, (revision + 1) % 5)
             self.assertEqual(self.source.load.await_count, revision + 1)
-            self.assertEqual(self.tris()[4:], [500, 400, 380, "—", "—", "—", "—", 20])
+            self.assertEqual(self.tris()[4:12], [500, 400, 380, "—", "—", "—", "—", 20])
         self.failure = None
         await self.step(start + timedelta(hours=1))
         # Then
@@ -938,27 +939,99 @@ class ProcurementScheduleTests(ProcurementScheduleCase):
         await self.check_success_time(self.last_success)
         self.sheet.publish.assert_awaited_once()
 
+    # Тест-кейс: Общий бюджет повторов при ожидании только M
+    # allureid: 5a84507e-3e46-4fb4-98ba-308ee1003c35
+    async def test_drr_retry_budget(self):
+        """Тест-кейс: Общий бюджет повторов при ожидании только M.
+        Ожидается одна частичная публикация и пять попыток до следующего слота.
+        """
+        # Given
+        start = self.now = self.now.replace(day=28)
+        await self.previous_success()
+        self.google.swaps = 0
+
+        def load(stores, day):
+            return tuple(
+                replace(entry, drr_issue=ProcurementIssue.PENDING)
+                if entry.product.store_slug == "tris"
+                else replace(entry, drr=Decimal(0))
+                for entry in self.load(stores, day)
+            )
+
+        self.source.load.side_effect = load
+        # When
+        starts = [
+            start + timedelta(minutes=m, seconds=s) for m, s in ((0, 0), (1, 10), (6, 20), (21, 30), (51, 40))
+        ]
+        boundary = start + timedelta(days=1)
+        for i, current in enumerate(starts):
+            self.failure = OSError("db") if i == 1 else None
+            self.finish_at = current + timedelta(seconds=10)
+            due = await self.step(current)
+            self.assertEqual(due, starts[i + 1] if i < 4 else boundary)
+            await self.saved_schedule(due, (i + 1) % 5)
+            await self.check_success_time(self.last_success)
+            if i == 0:
+                saved = self.google.snapshot()
+            if i == 1:
+                await self.restart()
+            else:
+                summary = (await self.row(STATES))["error"]
+                self.assertIn("products=1", summary)
+                self.assertIn("advertising_pending 2026-12-27 tris M count=1", summary)
+            self.assertEqual(self.google.snapshot(), saved)
+            self.assertEqual(self.tris()[12], "—")
+        # Then
+        self.assertEqual(await self.step(boundary - timedelta(seconds=1)), boundary)
+        self.assertEqual(self.google.swaps, 1)
+        self.assertEqual(
+            [r["status"] for r in (await self.history())[1:]],
+            ["partial", "error", "partial", "partial", "partial"],
+        )
+        await self.step(boundary)
+        await self.saved_schedule(boundary + timedelta(seconds=60), 1)
+        self.assertEqual(self.google.marker["day"], "2026-12-28")
+
     # Тест-кейс: Перезапуск после первой записи
     # allureid: fdd4c311-8848-4ab3-a9d4-3a510b95bec1
     async def test_recover_partial(self):
         """Тест-кейс: Перезапуск после первой записи.
-        Ожидается восстановление первой попытки без замены до появления G.
+        Ожидается восстановление первой попытки без замены до появления G и M.
         """
         # Given
         await self.previous_success()
         self.failure = "card"
+
+        def load(stores, day):
+            items = []
+            for entry in self.load(stores, day):
+                if entry.product.store_slug == "toyka":
+                    entry = replace(entry, card=None if self.failure else Decimal(350))
+                if entry.product.store_slug == "tris" and self.failure:
+                    entry = replace(entry, card=Decimal(380), drr_issue=ProcurementIssue.ORDERS)
+                else:
+                    entry = replace(entry, drr=Decimal(12))
+                items.append(entry)
+            return tuple(items)
+
+        self.source.load.side_effect = load
         # When
         due = await self.interrupted()
         await self.saved_schedule(due, 1)
         self.assertEqual(self.google.swaps, 1)
-        self.assertEqual(self.tris()[6], "—")
+        self.assertEqual(self.tris()[12], "—")
+        summary = (await self.history())[-1]["error"]
+        self.assertIn("gaps=2", summary)
+        self.assertIn("recovered_partial 2026-12-15 tris M count=1", summary)
+        self.assertIn("recovered_partial 2026-12-15 toyka G count=1", summary)
         self.assertEqual((await self.history())[-1]["status"], "partial")
         await self.check_success_time(self.last_success)
         self.failure = None
         await self.step(due)
         # Then
         self.assertEqual(self.google.swaps, 2)
-        self.assertEqual(self.tris()[6], 380)
+        self.assertEqual(self.tris()[12], 12)
+        self.assertEqual(next(row[6] for row in self.google.cells[sheets.TARGET] if row[0] == "TOYKA"), 350)
         self.assertEqual([r["status"] for r in (await self.history())[1:]], ["partial", "success"])
         await self.check_success_time(due)
         await self.saved_schedule(BOUNDARY)
@@ -1268,3 +1341,115 @@ class ProcurementScheduleTests(ProcurementScheduleCase):
         self.name = recovery.name
         self.assertEqual([r["status"] for r in await self.history()], ["success", "success"])
         await self.saved_schedule(start + timedelta(seconds=60))
+
+
+class ProcurementDrrBoundaryTests(fixtures.WeeklyDrrCase):
+    async def close_day(self, day, run):
+        for scheme in ("fbo", "fbs"):
+            state = fixtures.OzonOrderDayState(
+                store_slug=self.store,
+                scheme=scheme,
+                day=day,
+                listed=True,
+                finalized=True,
+                ok=True,
+                attempted_at=run,
+            )
+            await self.insert(
+                fixtures.ozon_order_days,
+                store_slug=self.store,
+                scheme=scheme,
+                day=day.isoformat(),
+                payload=state.model_dump_json(),
+            )
+        await self.full_price(store=self.store, article=self.article, product_id="2233", seller=2000)
+        await self.margin(store=self.store, article=self.article, at=fixtures.OBSERVED, price=2000)
+        for source in fixtures.AdvertisingSource:
+            await self.ad(0, 150 if source == fixtures.CPC else 0, source)
+
+    # Тест-кейс: Окна ДРР привязаны к московскому слоту
+    # allureid: 03bdd14e-bd7c-47a5-b93b-1dd4954a61b2
+    async def test_weekly_slot_after_midnight(self):
+        """Тест-кейс: Окна ДРР привязаны к московскому слоту.
+        Ожидается 4,17 после полуночи и 10 после следующего запуска в 05:00.
+        """
+        # Given
+        await self.seed(fbo=0)
+        run = fixtures.RUN
+        next_run = run + timedelta(days=1)
+        await self.buyout_snapshot(self.store, self.article, received=1, cancelled=1, day=next_run.date())
+        for stamp, amount in (
+            ("20T20:59:59", 9000),
+            ("20T21:00:00", 500),
+            ("27T20:59:59", 1000),
+            ("27T21:00:00", 2000),
+        ):
+            local = datetime.fromisoformat("2026-12-" + stamp + "+00:00").astimezone(TIME.moscow_timezone)
+            await self.insert(
+                fixtures.table_for(fixtures.SalesOrderLineRecord),
+                store_slug=self.store,
+                marketplace="OZON",
+                article=self.article,
+                order_key=stamp,
+                line_key="line",
+                scheme="fbo",
+                ordered_at=local.isoformat(),
+                synced_at=run.isoformat(),
+                quantity=1,
+                cancelled_quantity=0,
+                order_amount=amount,
+                cancelled_amount=0,
+            )
+        await self.ad(7, 900)
+        windows = fixtures.table_for(fixtures.OzonAdvertisingSourceRecord)
+        async with self.db.transaction(write=True) as db:
+            await db.execute(
+                windows.delete().where(
+                    windows.c.store_slug == self.store,
+                    windows.c.source == fixtures.CPC,
+                    windows.c.period_from == fixtures.WEEK.start.isoformat(),
+                )
+            )
+        with patch.object(
+            fixtures,
+            "WEEK",
+            fixtures.AdvertisingPeriod(start=fixtures.WEEK.start + timedelta(days=1), end=fixtures.DAY),
+        ):
+            await self.ad(0, 0)
+        self.flow.now = run.replace(hour=23, minute=59)
+        load = self.flow.service.source.load
+
+        async def finish_late(*args):
+            self.flow.now += timedelta(seconds=30)
+            return await load(*args)
+
+        # When
+        with patch.object(self.flow.service.source, "load", side_effect=finish_late):
+            due = await self.flow.step()
+        await self.assert_waiting("advertising_pending")
+        self.assertEqual(due, next_run.replace(hour=0, second=30))
+        await self.ad(6, 50, at=due)
+        self.flow.now = due
+        await self.flow.step()
+        # Then
+        self.assertEqual((await self.card()).total_drr.quantize(Decimal("0.01")), Decimal("4.17"))
+        self.assert_row(4.17)
+        await self.flow.assert_published(1, swaps=2)
+        self.flow.now = next_run - timedelta(seconds=1)
+        self.assertEqual(await self.flow.step(), next_run)
+        self.assertEqual(self.flow.google.swaps, 2)
+        with patch.multiple(
+            fixtures,
+            DAY=run.date(),
+            RUN=next_run,
+            OBSERVED=next_run - timedelta(hours=6),
+            WEEK=fixtures.AdvertisingPeriod(start=run.date() - timedelta(days=6), end=run.date()),
+        ):
+            await self.close_day(run.date(), next_run)
+            self.flow.now = next_run
+            await self.flow.step()
+            self.assertEqual((await self.card()).total_drr, 10)
+            self.assertEqual((await self.flow.state()).status, "success")
+            self.assertEqual(self.flow.google.marker["day"], "2026-12-28")
+            _, row = self.flow.google.read_rows("'ОзонRBM'")
+            self.assertEqual((row[4], row[12]), (2000, 10))

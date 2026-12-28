@@ -2,12 +2,13 @@ from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from app.application.ozon_procurement import ProcurementService
 from app.core.constants import ProcurementIssue, ProcurementPriceIssue
 from app.dto.ozon_procurement import ProcurementError, ProcurementItem, ProcurementVersion
 from tests.application.test_ozon_procurement import DAY, economics, product
+from tests.application.test_ozon_procurement_views import ProcurementApiCase
 
 PREV = DAY - timedelta(days=1)
 
@@ -301,7 +302,7 @@ class ProcurementUpgradeTests(IsolatedAsyncioTestCase):
         # When
         final = await self.run_export(self.item(), status="success")
         # Then
-        self.assertEqual(final.rows[0][5:], (400, 380, 80, None, None, None, 20))
+        self.assertEqual(final.rows[0][5:], (400, 380, 80, None, None, None, 20, None))
 
     # Тест-кейс: Другая ошибка второго чтения
     # allureid: 871f59e2-7f6b-4b54-894c-ccafd17b2045
@@ -319,6 +320,8 @@ class ProcurementUpgradeTests(IsolatedAsyncioTestCase):
         self.assertNotIn("secret", result.error)
         self.sheet.publish.assert_not_awaited()
 
+
+class ProcurementSummaryTests(ProcurementApiCase):
     # Тест-кейс: Безопасная сводка новых причин
     # allureid: 779a580b-3941-4c2d-9e02-5ca1be12edff
     async def test_summary(self):
@@ -326,13 +329,43 @@ class ProcurementUpgradeTests(IsolatedAsyncioTestCase):
         Ожидается следующий результат. Два ожидающих товара, перенос двух полей, одно восстановление и одно перечитывание
         """
         # Given
-        a = self.item(ages=(0, 1, 1))
-        b = replace(self.item(), buyout=None, product=product("tris", "SECRET"), recovered=1)
-        self.source.load.side_effect = [ProcurementError(ProcurementIssue.REVISION), (a, b)]
+        from app.dto.ozon_procurement import ProcurementDates
+
+        a = replace(
+            self.item,
+            card=Decimal(380),
+            dates=ProcurementDates(DAY, PREV, PREV),
+            drr_issue=ProcurementIssue.PENDING,
+        )
+        b = replace(
+            self.item,
+            product=product("tris", "SECRET-EMAIL"),
+            recovered=1,
+            card=Decimal(380),
+            economics=economics(purchase=400, expenses=20, orders=0, buyout=None),
+            drr_issue=ProcurementIssue.ORDERS,
+        )
+        control = replace(self.item, product=product("tris", "CONTROL"), card=Decimal(380), drr=Decimal(0))
+        self.load.side_effect = [ProcurementError(ProcurementIssue.REVISION), (a, b, control)]
         # When
-        result = await self.service.run(DAY)
+        with patch("app.infrastructure.async_job_repository.diagnostic") as logs:
+            await self.flow.step()
         # Then
-        for part in ("products=2", "carried=2", "restored=1", "rereads=1", "tris", "F", "G", "H"):
-            self.assertIn(part, result.error)
-        for part in ("SECRET", "500", "400", "380"):
-            self.assertNotIn(part, result.error)
+        state, runs = await self.check_api("partial")
+        self.assertEqual(self.load.await_count, 2)
+        for part in (
+            "products=2",
+            "carried=2",
+            "restored=1",
+            "rereads=1",
+            "tris F",
+            "tris G",
+            "tris H",
+            "advertising_pending 2026-12-15 tris M count=1",
+            "orders_incomplete 2026-12-15 tris M count=1",
+        ):
+            self.assertIn(part, state["error"])
+        for part in ("SECRET", "CONTROL", "4000123456", "2000123456", "380.0"):
+            self.assertNotIn(
+                part, str((state["error"], runs[0]["error"], self.flow.google.markers, logs.call_args_list))
+            )

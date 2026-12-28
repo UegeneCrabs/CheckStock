@@ -21,7 +21,7 @@ URL = "/api/admin/integrations/sync-jobs"
 HISTORY = f"{URL}/{NAME}/history"
 
 
-class ProcurementApiTests(ScheduledSheetCase):
+class ProcurementApiCase(ScheduledSheetCase):
     async def asyncSetUp(self):
         await super().asyncSetUp()
         app = FastAPI()
@@ -85,6 +85,8 @@ class ProcurementApiTests(ScheduledSheetCase):
             self.assertEqual(state["last_success_at"], self.flow.previous_success)
         return state, runs
 
+
+class ProcurementApiTests(ProcurementApiCase):
     # Тест-кейс: Частичная попытка и безопасная сводка
     # allureid: 1bd4beab-d614-491f-a966-1abe0ae6ffe3
     async def test_safe_summary(self):

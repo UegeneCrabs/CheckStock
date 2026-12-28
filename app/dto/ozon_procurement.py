@@ -92,6 +92,8 @@ class ProcurementItem:
     storefront: Decimal | None = None
     card: Decimal | None = None
     economics: OzonMarginDay | None = None
+    drr: Decimal | None = None
+    drr_issue: ProcurementIssue | None = None
 
 
 class ProcurementRow(NamedTuple):
@@ -107,10 +109,12 @@ class ProcurementRow(NamedTuple):
     roi: float | None
     margin_percent: float | None
     coinvest: float | None
+    drr: float | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ProcurementVersion:
+    width: int = OZON_PROCUREMENT.width
     checksum: str = ""
     dates: tuple[ProcurementDates, ...] = ()
     day: date

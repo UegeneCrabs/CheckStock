@@ -1,12 +1,14 @@
 ---
 allureid: 1ed3dd11-5954-4128-9639-96790c527b72
-task: codex/5784-ozon-procurement-export
+task: codex/5784-ozon-procurement-drr-coverage
 type: automated
 ---
 
-# К4 · Ошибка загрузки порции
+# К5 · Ошибка загрузки порции
 
-[План](../../../tasks/codex/5784-ozon-procurement-export/plan.md) · [Краткие сценарии](../../../tasks/codex/5784-ozon-procurement-export/test-cases.md) · [Автотест](../../../../tests/integrations/test_ozon_procurement_sheet.py)
+[План](../../../tasks/codex/5784-ozon-procurement-drr-coverage/plan.md#критерии-приёмки) · [Краткие сценарии](../../../tasks/codex/5784-ozon-procurement-drr-coverage/test-cases.md#публикация-и-совместимость)
+
+[Исходный план](../../../tasks/codex/5784-ozon-procurement-export/plan.md) · [Прежние сценарии](../../../tasks/codex/5784-ozon-procurement-export/test-cases.md) · [Автотест исходной версии](../../../../tests/integrations/test_ozon_procurement_sheet.py)
 
 ## Предусловия
 
@@ -14,7 +16,7 @@ type: automated
 
 ## Входные данные
 
-Объём требует трёх запросов Google. Последняя порция отклонена
+Объём требует трёх запросов RAW с диапазонами до M. Последняя порция отклонена. В прежней выдаче M содержит подтверждённое число 9, в новой подготовлены другие значения.
 
 ## Шаги
 
@@ -24,4 +26,4 @@ type: automated
 
 ## Ожидаемый результат
 
-Рабочий лист целиком прежний. Ошибка и этап записаны отдельно, данные двух порций в A–L не появились.
+Рабочий лист целиком прежний. Ошибка и этап записаны отдельно, данные двух порций в A–M не появились. Число 9, метка и время полного успеха прежние. Для новой версии нет подтверждённой карты.
