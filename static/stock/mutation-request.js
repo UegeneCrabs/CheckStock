@@ -131,6 +131,10 @@
 
     window.CheckStockMutation = {
         fetch: mutationFetch,
+        matchesPendingJson: async function (url, body) {
+            var pending = JSON.parse(sessionStorage.getItem(storageKeyFor(url)) || 'null');
+            return Boolean(pending && pending.signature === await digest(JSON.stringify(body)));
+        },
         hasPending: function (url) {
             try { return Boolean(sessionStorage.getItem(storageKeyFor(url))); }
             catch (_) { return false; } // Sending will fail safely before fetch if storage remains unavailable.

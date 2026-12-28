@@ -38,6 +38,16 @@ from app.stock.fbo_availability import (
 from app.stock.fulfillment_policy import can_dispatch_from
 
 
+def clear_selection_on_shortage(target: FboTarget, movement: FboMovement) -> FboMovement:
+    if (
+        movement.issue == FboStockIssue.SHORTAGE
+        and not movement.posted_at
+        and target.marketplace != Marketplace.OZON
+    ):
+        return movement.model_copy(update={"fulfillment": "", "wms_request_number": ""})
+    return movement
+
+
 def allocate_supply(
     supply: InboundSupply,
     balances: tuple[FboBalance, ...],
@@ -59,7 +69,6 @@ def allocate_supply(
                 "shortages": shortages,
                 "manual_required": True,
                 "issue": FboStockIssue.SHORTAGE,
-                "fulfillment": fulfillment if previous.posted_at else "",
                 "checked_fulfillment": fulfillment,
             }
         )
@@ -216,11 +225,9 @@ class FboStockService:
             )
         planned = with_accepted_quantities(allocate_supply(supply, evidence.balances, current))
         if planned.issue == FboStockIssue.SHORTAGE:
-            if target.marketplace == Marketplace.OZON:
-                planned = planned.model_copy(update={"fulfillment": current.fulfillment})
             if accepted and old.posted_at:
                 planned = planned.model_copy(update={"state": FboStockState.ACCEPTED})
-            return planned
+            return clear_selection_on_shortage(target, planned)
         return planned.model_copy(
             update={
                 "state": FboStockState.ACCEPTED if accepted else FboStockState.ACTIVE,
@@ -258,21 +265,23 @@ class FboStockService:
                     raise FboStockError(FboStockErrorCode.INBOUND_ONLY_FULFILLMENT)
                 if fulfillment and fulfillment not in evidence.fulfillments:
                     raise FboStockError(FboStockErrorCode.INVALID_FULFILLMENT)
+                number = command.change.wms_request_number
+                if fulfillment and not number:
+                    raise FboStockError(FboStockErrorCode.WMS_REQUEST_NUMBER_REQUIRED)
+                if number and not fulfillment:
+                    raise FboStockError(FboStockErrorCode.FULFILLMENT_REQUIRED)
                 candidate = old.model_copy(
                     update={
                         "supply": supply,
                         "fulfillment": fulfillment,
+                        "wms_request_number": number,
                         "checked_fulfillment": fulfillment,
                         "shortages": (),
                         "manual_required": False,
                     }
                 )
                 movement = self._plan(command.target, supply, candidate, evidence)
-                if (
-                    movement.issue == FboStockIssue.SHORTAGE
-                    and command.target.marketplace != Marketplace.OZON
-                ):
-                    movement = movement.model_copy(update={"fulfillment": ""})
+                movement = clear_selection_on_shortage(command.target, movement)
             elif action == FboStockAction.LINK:
                 chosen = tuple(row for row in evidence.legacy if row.id in command.change.batch_ids)
                 expected: dict[str, int] = defaultdict(int)
@@ -311,6 +320,9 @@ class FboStockService:
                     update={
                         "allocations": tuple(combined.values()),
                         "fulfillment": fulfillment,
+                        "wms_request_number": old.wms_request_number
+                        if fulfillment and fulfillment == old.fulfillment
+                        else "",
                         "checked_fulfillment": fulfillment,
                         "posted_at": min(batch.sent_at for batch in chosen),
                         "manual_required": False,
