@@ -345,12 +345,18 @@
     };
     var procurementReasons = {
         missing_prices: 'Нет цены', missing_economics: 'Нет дневного снимка', missing_buyout: 'Нет выкупа',
+        carried_price: 'Временно взята цена предыдущего дня',
         orders_incomplete: 'Заказы загружены не полностью', advertising_pending: 'Ожидается реклама',
         missing_inputs: 'Не хватает данных для расчёта', unknown: 'Причина пропуска неизвестна',
         price_conflict: 'СПП не согласован с ценами', economics_conflict: 'Расчёт расходится с выданными данными',
         identity_conflict: 'Идентификаторы не совпадают', product_missing: 'Товар временно отсутствует',
         recovered_partial: 'Восстановлен частичный выпуск', empty_store: 'В выборке нет товаров',
         campaign_absent: 'Кампания не найдена', advertising_not_required: 'При нулевых выкупах не требуется',
+    };
+    var procurementDrrReasons = {
+        advertising_pending: 'Не все расходы на рекламу за неделю подтверждены',
+        orders_incomplete: 'Не подтверждён оборот за неделю',
+        missing_buyout: 'Неизвестен процент выкупа для расчёта ДРР',
     };
     var procurementDetails = {
         not_attempted: 'ещё не запрашивали', unconfirmed: 'нет подтверждения', error: 'ошибка загрузки',
@@ -382,10 +388,11 @@
         var [code, date, store, fields, quantity, ...detail] = line.split(' ');
         if (
             date !== day || !Object.hasOwn(procurementStores, store) || !Object.hasOwn(procurementReasons, code) ||
-            !/^count=\d+$/.test(quantity) || (fields && !/^[BCE-L](?:,[BCE-L])*$/.test(fields))
+            !/^count=\d+$/.test(quantity) || (fields && !/^[BCE-M](?:,[BCE-M])*$/.test(fields))
         ) return '';
         var count = quantity.slice('count='.length);
         var reason = procurementReasons[code];
+        if (fields === 'M' && Object.hasOwn(procurementDrrReasons, code)) reason = procurementDrrReasons[code];
         if (code === 'missing_prices' && fields) reason += ' ' + fields[0];
         if (['CPC', 'SELECTED', 'ALL_PRODUCTS'].includes(detail[0])) reason += ' ' + detail.shift();
         if (Object.hasOwn(procurementDetails, detail[0])) reason += ' (' + procurementDetails[detail[0]] + ')';
@@ -404,7 +411,7 @@
             var code = header.split(' ')[0];
             return Object.hasOwn(procurementErrors, code) ? procurementErrors[code] : 'Не удалось завершить выгрузку';
         }
-        var match = header.match(/^(\d{4}-\d\d-\d\d) (products|gaps)=(\d+)$/);
+        var match = header.match(/^(\d{4}-\d\d-\d\d) (products|gaps)=(\d+)(?: carried=\d+)?(?: restored=\d+)?(?: rereads=\d+)?$/);
         if (!match) return '';
         var [, day, group, count] = match;
         var title = 'За ' + day.split('-').reverse().join('.');

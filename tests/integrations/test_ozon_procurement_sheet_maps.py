@@ -25,7 +25,19 @@ from app.infrastructure.ozon_procurement_orm import ProcurementPublicationRecord
 from app.infrastructure.ozon_procurement_publications import OzonProcurementPublications
 from app.integrations.ozon_procurement_sheet import OzonProcurementSheet
 from tests.application.test_ozon_procurement import economics, product
-from tests.integrations.test_ozon_procurement_sheet import DOC, TARGET, ScheduledSheet, SheetsEmulator
+from tests.integrations import test_ozon_procurement_sheet as sheet_tests
+from tests.integrations.test_ozon_procurement_sheet import (
+    DOC,
+    NO_CARD,
+    PRICES,
+    PRODUCT,
+    REPORT,
+    TARGET,
+    ScheduledSheet,
+    SheetsEmulator,
+    install_release,
+    signature,
+)
 
 Y = date(2026, 12, 17)
 PREVIOUS = Y - timedelta(days=1)
@@ -36,7 +48,7 @@ PUBLICATIONS = table_for(ProcurementPublicationRecord)
 OPERATIONS = table_for(ProcurementRecoveryRecord)
 
 
-def items(*, dates=ALL, seller=500, storefront=450, card=380):
+def items(*, dates=ALL, seller=500, storefront=450, card=380, drr=None):
     def row(store, sku, pid, e, f, g, origins, expenses):
         return ProcurementItem(
             product=product(store, "0005", sku, pid),
@@ -44,6 +56,7 @@ def items(*, dates=ALL, seller=500, storefront=450, card=380):
             storefront=Decimal(f),
             card=Decimal(g) if g is not None else None,
             dates=origins,
+            drr=Decimal(drr if store == "tris" else 0) if drr is not None else None,
             has_margin_snapshot=True,
             economics=economics(purchase=400, expenses=expenses, orders=4, buyout=80).model_copy(
                 update={"day": Y}
@@ -54,6 +67,104 @@ def items(*, dates=ALL, seller=500, storefront=450, card=380):
         row("tris", "7001", "2233", seller, storefront, card, dates, 50),
         row("toyka", "7022", "2255", 500, 400, 0, ALL, 150),
     )
+
+
+class WidthMapTests(sheet_tests.PublicationWidthCase):
+    # Тест-кейс: число в последней строке отличается от старой метки.
+    # allureid: 52ac1041-bd19-41d1-a863-8c6b69704ff8
+    async def test_incorrect_legacy_amount(self):
+        """Тест-кейс: число в последней строке отличается от старой метки.
+        Ожидается блокировка до расширения и сохранение фактической маржи.
+        """
+        # Given
+        await self.seed()
+        self.google.cells[TARGET][1][8] = 101
+        # When
+        await self.assert_blocked(reason=ProcurementIssue.CONTENT)
+        # Then
+        self.assertNotEqual(signature([self.google.cells[TARGET][1][:12]]), self.google.marker["checksum"])
+        self.assertEqual(self.google.cells[TARGET][1][8], 101)
+
+    # Тест-кейс: прежние A–L и даты остались без изменений при неполной неделе.
+    # allureid: 64a1105d-06cb-48c3-9799-0a82081dda39
+    async def test_widen_still_partial(self):
+        """Тест-кейс: прежние A–L и даты остались без изменений при неполной неделе.
+        Ожидается одна физическая замена и ожидание по двум полям одного товара.
+        """
+        # Given
+        await self.seed()
+        self.source.load.return_value = (self.item(card=None, drr=None, issue=ProcurementIssue.ORDERS),)
+        # When
+        await self.flow.step()
+        # Then
+        await self.assert_published([*PRODUCT, "—"], status=JobStatus.PARTIAL, dates=NO_CARD)
+        error = (await self.flow.state()).error
+        self.assertIn("products=1", error)
+        self.assertIn("tris G", error)
+        self.assertIn("tris M", error)
+
+    # Тест-кейс: подтверждены ноль заказов за Y и отсутствие оборота за неделю.
+    # allureid: 497f164a-cdb7-4fab-8e7c-5ac83b58cf5d
+    async def test_widen_to_success(self):
+        """Тест-кейс: подтверждены ноль заказов за Y и отсутствие оборота за неделю.
+        Ожидается физическая замена старой выдачи даже без новых чисел.
+        """
+        # Given
+        row = [*PRODUCT[:6], 380, 80, "—", "—", "—", 20]
+        await self.seed(row=row, dates=PRICES)
+        self.source.load.return_value = (self.item(orders=0, drr=None),)
+        # When
+        await self.flow.step()
+        # Then
+        await self.assert_published([*row, "—"])
+        self.assertIsNone((await self.flow.state()).error)
+
+    # Тест-кейс: при расширении подтверждена новая витринная цена.
+    # allureid: 3980c450-caf2-49f1-9031-afe20ea3061e
+    async def test_widen_and_upgrade_f(self):
+        """Тест-кейс: при расширении подтверждена новая витринная цена.
+        Ожидается совместная замена F, L и M с сохранением прежних дат в V1.
+        """
+        # Given
+        row = [*PRODUCT[:6], 380, *PRODUCT[7:]]
+        dates = PRICES._replace(storefront=REPORT - timedelta(days=1))
+        await self.seed(row=row, dates=dates)
+        self.source.load.return_value = (self.item(storefront=450),)
+        self.assertEqual((await self.sheet.read(REPORT)).dates, (dates,))
+        # When
+        await self.flow.step()
+        # Then
+        await self.assert_published([*row[:5], 450, *row[6:11], 10, 12.5])
+        old = (await self.maps())[self.token]
+        self.assertEqual(json.loads(old.payload)["origins"][0]["storefront"], str(dates.storefront))
+
+    # Тест-кейс: после потери ответа в M2 появилось чужое число.
+    # allureid: 840229f1-dfb1-4555-aec5-bfc8a11f2247
+    async def test_lost_response_with_changed_drr(self):
+        """Тест-кейс: после потери ответа в M2 появилось чужое число.
+        Ожидается ошибка без подтверждения V2 и повторной записи после перезапуска.
+        """
+        # Given
+        row = [*PRODUCT[:6], 380, *PRODUCT[7:], "—"]
+        await self.seed(row=row, dates=PRICES)
+        self.google.fault = "lost_drr"
+        # When
+        await self.flow.step()
+        self.restart()
+        repeated = await self.flow.service.run(REPORT)
+        # Then
+        state = await self.flow.state()
+        self.assertEqual((state.status, state.last_success_at), ("error", self.flow.previous_success))
+        self.assertIn(ProcurementIssue.UNKNOWN, state.error)
+        self.assertEqual(repeated.status, JobStatus.ERROR)
+        marker = self.google.marker
+        self.assertEqual((marker["status"], marker["row_count"], marker["day"]), ("success", 1, str(REPORT)))
+        self.assertEqual(marker["checksum"], signature([[*row[:12], 12.5]]))
+        self.assertEqual(self.google.cells[TARGET][1], [*row[:12], 12.6, "контроль"])
+        maps = await self.maps()
+        self.assertEqual(maps[self.token], self.initial_maps[self.token])
+        self.assertFalse(maps[marker["version"]].confirmed)
+        self.assertEqual(self.google.swaps, 1)
 
 
 class PublicationTests(IsolatedAsyncioTestCase):
@@ -75,15 +186,14 @@ class PublicationTests(IsolatedAsyncioTestCase):
         self.sheet = OzonProcurementSheet(self.google, DESTINATION, OzonProcurementPublications(self.db))
         self.service = ProcurementService(self.source, self.sheet)
 
-    async def publish_initial(self, dates=CARRY, card=380, *, legacy=False):
+    async def publish_initial(self, dates=CARRY, card=380, *, legacy=False, mapped_legacy=False):
         table = build_table(Y, items(dates=dates, storefront=400, card=card))
-        await self.sheet.publish(table)
-        if legacy:
-            marker = self.google.marker
-            marker.pop("provenance", None)
-            self.google.set_marker(**marker)
-            async with self.db.transaction(write=True) as conn:
-                await conn.execute(PUBLICATIONS.delete())
+        if legacy or mapped_legacy:
+            self.google.tabs[TARGET]["gridProperties"].update(rowCount=3, columnCount=13)
+            self.google.cells[TARGET] = [[None] * 13 for _ in range(3)]
+            await install_release(self.google, self.sheet, table, mapped=mapped_legacy)
+        else:
+            await self.sheet.publish(table)
         self.first = await self.sheet.read(Y)
         self.saved = self.google.snapshot()
         self.google.writes = self.google.swaps = self.google.marker_updates = 0
@@ -93,13 +203,13 @@ class PublicationTests(IsolatedAsyncioTestCase):
         async with self.db.transaction() as conn:
             return {row.token: row for row in await conn.execute(select(PUBLICATIONS))}
 
-    async def check_v2(self, *, f=450, coinvest=10):
+    async def check_v2(self, *, f=450, coinvest=10, previous=()):
         self.restart()
         current = await self.sheet.read(Y)
         self.assertNotEqual(current.token, self.first.token)
         self.assertEqual(current.token, self.google.marker["version"])
         records = await self.maps()
-        self.assertEqual(set(records), {self.first.token, current.token})
+        self.assertEqual(set(records), {*previous, self.first.token, current.token})
         row = records[current.token]
         self.assertEqual(
             (row.confirmed, row.day, row.document_id, row.sheet_id, row.checksum),
@@ -132,7 +242,7 @@ class PublicationTests(IsolatedAsyncioTestCase):
         if field:
             self.assertIn(field, result.error)
         with self.assertRaises(ProcurementError) as caught:
-            await self.sheet.publish(build_table(Y, items(), self.first))
+            await self.sheet.publish(build_table(Y, self.source.load.return_value, self.first))
         self.assertEqual(caught.exception.code, ProcurementIssue.PROVENANCE)
         self.assertEqual(self.google.writes, 0)
         self.assertEqual(self.google.snapshot(), self.saved)
@@ -349,7 +459,9 @@ class PublicationTests(IsolatedAsyncioTestCase):
         """
         # Given
         flow = ScheduledSheet(self, self.db, self.source)
+        flow.sheet.publications = OzonProcurementPublications(self.db)
         await flow.setup()
+        previous = flow.google.marker["version"]
         flow.now = datetime(2026, 12, 18, 5, tzinfo=TIME.moscow_timezone)
         self.google = flow.google
         self.restart()
@@ -380,7 +492,8 @@ class PublicationTests(IsolatedAsyncioTestCase):
             (await flow.state()).last_success_at,
             datetime.fromisoformat(self.google.marker["published_at"]).isoformat(),
         )
-        await self.check_v2()
+        await self.check_v2(previous=(previous,))
+        self.assertTrue((await self.maps())[previous].confirmed)
 
     # Тест-кейс: Потерян ответ на смену одной метки
     # allureid: 01176860-3d5e-41a6-97a5-c883d622f40b
@@ -418,7 +531,9 @@ class PublicationTests(IsolatedAsyncioTestCase):
         Ожидается следующий результат. Улучшение блокируется с объяснением отсутствия происхождения
         """
         # Given
-        await self.publish_initial()
+        await self.publish_initial(mapped_legacy=True)
+        self.assertEqual(self.first.width, 12)
+        self.source.load.return_value = items(drr=10)
         # When
         async with self.db.transaction(write=True) as conn:
             await conn.execute(PUBLICATIONS.delete())
@@ -547,18 +662,27 @@ class PublicationTests(IsolatedAsyncioTestCase):
     # allureid: 291998c7-801c-43a8-b688-6057b05f9f8c
     async def test_legacy_partial(self):
         """Тест-кейс: Частичная метка v0.1.62.
-        Ожидается следующий результат. Защищены все прежние числа, заполнена только G
+        Ожидается защита прежних чисел, заполнение G и добавление M с новой картой.
         """
         # Given
         await self.publish_initial(ProcurementDates(Y, Y, None), card=None, legacy=True)
-        self.source.load.return_value = items(card=350)
+        self.assertEqual(self.first.width, 12)
+        self.assertFalse(await self.maps())
+        self.source.load.return_value = items(card=350, drr=10)
         # When
         result = await self.service.run(Y)
         # Then
         self.assertEqual(result.status, JobStatus.SUCCESS)
         self.assertEqual(self.google.cells[TARGET][2][4:7], [500, 400, 350])
         self.assertEqual(self.google.cells[TARGET][2][11], 20)
+        self.assertEqual([row[12] for row in self.google.cells[TARGET]], ["ДРР", 0, 10])
+        self.assertEqual(self.google.cells[TARGET][1][:12], self.saved.rows[1][:12])
+        self.assertEqual(self.google.marker["checksum"], signature(self.google.cells[TARGET][1:]))
+        self.restart()
         self.assertTrue(await self.sheet.published(Y))
+        self.assertEqual((await self.sheet.read(Y)).width, 13)
+        self.assertEqual(await self.service.run(Y), result)
+        self.assertEqual(self.google.swaps, 1)
         row = json.loads((await self.maps())[self.google.marker["version"]].payload)["origins"][1]
         self.assertEqual((row["storefront"], row["card"]), ("legacy", Y.isoformat()))
 
@@ -570,6 +694,8 @@ class PublicationTests(IsolatedAsyncioTestCase):
         """
         # Given
         await self.publish_initial(ALL, legacy=True)
+        self.source.load.return_value = items(drr=10)
+        self.assertEqual(self.first.width, 12)
         # When
         first = await self.service.run(Y)
         self.restart()
@@ -582,3 +708,29 @@ class PublicationTests(IsolatedAsyncioTestCase):
         self.assertEqual(self.google.snapshot(), self.saved)
         self.assertEqual(self.google.writes, 0)
         self.assertFalse(await self.maps())
+        tomorrow = Y + timedelta(days=1)
+        item = items(drr=15)[0]
+        self.source.load.return_value = (
+            replace(
+                item,
+                product=product("tris", "0006", "7002", "2234"),
+                dates=ProcurementDates(tomorrow, tomorrow, tomorrow),
+                economics=item.economics.model_copy(update={"day": tomorrow}),
+            ),
+        )
+        published = await self.service.run(tomorrow)
+        self.restart()
+        self.assertEqual(published.status, JobStatus.SUCCESS)
+        self.assertEqual(await self.service.run(tomorrow), published)
+        self.assertEqual(self.google.swaps, 1)
+        self.assertEqual(self.google.cells[TARGET][1][3], "0006")
+        self.assertEqual(self.google.cells[TARGET][1][12], 15)
+        self.assertEqual(self.google.cells[TARGET][2], [None] * 13)
+        version = await self.sheet.read(tomorrow)
+        self.assertEqual((version.width, version.checksum), (13, signature([self.google.cells[TARGET][1]])))
+        self.assertNotEqual(version.token, self.first.token)
+        record = (await self.maps())[version.token]
+        self.assertEqual(
+            (record.day, record.confirmed, record.checksum), (str(tomorrow), 1, version.checksum)
+        )
+        self.assertEqual(json.loads(record.payload)["origins"][0]["storefront"], str(tomorrow))

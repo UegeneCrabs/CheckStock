@@ -84,6 +84,9 @@ def snapshot(
         article=source.article,
         day=now.astimezone(TIME.moscow_timezone).date(),
         observed_at=now,
+        seller_price_day=prices.seller_price.received_at.astimezone(TIME.moscow_timezone).date()
+        if values.seller_price is not None and prices.seller_price.received_at is not None
+        else None,
         inputs=OzonMarginInputs.model_validate(
             {key: getattr(values, key) for key in OzonMarginInputs.model_fields}
         ),

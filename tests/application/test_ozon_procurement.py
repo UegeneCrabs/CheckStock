@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 from app.application.ozon_cache_revision import ReportRevision
+from app.core.constants import ProcurementIssue
 from app.dto.ozon_economics import OzonCatalogProduct
 from app.dto.ozon_margin import OzonMarginInputs, OzonMarginSnapshot
 from app.ozon.margin_normalizer import day_margin
@@ -77,10 +78,12 @@ class ProcurementTests(IsolatedAsyncioTestCase):
     # allureid: 39e6f735-024f-4171-8d04-33c1c32f3fd2
     async def test_columns(self):
         """Тест-кейс: Заголовки и типы.
-        Ожидается 12 значений в порядке образца и сохранение типов.
+        Ожидается 13 значений в порядке образца и сохранение типов.
         """
         # Given
-        item = self.item(has_margin_snapshot=True, product=product(), seller=Decimal("100.01"))
+        item = self.item(
+            has_margin_snapshot=True, product=product(), seller=Decimal("100.01"), drr=Decimal("12.34")
+        )
         # When
         rows = await self.export(item, status="partial")
         # Then
@@ -100,6 +103,7 @@ class ProcurementTests(IsolatedAsyncioTestCase):
                 "ROI",
                 "Маржинальность",
                 "ПроцентСоинвеста",
+                "ДРР",
             ),
         )
         self.assertEqual(
@@ -117,8 +121,12 @@ class ProcurementTests(IsolatedAsyncioTestCase):
                 "—",
                 "—",
                 "—",
+                12.34,
             ),
         )
+        self.assertIn("missing_buyout", self.result.error)
+        self.assertIn("trusthome F,L count=1", self.result.error)
+        self.assertIn("trusthome G count=1", self.result.error)
 
     # Тест-кейс: Все кабинеты
     # allureid: 13d34642-8c33-4ead-a2ed-b09936182fae
@@ -131,19 +139,23 @@ class ProcurementTests(IsolatedAsyncioTestCase):
         items = tuple(
             self.item(
                 has_margin_snapshot=True,
-                product=product(store, "A-1", product_id="7001"),
+                product=product(store, "A-1", sku=str(8000 + i), product_id="7001"),
+                drr=Decimal(i),
                 seller=Decimal(price),
                 economics=economics(purchase=100, expenses=20, orders=0, buyout=buyout),
             )
-            for store, _, price, buyout in sheet_tests.ACCOUNTS
+            for i, (store, _, price, buyout) in enumerate(sheet_tests.ACCOUNTS, 1)
         )
         # When
         rows = await self.export(*items, status="partial")
         # Then
         self.assertEqual(set(self.source.load.await_args.args[0]), set(stores))
         self.assertEqual(
-            [(r[0], r[2], r[3], r[4], r[7]) for r in rows],
-            [(name, 7001, "A-1", price, buyout) for _, name, price, buyout in sorted(sheet_tests.ACCOUNTS)],
+            [(r[0], r[1], r[2], r[3], r[4], r[7], r[12]) for r in rows],
+            [
+                (name, 8001 + stores.index(store), 7001, "A-1", price, buyout, 1 + stores.index(store))
+                for store, name, price, buyout in sorted(sheet_tests.ACCOUNTS)
+            ],
         )
 
     # Тест-кейс: Неполные идентификаторы
@@ -213,7 +225,7 @@ class ProcurementTests(IsolatedAsyncioTestCase):
         # When
         rows = await self.export(item)
         # Then
-        self.assertEqual(tuple(rows[0])[8:], (-50, -25, -10, 0))
+        self.assertEqual(tuple(rows[0])[8:12], (-50, -25, -10, 0))
 
     # Тест-кейс: Нулевая закупка
     # allureid: 0826046f-a531-49db-8cd1-0acc2eaa6c8d
@@ -281,23 +293,30 @@ class ProcurementTests(IsolatedAsyncioTestCase):
         # Then
         self.assertEqual(len(first), 100)
         self.assertEqual(first[:-1], second[:-1])
-        self.assertEqual(first[-1][4:], [60, 40, 36, "—", "—", "—", "—", 33.3333])
-        self.assertEqual(second[-1][4:], [60, 40, 36, 80, 80, 20, 10, 33.3333])
+        self.assertEqual(first[-1][4:12], [60, 40, 36, "—", "—", "—", "—", 33.3333])
+        self.assertEqual(second[-1][4:12], [60, 40, 36, 80, 80, 20, 10, 33.3333])
 
     # Тест-кейс: Только ключи во всех семи магазинах
     # allureid: b2ef95ed-53f4-4e61-938f-92f618b19346
     async def test_only_keys(self):
         """Тест-кейс: Только ключи во всех семи магазинах.
-        Ожидается семь точных ключей и 70 текстовых прочерков.
+        Ожидается семь точных ключей и 77 текстовых прочерков.
         """
         # Given
-        items = [self.item(product=product(store, "0005", None, None)) for store, *_ in sheet_tests.ACCOUNTS]
+        await self.sheet.publish(sheet_tests.ProcurementSheetTests.table(10, day=sheet_tests.PREVIOUS))
+        items = [
+            self.item(product=product(store, "0005", None, None), drr_issue=ProcurementIssue.ORDERS)
+            for store, *_ in sheet_tests.ACCOUNTS
+        ]
         # When
         rows = await self.publish("partial", *items)
         # Then
         self.assertEqual(
-            rows, [[name, "—", "—", "0005"] + ["—"] * 8 for _, name, *_ in sorted(sheet_tests.ACCOUNTS)]
+            rows, [[name, "—", "—", "0005"] + ["—"] * 9 for _, name, *_ in sorted(sheet_tests.ACCOUNTS)]
         )
+        self.assertIn("products=7", self.result.error)
+        self.assertEqual(self.result.error.count(" M count=1"), 7)
+        self.assertTrue(all(not any(row[:13]) for row in self.google.cells[sheet_tests.TARGET][8:11]))
 
     # Тест-кейс: Нет E при готовой экономике
     # allureid: d950ad0c-2a2f-4b0e-8339-6d433cb43d5f
@@ -310,7 +329,7 @@ class ProcurementTests(IsolatedAsyncioTestCase):
         # When
         rows = await self.publish("partial", item)
         # Then
-        self.assertEqual(rows[0][4:], ["—", 40, 36, 80, 80, 20, 10, "—"])
+        self.assertEqual(rows[0][4:12], ["—", 40, 36, 80, 80, 20, 10, "—"])
 
     # Тест-кейс: Неположительная E
     # allureid: ca1958ca-87a0-4b11-a46c-d6c1f5851892
@@ -323,7 +342,7 @@ class ProcurementTests(IsolatedAsyncioTestCase):
         # When
         rows = await self.publish("success", item)
         # Then
-        self.assertEqual(rows[0][4:], [0, 40, 36, 100, "—", "—", "—", "—"])
+        self.assertEqual(rows[0][4:12], [0, 40, 36, 100, "—", "—", "—", "—"])
 
     # Тест-кейс: Неопределённая причина
     # allureid: f39d6a80-a15d-4f9a-a609-0714f4a13e28
@@ -398,10 +417,10 @@ class ProcurementTests(IsolatedAsyncioTestCase):
         await self.publish("success", first)
         # Then
         self.assertTrue(all(rows[0] == a[0] for rows in (b, c, d)))
-        self.assertEqual(a[1][4:], ["—"] * 8)
-        self.assertEqual(b[1][4:], [1000, 800, *["—"] * 5, 20])
-        self.assertEqual(c[1][4:], [1000, 800, "—", 80, "—", "—", "—", 20])
-        self.assertEqual(d[1][4:], [1000, 800, 750, 80, 250, 62.5, 25, 20])
+        self.assertEqual(a[1][4:12], ["—"] * 8)
+        self.assertEqual(b[1][4:12], [1000, 800, *["—"] * 5, 20])
+        self.assertEqual(c[1][4:12], [1000, 800, "—", 80, "—", "—", "—", 20])
+        self.assertEqual(d[1][4:12], [1000, 800, 750, 80, 250, 62.5, 25, 20])
         self.assertEqual(self.google.snapshot(), snapshot)
         self.assertEqual(self.google.swaps, 4)
 
@@ -437,7 +456,7 @@ class ProcurementTests(IsolatedAsyncioTestCase):
         # Then
         self.assertEqual(rows[0], first[0])
         self.assertEqual(rows[1][1:7], [7001, 2233, "0005", 60, 40, 36])
-        self.assertEqual(rows[1][-1], 33.3333)
+        self.assertEqual(rows[1][11], 33.3333)
 
     # Тест-кейс: Конфликт известного C
     # allureid: cedc93b0-94fc-43cd-8ac1-0074fa3a6ab6
@@ -449,11 +468,15 @@ class ProcurementTests(IsolatedAsyncioTestCase):
         control = self.complete(store="toyka", sku="8001", card=None)
         first = await self.publish("partial", self.complete(sku=None, card=None), control)
         # When
-        rows = await self.publish("partial", replace(control, card=Decimal(72)), self.complete(pid="9999"))
+        rows = await self.publish(
+            "partial",
+            replace(control, card=Decimal(72), drr=Decimal(12)),
+            self.complete(pid="9999", drr=Decimal(8)),
+        )
         # Then
-        self.assertEqual(rows[0][6], 72)
+        self.assertEqual((rows[0][6], rows[0][12]), (72, 12))
         self.assertEqual(rows[1], first[1])
-        self.assertIn("identity_conflict", self.result.error)
+        self.assertRegex(self.result.error, r"identity_conflict [^;]*M count=1")
 
     # Тест-кейс: Конфликт известного B
     # allureid: 50c10686-ed0f-468d-b803-ce50374bf2ac
@@ -467,11 +490,11 @@ class ProcurementTests(IsolatedAsyncioTestCase):
         )
         writes = self.google.writes
         # When
-        rows = await self.publish("partial", self.complete(sku="7002"))
+        rows = await self.publish("partial", self.complete(sku="7002", drr=Decimal(11)))
         # Then
         self.assertEqual(rows, first)
         self.assertEqual(self.google.writes, writes)
-        self.assertIn("identity_conflict", self.result.error)
+        self.assertRegex(self.result.error, r"identity_conflict [^;]*M count=1")
 
     # Тест-кейс: Временное исчезновение
     # allureid: ddf90c34-d5a6-4cd8-8fb8-a7d8df18c451
@@ -483,16 +506,16 @@ class ProcurementTests(IsolatedAsyncioTestCase):
         first = await self.publish("partial", self.complete(card=None))
         writes = self.google.writes
         # When
-        rows = await self.publish("partial", self.complete(article="5"))
+        rows = await self.publish("partial", self.complete(article="5", drr=Decimal(18)))
         # Then
         self.assertEqual(rows, first)
         self.assertEqual(self.google.writes, writes)
-        self.assertIn("product_missing", self.result.error)
+        self.assertIn("product_missing 2026-12-15 tris G,M count=1", self.result.error)
 
         async def late_confirmation(stores, day):
             from app.application.ozon_procurement import build_table
 
-            table = build_table(day, (self.complete(),), await self.sheet.read(day))
+            table = build_table(day, (self.complete(drr=Decimal(9)),), await self.sheet.read(day))
             await self.sheet.publish(table)
             return (self.complete(article="5"),)
 
@@ -500,7 +523,40 @@ class ProcurementTests(IsolatedAsyncioTestCase):
         result = await self.service.run(DAY)
         self.assertEqual(result.status, "success")
         self.assertEqual(self.google.swaps, 2)
-        self.assertEqual(await self.publish("success", self.complete()), [first[0][:6] + [36] + first[0][7:]])
+        self.assertEqual(
+            await self.publish("success", self.complete()), [first[0][:6] + [36] + first[0][7:12] + [9]]
+        )
+
+    # Тест-кейс: Защита нулевого ДРР при дополнении цены
+    # allureid: aa7cf8c1-0247-414c-a914-cbf8102ef0b7
+    async def test_preserve_zero_drr(self):
+        """Тест-кейс: Защита нулевого ДРР при дополнении цены.
+        Ожидается обновление только G без замены известного M.
+        """
+        # Given
+        initial = self.complete(
+            seller=Decimal(500),
+            storefront=Decimal(400),
+            card=None,
+            drr=Decimal(0),
+            economics=economics(purchase=200, expenses=200, buyout=80, orders=5),
+        )
+        first = await self.publish("partial", initial)
+        self.assertEqual(first[0][12], 0)
+        self.assertNotIn(" M count", self.result.error)
+        candidate = replace(initial, card=Decimal(380), drr=Decimal(9))
+        # When
+        rows = await self.publish("success", candidate)
+        current = await self.sheet.read(DAY)
+        await self.publish("success", candidate)
+        # Then
+        self.assertEqual(rows[0], first[0][:6] + [380] + first[0][7:])
+        destination, checksum, published = self.google.publications.versions[current.token]
+        self.assertEqual(destination, self.sheet.destination)
+        self.assertEqual(checksum, current.checksum)
+        self.assertEqual(published.dates[0].card, DAY)
+        self.assertEqual(current, await self.sheet.read(DAY))
+        self.assertEqual(self.google.swaps, 2)
 
     # Тест-кейс: Регрессия готовых полей
     # allureid: b072bb28-e3ce-4a56-872b-53dea21d90b8
@@ -526,7 +582,7 @@ class ProcurementTests(IsolatedAsyncioTestCase):
             self.complete(article="0006", economics=economics(purchase=0, expenses=450)),
         )
         # Then
-        self.assertEqual(rows[0][4:], [500, 500, 380, 100, -50, -25, -10, 0])
+        self.assertEqual(rows[0][4:12], [500, 500, 380, 100, -50, -25, -10, 0])
         self.assertEqual(first[0][7:], rows[0][7:])
         self.assertEqual(rows[1][8:11], [100, "—", 20])
 
@@ -542,9 +598,9 @@ class ProcurementTests(IsolatedAsyncioTestCase):
         rows = await self.publish("partial", self.complete(seller=Decimal(80)))
         # Then
         self.assertEqual(rows[0][4:7], [60, 40, 36])
-        self.assertEqual(rows[0][-1], "—")
+        self.assertEqual(rows[0][11], "—")
         self.assertIn("price_conflict", self.result.error)
-        self.assertEqual((await self.publish("success", self.complete()))[0][-1], 33.3333)
+        self.assertEqual((await self.publish("success", self.complete()))[0][11], 33.3333)
 
     # Тест-кейс: Несогласованный выкуп
     # allureid: 4560ab9f-3c92-4da7-8b8b-65d8e526dc8a
@@ -592,7 +648,7 @@ class ProcurementTests(IsolatedAsyncioTestCase):
         self.assertEqual(self.google.snapshot(), saved)
         rows = await self.publish("partial", self.complete(storefront=None))
         self.assertEqual(rows[0][4:7], [60, "—", 36])
-        self.assertEqual(rows[0][-1], "—")
+        self.assertEqual(rows[0][11], "—")
 
     # Тест-кейс: Независимость отчётов
     # allureid: cbe372c4-9444-4e71-aa26-f0d309e545a2
@@ -747,6 +803,7 @@ def account_test(store, missing):
                     "—",
                     "—",
                     "—" if no_e else 0,
+                    "—",
                 ],
             )
         self.assertEqual(retry, flow.now + timedelta(seconds=60))
@@ -762,9 +819,9 @@ def account_test(store, missing):
         await flow.step()
         await flow.assert_published(7, swaps=2)
         self.assertEqual(
-            [row[:12] for row in flow.google.cells[sheet_tests.TARGET][1:8]],
+            [row[:13] for row in flow.google.cells[sheet_tests.TARGET][1:8]],
             [
-                [name, 4455, 7001, "A-1", price, price, price - 20, buyout, "—", "—", "—", 0]
+                [name, 4455, 7001, "A-1", price, price, price - 20, buyout, "—", "—", "—", 0, "—"]
                 for _, name, price, buyout in sorted(sheet_tests.ACCOUNTS)
             ],
         )

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Protocol
 from uuid import UUID
 
 from app.core.constants import JobStatus, OzonAnalyticsReason
+from app.core.stores import StoreSlug
 from app.dto.agent_ozon import AgentOzonRows
 from app.dto.agent_query import ReportQuery
 from app.dto.agent_rating import RatingRequest, RatingSources
@@ -646,7 +647,7 @@ class AgentRatingReader(Protocol):
 
 class RecoverySource(Protocol):
     async def load(
-        self, stores: tuple[str, ...], day: date, *, historical: bool
+        self, stores: tuple[StoreSlug, ...], day: date, *, historical: bool
     ) -> tuple[ProcurementItem, ...]: ...
 
 
@@ -658,7 +659,7 @@ class RecoveryStore(Protocol):
 
 
 class ProcurementSource(Protocol):
-    async def load(self, stores: tuple[str, ...], day: date) -> tuple[ProcurementItem, ...]: ...
+    async def load(self, stores: tuple[StoreSlug, ...], day: date) -> tuple[ProcurementItem, ...]: ...
 
 
 class ProcurementPublications(Protocol):

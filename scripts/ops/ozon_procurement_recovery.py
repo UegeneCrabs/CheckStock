@@ -10,7 +10,7 @@ from pydantic import TypeAdapter
 from app.application.ozon_procurement_recovery import RecoveryService
 from app.config import settings
 from app.core.constants import JobStatus
-from app.core.stores import STORES
+from app.core.stores import STORES, StoreSlug
 from app.dto.ozon_procurement import ProcurementError, ProcurementEvidence
 from app.infrastructure.async_database import AsyncDatabase
 from app.infrastructure.ozon_list_revision import OzonListRevisionReader
@@ -34,7 +34,7 @@ def parser() -> argparse.ArgumentParser:
 
 
 async def run(args: argparse.Namespace, rows: tuple[ProcurementEvidence, ...]) -> int:
-    stores = tuple(sorted(set(args.store)))
+    stores = tuple(sorted({StoreSlug(slug) for slug in args.store}))
     if args.supplement:
         from app.infrastructure.async_resources import AsyncResources
         from app.jobs.ozon_procurement import operator_supplement

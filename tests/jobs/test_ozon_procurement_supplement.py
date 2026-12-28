@@ -25,7 +25,10 @@ class ProcurementSupplementTests(ProcurementScheduleCase):
         self.source.load.side_effect = self.items
 
     def items(self, stores, day):
-        return tuple(self.target(day) if store == "tris" else item(day, store, 500, 80) for store in stores)
+        return tuple(
+            self.target(day) if store == "tris" else replace(item(day, store, 500, 80), drr=Decimal(0))
+            for store in stores
+        )
 
     def target(self, day):
         base = item(day, "tris", 500, self.buyout, article="0005")

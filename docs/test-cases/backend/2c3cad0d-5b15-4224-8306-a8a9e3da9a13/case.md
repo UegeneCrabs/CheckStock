@@ -1,12 +1,14 @@
 ---
 allureid: 2c3cad0d-5b15-4224-8306-a8a9e3da9a13
-task: codex/5784-ozon-procurement-export
+task: codex/5784-ozon-procurement-drr-coverage
 type: automated
 ---
 
-# Ч5 · Метка прежнего формата
+# К5 · Метка прежнего формата
 
-[План](../../../tasks/codex/5784-ozon-procurement-export/plan.md#приёмка-дополнения) · [Краткие сценарии](../../../tasks/codex/5784-ozon-procurement-export/test-cases.md#запись-и-сверка-sheets) · [Автотест](../../../../tests/integrations/test_ozon_procurement_sheet.py)
+[План](../../../tasks/codex/5784-ozon-procurement-drr-coverage/plan.md#критерии-приёмки) · [Краткие сценарии](../../../tasks/codex/5784-ozon-procurement-drr-coverage/test-cases.md#публикация-и-совместимость)
+
+[Исходный план](../../../tasks/codex/5784-ozon-procurement-export/plan.md#приёмка-дополнения) · [Прежние сценарии](../../../tasks/codex/5784-ozon-procurement-export/test-cases.md#запись-и-сверка-sheets) · [Автотест исходной версии](../../../../tests/integrations/test_ozon_procurement_sheet.py)
 
 ## Предусловия
 
@@ -16,7 +18,7 @@ type: automated
 
 ## Входные данные
 
-За Y есть только `day`, `version`, `published_at`, `stage_id` прежнего формата.
+За Y есть только `day`, `version`, `published_at`, `stage_id` прежнего формата. В M нет данных, формул и объединений, в расчёте M уже доступен.
 
 ## Шаги
 
@@ -25,4 +27,4 @@ type: automated
 
 ## Ожидаемый результат
 
-Дата закрыта, запись не повторяется. Итог `success` с временем прежней подтверждённой версии, без исправления старых пропусков или создания скрытого листа.
+Дата закрыта, запись не повторяется. Итог `success` с временем прежней подтверждённой версии, без исправления старых пропусков или создания скрытого листа. M остаётся свободной, выданные 12 столбцов прежние.

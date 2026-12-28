@@ -37,6 +37,7 @@ class OzonMarginSnapshot(DtoModel):
     article: str
     day: date
     observed_at: datetime
+    seller_price_day: date | None = None
     version: int = OZON_MARGIN.version
     daily_margin_percent: MarginNumber | None = None
     daily_profit_rub: MarginNumber | None = None

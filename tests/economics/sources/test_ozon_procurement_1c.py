@@ -16,6 +16,7 @@ from sqlalchemy.engine import make_url
 from app.application.ozon_procurement import ProcurementService
 from app.core.constants import OZON_PROCUREMENT
 from app.dto.ozon_margin import OzonMarginSource
+from app.dto.ozon_prices import PriceValue, PriceValues
 from app.dto.ozon_procurement import ProcurementItem
 from app.economics import ozon_margin
 from app.economics.sources import ozon, purchase_prices
@@ -167,12 +168,14 @@ class SourceTests(TestCase):
             store_slug="tris", article="001-A", mp_product_id="1501", **{k: listing[k] for k in FIELDS}
         )
 
+        observed = datetime.fromisoformat(self.clock.return_value)
+
         def price(amount):
-            return SimpleNamespace(amount=Decimal(amount), state="available", stale=False)
+            return PriceValue(amount=amount, state="available", received_at=observed)
 
         return ozon_margin.snapshot(
             source,
-            SimpleNamespace(seller_price=price(1000), black_price=price(800), green_price=price(750)),
+            PriceValues(seller_price=price(1000), black_price=price(800), green_price=price(750)),
             SimpleNamespace(amount=Decimal(other), stale=False),
             SimpleNamespace(snapshot=SimpleNamespace(actual_per_unit=Decimal(0), issues=())),
             SimpleNamespace(snapshot=SimpleNamespace(per_unit=Decimal(0), issues=())),
@@ -182,7 +185,7 @@ class SourceTests(TestCase):
                 ),
                 buyout=SimpleNamespace(percent=80, stale=False, default_applied=False, unknown_cancelled=0),
             ),
-            datetime.fromisoformat(self.clock.return_value),
+            observed,
         )
 
     def export(self, snapshot, status):

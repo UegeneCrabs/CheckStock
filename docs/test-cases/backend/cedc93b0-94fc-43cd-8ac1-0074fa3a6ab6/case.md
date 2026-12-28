@@ -1,12 +1,14 @@
 ---
 allureid: cedc93b0-94fc-43cd-8ac1-0074fa3a6ab6
-task: codex/5784-ozon-procurement-export
+task: codex/5784-ozon-procurement-drr-coverage
 type: automated
 ---
 
-# Ч4 · Конфликт известного C
+# К1, К5 · Конфликт product_id
 
-[План](../../../tasks/codex/5784-ozon-procurement-export/plan.md#приёмка-дополнения) · [Краткие сценарии](../../../tasks/codex/5784-ozon-procurement-export/test-cases.md#дополнение-строк) · [Автотест](../../../../tests/application/test_ozon_procurement.py)
+[План](../../../tasks/codex/5784-ozon-procurement-drr-coverage/plan.md#критерии-приёмки) · [Краткие сценарии](../../../tasks/codex/5784-ozon-procurement-drr-coverage/test-cases.md#дополнение-и-история)
+
+[Исходный план](../../../tasks/codex/5784-ozon-procurement-export/plan.md#приёмка-дополнения) · [Прежние сценарии](../../../tasks/codex/5784-ozon-procurement-export/test-cases.md#дополнение-строк) · [Автотест исходной версии](../../../../tests/application/test_ozon_procurement.py)
 
 ## Предусловия
 
@@ -16,13 +18,13 @@ type: automated
 
 ## Входные данные
 
-У ТРИС B и G с `—`, C = 2233. У TOYKA ожидается G. При повторе тот же ключ с C = 9999 и новым SKU.
+У ТРИС B, G и M с `—`, C = 2233. У TOYKA ожидаются G и M. При повторе тот же ключ с C = 9999 и новым SKU.
 
 ## Шаги
 
-1. Подать для спорной строки SKU 7001 и G = 36, для контрольной с ожидавшей G дать 72.
+1. Подать для спорной строки SKU 7001, G = 36 и M = 8, для контрольной с прежними ID дать G = 72 и M = 12.
 2. Сравнить лист и причины частичного результата.
 
 ## Ожидаемый результат
 
-B и G остаются `—`, C неизменен. Независимая строка дополнена. У ТРИС конфликт идентификаторов и `partial`. Только в строке TOYKA G стала 72. Новые данные не присвоены старому товару.
+B, G и M остаются `—`, C неизменен. Независимая строка дополнена. У ТРИС конфликт идентификаторов и `partial`. Только в строке TOYKA G стала 72, M стала 12. У спорного ключа в сводке есть M. Новые данные не присвоены старому товару.

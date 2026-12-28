@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
@@ -19,6 +19,7 @@ from app.core.constants import (
     ProcurementEvidenceSource,
 )
 from app.core.constants import ProcurementEconomicsReason as Reason
+from app.core.stores import StoreSlug
 from app.dto.ozon_cabinet import (
     OzonBuyoutProduct,
     OzonBuyoutSnapshot,
@@ -41,6 +42,7 @@ from app.infrastructure.ozon_logistics_orm import OzonLogisticsDailyRecord, Ozon
 from app.infrastructure.ozon_margin_repository import OzonMarginRepository
 from app.infrastructure.ozon_procurement_daily import BuyoutObservation, MarginObservation, observed_day
 from app.infrastructure.ozon_procurement_orm import ProcurementDailyRecord
+from app.infrastructure.ozon_storage_costs_repository import OzonStorageCostsRepository
 from app.infrastructure.ozon_storage_orm import OzonStorageDailyRecord, OzonStorageRunRecord
 from app.ozon.cabinet_normalizer import BuyoutParameters, confirmed_buyout
 from app.ozon.margin_normalizer import money
@@ -319,36 +321,64 @@ def _daily_margin(
     )
 
 
-def _merge(base: OzonMarginSnapshot, other: OzonMarginSnapshot) -> OzonMarginSnapshot:
+def _without_unconfirmed_price(
+    snapshot: OzonMarginSnapshot, price: ProcurementPrices | None
+) -> OzonMarginSnapshot:
+    seller = snapshot.inputs.seller_price
+    received = snapshot.seller_price_day
+    if received is None and price is not None and price.seller.amount == seller:
+        received = price.seller.day
+    if seller is None or received == snapshot.day:
+        return snapshot
+    changes: dict[str, None] = {
+        OzonCalendarField.SELLER_PRICE: None,
+        OzonCalendarField.COMMISSION: None,
+        OzonCalendarField.TEAM: None,
+        OzonCalendarField.UNALLOCATED: None,
+    }
+    issues = snapshot.issues
+    if OZON_MARGIN.logistics_estimated in issues:
+        changes[OzonCalendarField.LOGISTICS] = None
+        issues = tuple(issue for issue in issues if issue != OZON_MARGIN.logistics_estimated)
+    inputs = snapshot.inputs.model_copy(update=changes)
+    return snapshot.model_copy(update={"inputs": inputs, "seller_price_day": None, "issues": issues})
+
+
+def _merge(
+    base: OzonMarginSnapshot, other: OzonMarginSnapshot, *, recalculated: bool = False
+) -> OzonMarginSnapshot:
     inputs = base.inputs
     original = other.inputs
+    seller_price_day = base.seller_price_day
     changes = {}
     if (
         inputs.seller_price is None
         and original.seller_price is not None
-        and not any(
-            getattr(inputs, field) is not None
-            for field in (
-                OzonCalendarField.COMMISSION,
-                OzonCalendarField.TEAM,
-                OzonCalendarField.VAT,
-                OzonCalendarField.USN,
-            )
-        )
+        and inputs.commission_amount is None
+        and inputs.team_amount is None
     ):
         inputs = inputs.model_copy(update={"seller_price": original.seller_price})
+        seller_price_day = other.seller_price_day
+    independent: tuple[OzonCalendarField, ...] = (
+        OzonCalendarField.PURCHASE,
+        OzonCalendarField.FULFILLMENT,
+        OzonCalendarField.STORAGE,
+    )
+    if recalculated and original.seller_price is None:
+        independent += (OzonCalendarField.ACQUIRING, OzonCalendarField.VAT, OzonCalendarField.USN)
+    same_price = inputs.seller_price is not None and inputs.seller_price == original.seller_price
     for field in OZON_MARGIN.expense_fields:
-        if getattr(inputs, field) is not None or getattr(original, field) is None:
+        amount = getattr(original, field)
+        if getattr(inputs, field) is not None or amount is None:
             continue
-        if field in (OzonCalendarField.PURCHASE, OzonCalendarField.FULFILLMENT, OzonCalendarField.STORAGE):
-            changes[field] = getattr(original, field)
-        elif (
-            inputs.seller_price is not None
-            and inputs.seller_price == original.seller_price
+        if field in independent or (
+            same_price
             and (field != OzonCalendarField.LOGISTICS or base.buyout_percent == other.buyout_percent)
         ):
-            changes[field] = getattr(original, field)
-    return base.model_copy(update={"inputs": inputs.model_copy(update=changes)})
+            changes[field] = amount
+    return base.model_copy(
+        update={"inputs": inputs.model_copy(update=changes), "seller_price_day": seller_price_day}
+    )
 
 
 def _restore(
@@ -429,23 +459,14 @@ def _assemble(
     if journal:
         origins.append("economics_daily")
         snapshot = snapshot or journal.source
+    if snapshot:
+        snapshot = _without_unconfirmed_price(snapshot, price)
     if daily.margin:
         origins.append("ozon_procurement_daily")
         staged = _daily_margin(daily.margin, price, day, proof.percent)
-        if snapshot and snapshot.observed_at == daily.margin.observed_at:
-            snapshot = staged.model_copy(
-                update={
-                    "buyout_percent": snapshot.buyout_percent
-                    if snapshot.buyout_percent is not None
-                    else proof.percent
-                }
-            )
-        elif snapshot:
-            snapshot = _merge(snapshot, staged)
-        else:
-            snapshot = staged
+        snapshot = _merge(snapshot, staged, recalculated=True) if snapshot else staged
     if journal and snapshot:
-        original = journal.original
+        original = _without_unconfirmed_price(journal.original, price)
         if original.inputs.seller_price != snapshot.inputs.seller_price and any(
             getattr(snapshot.inputs, k) is None and getattr(original.inputs, k) is not None
             for k in OZON_MARGIN.expense_fields
@@ -507,7 +528,7 @@ def _assemble(
 
 async def procurement_economics(
     database: AsyncDatabase,
-    stores: tuple[str, ...],
+    stores: tuple[StoreSlug, ...],
     day: date,
     products: tuple[OzonCatalogProduct, ...],
     *,
@@ -553,6 +574,16 @@ async def procurement_economics(
         data = history.daily.get((key, day))
         if data and data.volume and data.volume > 0 and observed_day(data.volume_at) == day:
             measures[key] = data.volume
+    missing_storage = frozenset(
+        (item.store_slug, item.article)
+        for item in values
+        if item.snapshot and item.snapshot.inputs.storage_amount is None
+    )
+    storage = None
+    if missing_storage:
+        storage = await OzonStorageCostsRepository(database).load(
+            stores, day, day, today=day + timedelta(days=1), articles=missing_storage
+        )
     estimates = iter(
         await repository.with_logistics_estimates(
             tuple(i.snapshot for i in values if i.snapshot), day, measured=measures
@@ -563,6 +594,14 @@ async def procurement_economics(
         if item.snapshot:
             snapshot = next(estimates)
             reason = item.reason
+            if storage and snapshot.inputs.storage_amount is None:
+                snapshot = storage.apply(snapshot)
+                if snapshot.inputs.storage_amount is not None and reason in (
+                    Reason.STORAGE_ORDER,
+                    Reason.STORAGE_ZERO,
+                    Reason.STORAGE_BUYOUT,
+                ):
+                    reason = None
             if reason is None and snapshot.inputs.logistics_amount is None:
                 reason = Reason.LOGISTICS
             item = replace(item, snapshot=snapshot, reason=reason)

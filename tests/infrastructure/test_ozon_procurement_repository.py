@@ -1,10 +1,12 @@
 import asyncio
 import json
+import sys
 import unittest
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -14,6 +16,7 @@ import httpx
 from sqlalchemy import event, select
 
 from app.application.ozon_cache_revision import ReportRevision
+from app.application.ozon_procurement import build_table
 from app.core import constants
 from app.core.constants import (
     OZON_STOCK_SOURCE,
@@ -35,30 +38,38 @@ from app.dto.ozon_advertising import (
     AllProductsOrdersReport,
     SelectedOrdersReport,
 )
+from app.dto.ozon_cabinet import OzonBuyoutProduct, OzonBuyoutSnapshot, OzonCabinetValues, OzonProductGoals
 from app.dto.ozon_calendar import OzonCalendarJournal, OzonCalendarOverride
+from app.dto.ozon_economics import OzonProductsQuery
 from app.dto.ozon_margin import OzonMarginInputs, OzonMarginSnapshot
 from app.dto.ozon_prices import PriceChange, PriceObservation, PriceValue, PriceValues
 from app.economics import ozon_advertising_breakdown as breakdown
 from app.infrastructure.async_advertising_repository import AsyncAdvertisingRepository
 from app.infrastructure.async_database import AsyncDatabase, table_for
 from app.infrastructure.async_prices_repository import AsyncPricesRepository
+from app.infrastructure.async_turnover_repository import AsyncTurnoverRepository
 from app.infrastructure.economics_coverage_orm import ozon_order_days
 from app.infrastructure.orm import (
     FulfillmentStockRecord,
     InboundSupplySnapshotRecord,
     OrmBase,
     SalesOrderLineRecord,
+    SalesSyncStateRecord,
     StockItemRecord,
     SyncHealthRecord,
 )
 from app.infrastructure.ozon_advertising_orm import OzonAdvertisingSourceRecord
 from app.infrastructure.ozon_article_daily_repository import open_article_repository
+from app.infrastructure.ozon_cabinet_orm import OzonBuyoutDailyRecord, OzonCabinetRecord
+from app.infrastructure.ozon_cabinet_repository import OzonCabinetRepository
 from app.infrastructure.ozon_calendar_repository import records_table
 from app.infrastructure.ozon_economics_repository import OzonEconomicsRepository
+from app.infrastructure.ozon_list_revision import OzonListRevisionReader
 from app.infrastructure.ozon_margin_orm import OzonMarginDailyRecord
 from app.infrastructure.ozon_prices_orm import OzonPriceDailyRecord
 from app.ozon.advertising_normalizer import source_days
 from app.ozon.async_performance import PerformanceApiFailure, response_error
+from app.ozon.drr import calculator
 from app.repositories import schema
 
 RUN = datetime(2026, 12, 16, 5, tzinfo=TIME.moscow_timezone)
@@ -93,6 +104,7 @@ class ProcurementDatabaseCase(unittest.IsolatedAsyncioTestCase):
             "unit_economics_1c_source_values",
             "stock_items",
             "mp_stock",
+            "marketplace_stock_daily_history",
             "ff_stock",
             "sync_health",
             "inbound_supply_snapshots",
@@ -194,8 +206,6 @@ class ProcurementDatabaseCase(unittest.IsolatedAsyncioTestCase):
 
     async def rows(self):
         items = await self.repository().load(STORES_OZON, DAY)
-        from app.application.ozon_procurement import build_table
-
         return build_table(DAY, items).rows
 
     @asynccontextmanager
@@ -252,7 +262,7 @@ class ProcurementDatabaseCase(unittest.IsolatedAsyncioTestCase):
                 quantity=stock,
             )
 
-    async def orders(self, day=DAY, *, store=STORE, article=ARTICLE, fbo=1, fbs=0, cancelled=0):
+    async def orders(self, day=DAY, *, store=STORE, article=ARTICLE, fbo=1, fbs=0, cancelled=0, amount=0):
         for index in range(fbo + fbs):
             await self.insert(
                 table_for(SalesOrderLineRecord),
@@ -266,7 +276,65 @@ class ProcurementDatabaseCase(unittest.IsolatedAsyncioTestCase):
                 synced_at=RUN.isoformat(),
                 quantity=1,
                 cancelled_quantity=int(index < cancelled),
+                order_amount=amount,
+                cancelled_amount=amount if index < cancelled else 0,
             )
+
+    async def buyout_snapshot(
+        self,
+        store,
+        article,
+        *,
+        received=4,
+        cancelled=1,
+        returned=0,
+        unknown=0,
+        days=30,
+        day=None,
+        partial=False,
+    ):
+        day = day or RUN.date()
+        snapshot = OzonBuyoutSnapshot(
+            formula_version=3,
+            store_slug=store,
+            day=day,
+            period_from=day - timedelta(days=days),
+            period_to=day - timedelta(days=1),
+            observed_at=RUN - (RUN.date() - day) - timedelta(minutes=10),
+            state="partial" if partial else "available",
+            missing_dates=(WEEK.start,) if partial else (),
+            products=(
+                OzonBuyoutProduct(
+                    article=article,
+                    received=received,
+                    returned=returned,
+                    cancelled=cancelled,
+                    unknown_cancelled=unknown,
+                    percent=100 * (received - returned) / (received + cancelled)
+                    if received + cancelled and not partial and not unknown
+                    else None,
+                ),
+            ),
+        )
+        await self.insert(
+            table_for(OzonBuyoutDailyRecord),
+            store_slug=store,
+            day=day.isoformat(),
+            payload=snapshot.model_dump_json(),
+        )
+
+    async def cabinet_defaults(self, store, percent):
+        values = OzonCabinetValues.model_validate(
+            {"buyout": {"default_percent": percent}, "goals": {"target_drr_percent": 7}}
+        )
+        await self.insert(
+            table_for(OzonCabinetRecord),
+            store_slug=store,
+            revision=1,
+            payload=values.model_dump_json(),
+            updated_at=OBSERVED.isoformat(),
+            updated_by="test",
+        )
 
     async def advertising(
         self,
@@ -345,8 +413,10 @@ class ProcurementDatabaseCase(unittest.IsolatedAsyncioTestCase):
         at=OBSERVED,
         record_day=None,
         price=1000,
+        seller_price_day=None,
         buyout=80,
         commission=300,
+        storage=0,
         corrections=(),
     ):
         saved = OzonMarginSnapshot(
@@ -354,6 +424,7 @@ class ProcurementDatabaseCase(unittest.IsolatedAsyncioTestCase):
             article=article,
             day=at.date(),
             observed_at=at,
+            seller_price_day=seller_price_day,
             buyout_percent=buyout,
             inputs=OzonMarginInputs(
                 seller_price=price,
@@ -361,7 +432,7 @@ class ProcurementDatabaseCase(unittest.IsolatedAsyncioTestCase):
                 fulfillment=0,
                 commission_amount=commission,
                 logistics_amount=0,
-                storage_amount=0,
+                storage_amount=storage,
                 acquiring_amount=0,
                 team_amount=0,
                 vat_amount=0,
@@ -672,12 +743,12 @@ class OzonProcurementRepositoryTests(ProcurementDatabaseCase):
         await flow.assert_partial(1, "tris", "CPC", "preliminary")
         self.assertEqual(next_due, flow.now + timedelta(minutes=1))
         row = flow.google.snapshot().rows[1]
-        self.assertEqual(row[4:], [1000, 800, 750, 80, "—", "—", "—", 20])
+        self.assertEqual(row[4:12], [1000, 800, 750, 80, "—", "—", "—", 20])
         flow.now += timedelta(minutes=1)
         await self.advertising(store="tris", amount=200, at=flow.now)
         await flow.step()
         await flow.assert_published(1, swaps=2)
-        self.assertEqual(flow.google.snapshot().rows[1], row[:8] + [250, 62.5, 25, 20])
+        self.assertEqual(flow.google.snapshot().rows[1][:12], row[:8] + [250, 62.5, 25, 20])
 
     # Тест-кейс: источники поменялись во время сборки.
     # allureid: 99c16494-69a3-4f97-b671-ca382881f950
@@ -765,13 +836,13 @@ class ProcurementSourceChecks(ProcurementDatabaseCase):
         for article, product_id in (("A-1", "7001"), ("B-1", "7002")):
             await self.product(store="toyka", article=article, product_id=product_id, stock=1)
             await self.margin(store="toyka", article=article, buyout=None, commission=None)
-        self.assertEqual([r[4:] for r in await self.rows()], [(None,) * 8] * 2)
+        self.assertEqual([r[4:12] for r in await self.rows()], [(None,) * 8] * 2)
         # When
         await flow.step()
         # Then
         await flow.assert_partial(2, "missing_prices", "toyka")
         for r in flow.google.snapshot().rows[1:3]:
-            self.assertEqual(r[4:], ["—"] * 8)
+            self.assertEqual(r[4:12], ["—"] * 8)
         self.assertNotIn("missing_economics", (await flow.state()).error)
 
     # Тест-кейс: непригодные наблюдения цен.
@@ -798,7 +869,7 @@ class ProcurementSourceChecks(ProcurementDatabaseCase):
         await flow.step()
         # Then
         [row] = await self.check_rows(flow, 1, "conflict", "missing_amount", "missing_time")
-        self.assertEqual(row[4:], ["—"] * 3 + [80] + ["—"] * 4)
+        self.assertEqual(row[4:12], ["—"] * 3 + [80] + ["—"] * 4)
 
     # Тест-кейс: время наблюдений вне московских суток.
     # allureid: 33c08632-aa14-47d8-8241-e3d8209c3b8c
@@ -833,7 +904,7 @@ class ProcurementSourceChecks(ProcurementDatabaseCase):
         await flow.step()
         # Then
         [row] = await self.check_rows(flow, 1, "wrong_day", "carried")
-        self.assertEqual(row[4:], [500, "—", "—", 80] + ["—"] * 4)
+        self.assertEqual(row[4:12], [500, "—", "—", 80] + ["—"] * 4)
 
     # Тест-кейс: неполное совпадение ключей истории цен.
     # allureid: 45fb2202-992e-47de-b449-95cd08b45ee4
@@ -852,7 +923,7 @@ class ProcurementSourceChecks(ProcurementDatabaseCase):
         await flow.step()
         # Then
         for row in await self.check_rows(flow, 2, "missing_prices"):
-            self.assertEqual(row[4:], ["—"] * 3 + [80] + ["—"] * 4)
+            self.assertEqual(row[4:12], ["—"] * 3 + [80] + ["—"] * 4)
 
     # Тест-кейс: данные служебного и неактивного товара.
     # allureid: ad5b969e-945f-4fed-9ab7-9bf59b3d0b87
@@ -874,7 +945,7 @@ class ProcurementSourceChecks(ProcurementDatabaseCase):
         await flow.step()
         # Then
         [row] = await self.check_rows(flow, 1, "missing_prices", "missing_economics")
-        self.assertEqual(row[3:], ["A-1"] + ["—"] * 8)
+        self.assertEqual(row[3:12], ["A-1"] + ["—"] * 8)
 
     # Тест-кейс: сохранённые снимки за пределами ключа и дня.
     # allureid: 15a60918-9e7f-470d-8872-60a61a6a79cd
@@ -899,7 +970,7 @@ class ProcurementSourceChecks(ProcurementDatabaseCase):
         await flow.step()
         # Then
         [row] = await self.check_rows(flow, 1, "missing_economics")
-        self.assertEqual(row[4:], [500] + ["—"] * 7)
+        self.assertEqual(row[4:12], [500] + ["—"] * 7)
 
     # Тест-кейс: разные подтверждения от двух товаров в выборке из ста.
     # allureid: 577781e4-a4d2-4967-9e37-e0c31a8ce3d3
@@ -940,7 +1011,7 @@ class ProcurementSourceChecks(ProcurementDatabaseCase):
                 expected[1] = 400
             elif row[3] == "B-1":
                 expected[3] = 60
-            self.assertEqual(row[4:], expected, row[3])
+            self.assertEqual(row[4:12], expected, row[3])
 
     # Тест-кейс: подтверждённые нули цены и выкупа.
     # allureid: c7a197aa-acc6-4e70-a565-f27c12370e26
@@ -957,7 +1028,7 @@ class ProcurementSourceChecks(ProcurementDatabaseCase):
         await flow.step()
         # Then
         [row] = await self.check_rows(flow, 1)
-        self.assertEqual(row[4:], [0, "—", "—", 0, "—", "—", "—", "—"])
+        self.assertEqual(row[4:12], [0, "—", "—", 0, "—", "—", "—", "—"])
         for amount in (row[4], row[7]):
             self.assertIn(type(amount), (int, float))
 
@@ -985,7 +1056,7 @@ class ProcurementSourceChecks(ProcurementDatabaseCase):
         await flow.step()
         # Then
         [row] = await self.check_rows(flow, 1)
-        self.assertEqual(row[4:], ["—", "—", 380, "—", "—", "—", "—", "—"])
+        self.assertEqual(row[4:12], ["—", "—", 380, "—", "—", "—", "—", "—"])
 
     # Тест-кейс: кабинет за пределами выборки.
     # allureid: 395bcf5d-f488-458c-bfe3-8309b91fa6bf
@@ -1019,8 +1090,8 @@ class ProcurementSourceChecks(ProcurementDatabaseCase):
         await flow.step()
         # Then
         active, paused = await self.check_rows(flow, 2)
-        self.assertEqual(active, ["ТРИС", 4455, 7002, "A-1", 500, "—", "—", 80, "—", "—", "—", "—"])
-        self.assertEqual(paused, ["ТРИС", 4455, 7001, "P-1"] + ["—"] * 8)
+        self.assertEqual(active, ["ТРИС", 4455, 7002, "A-1", 500, "—", "—", 80] + ["—"] * 5)
+        self.assertEqual(paused, ["ТРИС", 4455, 7001, "P-1"] + ["—"] * 9)
 
     # Тест-кейс: приостановлен весь кабинет, цены отсутствуют.
     # allureid: 9aadcfbf-f698-444e-b286-39df6f46968f
@@ -1036,8 +1107,8 @@ class ProcurementSourceChecks(ProcurementDatabaseCase):
         await flow.step()
         # Then
         first, second = await self.check_rows(flow, 2, "missing_prices", "missing_economics")
-        self.assertEqual(first[4:], ["—"] * 3 + [80] + ["—"] * 4)
-        self.assertEqual(second[4:], ["—"] * 8)
+        self.assertEqual(first[4:12], ["—"] * 3 + [80] + ["—"] * 4)
+        self.assertEqual(second[4:12], ["—"] * 8)
 
     # Тест-кейс: приостановлен весь кабинет, снимки отсутствуют.
     # allureid: bfdf65fb-4208-4a14-ad37-330ab2882763
@@ -1053,7 +1124,7 @@ class ProcurementSourceChecks(ProcurementDatabaseCase):
         await flow.step()
         # Then
         [row] = await self.check_rows(flow, 1, "missing_prices", "missing_economics")
-        self.assertEqual(row[4:], [550] + ["—"] * 7)
+        self.assertEqual(row[4:12], [550] + ["—"] * 7)
 
     # Тест-кейс: приостановленные товары подтверждают разные источники.
     # allureid: 6d08f1d1-0145-4eea-a906-62e2ba353089
@@ -1070,8 +1141,8 @@ class ProcurementSourceChecks(ProcurementDatabaseCase):
         await flow.step()
         # Then
         first, second = await self.check_rows(flow, 2)
-        self.assertEqual(first[3:], ["A-1", 550, "—", "—", "—", "—", "—", "—", "—"])
-        self.assertEqual(second[3:], ["B-1", "—", "—", "—", 80, "—", "—", "—", "—"])
+        self.assertEqual(first[3:12], ["A-1", 550, "—", "—", "—", "—", "—", "—", "—"])
+        self.assertEqual(second[3:12], ["B-1", "—", "—", "—", 80, "—", "—", "—", "—"])
 
     # Тест-кейс: обязательная реклама кабинета без отобранных товаров.
     # allureid: 53852057-be68-4a6d-a6e9-0c9816cf1dbd
@@ -1103,14 +1174,18 @@ class ProcurementSourceChecks(ProcurementDatabaseCase):
     # allureid: 1937bb61-603e-4689-a69b-a05ced28da32
     async def test_source_checks_use_batch_reads(self):
         """Тест-кейс: 1, 7 и 350 карточек с ценами и скорректированным выкупом у первых.
-        Ожидается по одному чтению цен, снимков и корректировок на весь отчёт.
+        Ожидается одинаковое число пакетных чтений цен, хранения, заказов, выкупа и рекламы.
         """
         # Given
         from app.infrastructure.async_job_repository import RUNS, SCHEDULES, STATES
+        from tests.infrastructure.ozon_storage_fixture import StorageFixture
 
-        reads = []
+        reads = Counter()
+        baseline = None
 
         def count_reads(conn, cursor, statement, params, context, many):
+            if not statement.lower().startswith(("select", "with")):
+                return
             for table in (
                 "ozon_prices_daily",
                 "ozon_margin_daily",
@@ -1119,9 +1194,16 @@ class ProcurementSourceChecks(ProcurementDatabaseCase):
                 "ozon_procurement_daily",
                 "ozon_buyout_daily",
                 "ozon_procurement_recovery",
+                "ozon_storage_daily",
+                "ozon_storage_runs",
+                "marketplace_stock_daily_history",
+                "ozon_order_days",
+                "sales_order_lines",
+                "ozon_advertising_source_windows",
+                "ozon_cabinet_settings",
             ):
-                if statement.lower().startswith("select") and table in statement:
-                    reads.append(table)
+                if table in statement:
+                    reads[table] += 1
 
         engine = self.db.engine.sync_engine
         event.listen(engine, "before_cursor_execute", count_reads)
@@ -1134,6 +1216,15 @@ class ProcurementSourceChecks(ProcurementDatabaseCase):
                         for table in (RUNS, STATES, SCHEDULES):
                             await db.execute(table.delete())
                 flow = await self.schedule()
+                for store in stores:
+                    if (dict(constants.OZON_PROCUREMENT.accounts)[store], "A-0") in expected:
+                        continue
+                    fixture = StorageFixture(self.db, store, "A-0")
+                    await fixture.coverage(DAY - timedelta(days=29), DAY - timedelta(days=22))
+                    await fixture.report(DAY - timedelta(days=1), free=True)
+                    await self.orders(store=store, article="A-0", fbo=0, fbs=1, amount=1000)
+                    await self.buyout_snapshot(store, "A-0")
+                    await self.advertising(WEEK.start, 80, store=store, article="A-0")
                 async with self.batch():
                     for store in stores:
                         account = dict(constants.OZON_PROCUREMENT.accounts)[store]
@@ -1151,6 +1242,8 @@ class ProcurementSourceChecks(ProcurementDatabaseCase):
                                 store=store,
                                 article=article,
                                 buyout=75,
+                                seller_price_day=DAY,
+                                storage=0 if index else None,
                                 corrections=(OzonCalendarOverride(field="buyout_percent", value=60),)
                                 if not index
                                 else (),
@@ -1160,33 +1253,33 @@ class ProcurementSourceChecks(ProcurementDatabaseCase):
                 reads.clear()
                 await flow.step()
                 # Then
-                self.assertCountEqual(
-                    reads,
-                    [
-                        "ozon_prices_daily",
-                        "ozon_margin_daily",
-                        "economics_daily",
-                        "ozon_procurement_prices",
-                        "ozon_procurement_daily",
-                        "ozon_buyout_daily",
-                        "ozon_procurement_recovery",
-                    ],
-                )
+                if baseline is None:
+                    baseline = reads.copy()
+                    self.assertTrue(reads["ozon_advertising_source_windows"])
+                    self.assertTrue(reads["sales_order_lines"])
+                    self.assertTrue(reads["ozon_storage_daily"])
+                self.assertEqual(reads, baseline)
                 await flow.assert_published(len(stores) * size)
                 rows = flow.google.snapshot().rows[1:]
                 self.assertEqual({(r[0], r[3]): (r[4], r[7]) for r in rows if r[0]}, expected)
+                self.assertEqual(
+                    [r[8:11] + r[12:] for r in rows if r[3] == "A-0"],
+                    [[300, 75, 30, 10]] * len(stores),
+                )
 
     # Тест-кейс: неполное покрытие заказов не подтверждает ноль.
     # allureid: 4b01ebd4-ccac-49fb-9ece-52a9293a6833
     async def test_unconfirmed_fbs(self):
         """Тест-кейс: есть расход, FBO закрыт, FBS за Y не подтверждён.
-        Ожидается частичная выдача, затем закрытие без замены A–L после подтверждения нуля.
+        Ожидается подтверждение нуля по I–K и дополнение M без замены A–L.
         """
         # Given
         await self.product(stock=1)
         await self.margin()
         await self.full_price(store=STORE, article=ARTICLE, product_id="2233", seller=60)
         await self.advertising(amount=150)
+        await self.orders(WEEK.start, amount=1250)
+        await self.cabinet_defaults(STORE, 80)
         c = ozon_order_days.c
         missing_fbs = (c.store_slug == STORE) & (c.day == DAY.isoformat()) & (c.scheme == "fbs")
         async with self.db.transaction(write=True) as db:
@@ -1197,15 +1290,16 @@ class ProcurementSourceChecks(ProcurementDatabaseCase):
         await flow.step()
         # Then
         self.assertEqual((await flow.state()).status, "partial")
-        await flow.assert_partial(1, "orders_incomplete")
+        await flow.assert_partial(
+            1, "products=1", f"orders_incomplete {DAY} {STORE} I,J,K", f"orders_incomplete {DAY} {STORE} M"
+        )
         issued = flow.google.snapshot().rows
-        self.assertEqual(issued[1][4:], [60, 40, 36, 80, "—", "—", "—", 33.3333])
+        self.assertEqual(issued[1][4:], [60, 40, 36, 80, "—", "—", "—", 33.3333, "—"])
         await self.insert(ozon_order_days, **fbs)
         flow.now += timedelta(minutes=1)
         await flow.step()
-        self.assertEqual((await flow.state()).status, "success")
-        self.assertEqual(flow.google.swaps, 1)
-        self.assertEqual(flow.google.snapshot().rows, issued)
+        await flow.assert_published(1, swaps=2)
+        self.assertEqual(flow.google.snapshot().rows[1], issued[1][:12] + [15])
 
 
 CPC = AdvertisingSource.CPC
@@ -1229,7 +1323,8 @@ class ProcurementAdvertisingTests(ProcurementDatabaseCase):
             for store in STORES_OZON:
                 await self.product(store=store, article=CONTROL_ARTICLE, stock=1, product_id="7001")
                 await self.margin(store=store, article=CONTROL_ARTICLE)
-                await self.orders(store=store, article=CONTROL_ARTICLE, fbo=5)
+                await self.orders(store=store, article=CONTROL_ARTICLE, fbo=5, amount=1000)
+                await self.buyout_snapshot(store, CONTROL_ARTICLE)
                 await self.full_price(
                     store=store,
                     article=CONTROL_ARTICLE,
@@ -1299,25 +1394,43 @@ class ProcurementAdvertisingTests(ProcurementDatabaseCase):
         return ok, next(item for item in reports if item.source == source)
 
     async def issue(self, *, pending=(), absent=(), spent=()):
+        if absent:
+            await self.close_previous(TOYKA, ALL_PRODUCTS)
         flow = await self.schedule()
         due = await flow.step()
-        status = "partial" if pending else "success"
+        waiting = set(pending) | set(absent)
+        status = "partial" if waiting else "success"
         state = await flow.state()
         self.assertEqual(state.status, status, state.error)
         self.assertEqual((await flow.history())[-1].status, status)
         self.assertEqual(flow.google.swaps, 1)
         self.assertEqual(flow.google.marker["status"], status)
-        if pending:
+        if waiting:
             self.assertEqual(due, flow.now + timedelta(seconds=60))
             self.assertEqual(state.last_success_at, flow.previous_success)
-            self.assertIn(f"products={len(set(pending))}", state.error)
+            self.assertIn(f"products={len(waiting)}", state.error)
             self.assertIn(DAY.isoformat(), state.error)
             self.assertNotIn(CONTROL_ARTICLE, state.error)
             self.assertNotIn("1000", state.error)
         else:
             self.assertEqual(due, flow.now + timedelta(days=1))
-        self.assert_accounts(flow, pending=(*pending, *absent), spent=spent)
+        self.assert_accounts(flow, pending=waiting, spent=spent)
+        if absent:
+            self.assertIn(f"advertising_pending {DAY} toyka M count=1", state.error)
+            self.assertNotIn(f"advertising_pending {DAY} toyka I,J,K", state.error)
         return flow
+
+    async def close_previous(self, store, source):
+        await AsyncAdvertisingRepository(self.db).save(
+            AdvertisingSnapshot(
+                store_slug=store,
+                source=source,
+                period=AdvertisingPeriod(start=WEEK.start, end=DAY - timedelta(days=1)),
+                synced_at=OBSERVED,
+                finalized=True,
+                includes_cpc=False,
+            )
+        )
 
     def assert_accounts(self, flow, *, pending=(), spent=()):
         rows = flow.google.read_rows("'ОзонRBM'")[1:]
@@ -1325,8 +1438,10 @@ class ProcurementAdvertisingTests(ProcurementDatabaseCase):
         by_account = {row[0]: row for row in rows}
         for store, account in constants.OZON_PROCUREMENT.accounts:
             metrics = ["—"] * 3 if store in pending else [250, 62.5, 25] if store in spent else [300, 75, 30]
+            drr = "—" if store in pending else 5 if store in spent else 0
             self.assertEqual(
-                by_account[account], [account, 4455, 7001, CONTROL_ARTICLE, 1000, 800, 750, 80, *metrics, 20]
+                by_account[account],
+                [account, 4455, 7001, CONTROL_ARTICLE, 1000, 800, 750, 80, *metrics, 20, drr],
             )
 
     async def assert_reason(self, flow, store, source, reason):
@@ -1472,6 +1587,7 @@ class ProcurementAdvertisingTests(ProcurementDatabaseCase):
         """
         # Given
         await self.clear(TRIS, ALL_PRODUCTS)
+        await self.close_previous(TRIS, ALL_PRODUCTS)
         empty = AllProductsOrdersReport.model_validate({})
         # When
         ok, status = await self.load_report(TRIS, ALL_PRODUCTS, empty)
@@ -1487,7 +1603,7 @@ class ProcurementAdvertisingTests(ProcurementDatabaseCase):
     # allureid: 3a4f5b19-adce-4d56-aa4d-28eaf0291c41
     async def test_sidecar_absence(self):
         """Тест-кейс: В дневной истории TOYKA подтверждено отсутствие кампании за Y.
-        Ожидается итоговый пропуск без подстановки нулевого расхода.
+        Ожидается пропуск I–K без повтора по ним и ожидание недельного расхода по M.
         """
         # Given
         await self.clear(TOYKA, ALL_PRODUCTS)
@@ -1515,7 +1631,7 @@ class ProcurementAdvertisingTests(ProcurementDatabaseCase):
     # allureid: cdbb36e6-0571-47f2-a446-6e5fe4edcd99
     async def test_main_absence(self):
         """Тест-кейс: Загрузчик при закрытии получил 404 «Кампания не найдена».
-        Ожидается сохранение подтверждения отсутствия кампании после перезапуска.
+        Ожидается сохранение подтверждения отсутствия кампании и ожидание только M после перезапуска.
         """
         # Given
         await self.clear(TOYKA, ALL_PRODUCTS)
@@ -1605,7 +1721,7 @@ class ProcurementAdvertisingTests(ProcurementDatabaseCase):
     # allureid: 012ff954-bf1b-4fa4-8263-d6540656641e
     async def test_newer_absence(self):
         """Тест-кейс: В дневной истории есть подтверждение новее ошибки доступа.
-        Ожидается итоговый пропуск при подтверждённом отсутствии кампании.
+        Ожидается неприменимость дневного расхода при ожидании недельного ДРР.
         """
         # Given
         await self.source_error(TOYKA, ALL_PRODUCTS, "performance_permission_denied:403", CLOSING)
@@ -1724,7 +1840,7 @@ def no_attempt(store, source):
     # Тест-кейс: нет попытки по одному из 21 обязательных источников.
     async def test(self):
         """Тест-кейс: у одного магазина нет попытки по одному источнику.
-        Ожидается частичная запись и дополнение только I–K после финального отчёта.
+        Ожидается частичная запись и дополнение I–K и M после финального отчёта.
         """
         # Given
         await self.clear(store, source)
@@ -1791,6 +1907,721 @@ for slug, ad_source in ADVERTISING_CASES:
     setattr(
         ProcurementAdvertisingTests, f"test_missing_{slug}_{ad_source.value}", no_attempt(slug, ad_source)
     )
+
+
+class WeeklyDrrCase(ProcurementDatabaseCase):
+    store = TRIS
+    article = "0005"
+    daily = [1000, 800, 750, 50, 300, 75, 30, 20]
+
+    async def asyncSetUp(self):
+        from tests.integrations import test_ozon_procurement_sheet as sheets
+
+        asyncio.get_running_loop().set_debug(False)
+        run = datetime(2026, 12, 28, 5, tzinfo=TIME.moscow_timezone)
+        day = run.date() - timedelta(days=1)
+        self.enterContext(
+            patch.multiple(
+                sys.modules[__name__],
+                RUN=run,
+                DAY=day,
+                OBSERVED=run - timedelta(hours=6),
+                WEEK=AdvertisingPeriod(start=day - timedelta(days=6), end=day),
+            )
+        )
+        self.enterContext(patch.multiple(sheets, YESTERDAY=day, PREVIOUS=day - timedelta(days=1)))
+        await super().asyncSetUp()
+        self.flow = sheets.ScheduledSheet(self, self.db, self.repository())
+        self.flow.now = run - timedelta(days=1)
+        self.flow.previous_success = self.flow.now.astimezone(UTC).isoformat()
+        await self.flow.setup()
+        for module in ("ozon_procurement_repository", "ozon_economics_repository"):
+            clock = self.enterContext(patch(f"app.infrastructure.{module}.datetime", wraps=datetime))
+            clock.now.side_effect = lambda zone: self.flow.now.astimezone(zone)
+        self.site = OzonEconomicsRepository(self.db)
+        self.addAsyncCleanup(self.site.inbound.close)
+        async with self.db.transaction(write=True) as db:
+            await db.run_sync(
+                OrmBase.metadata.create_all,
+                tables=[
+                    OrmBase.metadata.tables["unit_economics_1c_product_settings"],
+                    OrmBase.metadata.tables["ozon_product_reputation"],
+                ],
+            )
+
+    async def seed(self, *, fbo=1, fbs=0, amount=1000, buyout=50, seller=1000, storefront=800, **snapshot):
+        async with self.batch():
+            await self.product(store=self.store, article=self.article, product_id="2233", sku="7001", stock=1)
+            await self.full_price(
+                store=self.store,
+                article=self.article,
+                product_id="2233",
+                seller=seller,
+                storefront=storefront,
+                card=750,
+            )
+            await self.margin(
+                store=self.store, article=self.article, buyout=buyout, at=OBSERVED, seller_price_day=DAY
+            )
+            await self.orders(DAY, store=self.store, article=self.article, fbo=fbo, fbs=fbs, amount=amount)
+            await self.buyout_snapshot(self.store, self.article, **snapshot)
+
+    async def card(self):
+        query = OzonProductsQuery(stores=(self.store,), article=self.article, period_from=DAY, period_to=DAY)
+        [card] = (await self.site.products(query, DAY, True, today=RUN.date())).products
+        self.assertEqual(card.calculator.advertising_week.period, WEEK)
+        return card.calculator
+
+    async def ad(self, age, amount, source=CPC, *, extra=(), at=None):
+        await self.advertising(
+            DAY - timedelta(days=age),
+            amount,
+            store=self.store,
+            article=self.article,
+            source=source,
+            at=at or RUN,
+            extra_facts=extra,
+        )
+
+    @staticmethod
+    def expense(age, kind, amount, article):
+        return AdvertisingFact(
+            day=DAY - timedelta(days=age),
+            raw_type="SKU",
+            kind=kind,
+            amount=amount,
+            article=article,
+            allocation="direct" if article else "unallocated",
+        )
+
+    def assert_row(self, drr, daily=None):
+        [header, row] = self.flow.google.read_rows("'ОзонRBM'")
+        self.assertEqual(header[12:], ["ДРР"])
+        self.assertEqual(row[:4], [dict(constants.OZON_PROCUREMENT.accounts)[self.store], 7001, 2233, "0005"])
+        self.assertEqual(row[4:12], daily if daily is not None else self.daily)
+        self.assertEqual(row[12], drr)
+        if drr != "—":
+            self.assertIn(type(row[12]), (int, float))
+
+    async def assert_waiting(self, reason, daily=None):
+        await self.flow.assert_partial(1, "products=1", f"{reason} {DAY} {self.store} M count=1")
+        self.assert_row("—", daily)
+        self.assertEqual((await self.flow.state()).error.count("count="), 1)
+
+
+class WeeklyDrrTests(WeeklyDrrCase):
+    # Тест-кейс: CPC в начале недели, три вида CPO и баннер в конце.
+    # allureid: b99b43a9-1310-4533-ac64-b597b488a0a8
+    async def test_weekly_total(self):
+        """Тест-кейс: CPC в начале недели, три вида CPO и баннер в конце.
+        Ожидается общий ДРР 12,345%, в M число 12,35 при дневном H = 50%.
+        """
+        # Given
+        await self.seed(fbo=0, fbs=1)
+        await self.cabinet_defaults(self.store, 90)
+        await self.orders(WEEK.start, store=self.store, article=self.article, amount=1500)
+        await self.ad(6, 100)
+        await self.ad(1, 50, SELECTED, extra=(self.expense(1, "cpo_combo", 20, self.article),))
+        await self.ad(1, 25, ALL_PRODUCTS)
+        await self.ad(
+            1, 0, AdvertisingSource.CAMPAIGNS, extra=(self.expense(1, "banner", "51.90", self.article),)
+        )
+        # When
+        card = await self.card()
+        await self.flow.step()
+        # Then
+        self.assertEqual((card.turnover, card.buyout_percent), (2500, 80))
+        self.assertEqual(card.advertising_week.spend, Decimal("246.90"))
+        self.assertEqual(card.total_drr, Decimal("12.345"))
+        self.assert_row(12.35)
+        await self.flow.assert_published(1)
+
+    # Тест-кейс: Пауза, подтверждённый ноль заказов за Y и оборот ранее.
+    # allureid: a46e843d-bd36-400b-92af-aeea71dcd782
+    async def test_paused(self):
+        """Тест-кейс: Пауза, подтверждённый ноль заказов за Y и оборот ранее.
+        Ожидается число 12,5 в M, ожидание только дневных цен и L.
+        """
+        # Given
+        await self.product(store=TRIS, article=self.article, product_id="2233", sku="7001")
+        await self.orders(DAY - timedelta(days=4), store=TRIS, article=self.article, amount=1000)
+        await self.buyout_snapshot(TRIS, self.article)
+        await self.buyout_snapshot(TRIS, self.article, day=DAY, received=7, cancelled=3)
+        await self.ad(4, 100)
+        query = OzonProductsQuery(stores=(TRIS,), period_from=WEEK.start, period_to=DAY)
+        cabinet = (await OzonCabinetRepository(self.db).parameters((TRIS,), RUN.date(), RUN))[TRIS]
+        reports = await AsyncAdvertisingRepository(self.db).overlapping((TRIS,), WEEK)
+        reference = calculator(
+            RUN.date(),
+            await AsyncTurnoverRepository(self.db).load(query, today=RUN.date()),
+            source_days(WEEK, reports),
+            store=TRIS,
+            article=self.article,
+            buyout=cabinet.for_product(self.article, None, OzonProductGoals()).buyout,
+            credentials_present=True,
+        )
+        # When
+        catalog = await self.site.catalog(STORES_OZON, stock_view=OzonStockView.ALL, today=RUN.date())
+        await self.flow.step()
+        # Then
+        self.assertEqual([(p.article, p.stock_paused) for p in catalog.products], [("0005", True)])
+        self.assertEqual(reference.total_drr, Decimal("12.5"))
+        await self.flow.assert_partial(1, "products=1", "missing_prices")
+        self.assert_row(12.5, ["—", "—", "—", 70, "—", "—", "—", "—"])
+        self.assertNotRegex((await self.flow.state()).error, r"tris [IJKM]")
+
+    # Тест-кейс: Подтверждённое отсутствие расходов за все семь дней.
+    # allureid: daf58c61-57c1-4286-b7ff-e6d136dea683
+    async def test_zero_spend(self):
+        """Тест-кейс: Подтверждённое отсутствие расходов за все семь дней.
+        Ожидается числовой ноль без повтора.
+        """
+        # Given
+        await self.seed(fbo=0, fbs=1)
+        # When
+        card = await self.card()
+        due = await self.flow.step()
+        # Then
+        self.assertEqual((card.turnover, card.advertising_week.spend, card.total_drr), (1000, 0, 0))
+        self.assert_row(0)
+        await self.flow.assert_published(1)
+        self.assertEqual(due, RUN + timedelta(days=1))
+
+    # Тест-кейс: У товара есть CPC, но нет ни одного заказа недели.
+    # allureid: 8f744f99-2ec9-4088-8ff1-47a12794cb61
+    async def test_zero_turnover(self):
+        """Тест-кейс: У товара есть CPC, но нет ни одного заказа недели.
+        Ожидается прочерк без ожидания по M и I–K.
+        """
+        # Given
+        await self.seed(fbo=0)
+        await self.ad(5, 100)
+        # When
+        card = await self.card()
+        due = await self.flow.step()
+        # Then
+        self.assertEqual((card.turnover, card.advertising_week.spend, card.total_drr), (0, 100, None))
+        self.assert_row("—", [1000, 800, 750, 50, "—", "—", "—", 20])
+        await self.flow.assert_published(1)
+        self.assertEqual(due, RUN + timedelta(days=1))
+
+    # Тест-кейс: Возвращена единственная полученная штука, подстановки нет.
+    # allureid: 1211aaf4-4810-49d3-9d7d-b56659124176
+    async def test_zero_buyout(self):
+        """Тест-кейс: Возвращена единственная полученная штука, подстановки нет.
+        Ожидается прочерк M при нулевом выкупе D, показатели за Y сохраняются.
+        """
+        # Given
+        await self.seed(received=1, cancelled=0, returned=1)
+        await self.ad(5, 100)
+        # When
+        card = await self.card()
+        await self.flow.step()
+        # Then
+        self.assertEqual((card.turnover, card.buyout_percent, card.total_drr), (1000, 0, None))
+        self.assertFalse(card.buyout.default_applied)
+        self.assert_row("—")
+        await self.flow.assert_published(1)
+
+    # Тест-кейс: Завершённых исходов нет, кабинет задаёт выкуп 75%.
+    # allureid: 7776313c-aa8d-4c63-b2d2-68ba61e4c97a
+    async def test_cabinet_default(self):
+        """Тест-кейс: Завершённых исходов нет, кабинет задаёт выкуп 75%.
+        Ожидается общий ДРР 10% по выкупу кабинета, дневной H остаётся 50%.
+        """
+        # Given
+        await self.seed(fbs=1, received=0, cancelled=0)
+        await self.cabinet_defaults(TRIS, 75)
+        await self.ad(4, 150)
+        # When
+        card = await self.card()
+        await self.flow.step()
+        # Then
+        self.assertTrue(card.buyout.default_applied)
+        self.assertIsNone(card.buyout.actual_percent)
+        self.assertEqual((card.turnover, card.buyout_percent, card.total_drr), (2000, 75, 10))
+        self.assert_row(10)
+        await self.flow.assert_published(1)
+
+    # Тест-кейс: Вместо 30 суток есть лишь 14, подстановка не задана.
+    # allureid: 4938b5db-a377-496d-bf61-7f3fcf95711b
+    async def test_obsolete_buyout(self):
+        """Тест-кейс: Вместо 30 суток есть лишь 14, подстановка не задана.
+        Ожидается ожидание выкупа только по M без использования H.
+        """
+        # Given
+        await self.seed(fbo=0, fbs=1, days=14)
+        await self.ad(3, 80)
+        # When
+        card = await self.card()
+        due = await self.flow.step()
+        # Then
+        self.assertEqual((card.turnover, card.buyout_percent, card.total_drr), (1000, None, None))
+        await self.assert_waiting("missing_buyout")
+        self.assertEqual(due, RUN + timedelta(seconds=60))
+
+    # Тест-кейс: Ранняя, поздняя и неизвестная стадии отмен.
+    # allureid: e4fe4570-9008-4bd1-b8a4-b2fa2fd32e5a
+    async def test_cancellation_stages(self):
+        """Тест-кейс: Ранняя, поздняя и неизвестная стадии отмен.
+        Ожидается учёт 300 ₽ поздней отмены и полный ДРР по подтверждённым исходам.
+        """
+        # Given
+        await self.seed(unknown=1)
+        await self.cabinet_defaults(TRIS, 90)
+        day = DAY - timedelta(days=2)
+        for amount, after in ((200, False), (300, True), (100, None)):
+            await self.insert(
+                table_for(SalesOrderLineRecord),
+                store_slug=TRIS,
+                marketplace="OZON",
+                article=self.article,
+                order_key=str(amount),
+                line_key="line",
+                scheme="fbo" if after is None else "fbs",
+                ordered_at=f"{day}T12:00:00+03:00",
+                synced_at=RUN.isoformat(),
+                quantity=1,
+                cancelled_quantity=1,
+                order_amount=amount,
+                cancelled_amount=amount,
+                raw_json=json.dumps({"cancellation": {"cancelled_after_ship": after}}),
+            )
+        await self.ad(2, 104)
+        # When
+        card = await self.card()
+        await self.flow.step()
+        # Then
+        self.assertEqual(card.buyout.unknown_cancelled, 1)
+        self.assertFalse(card.buyout.default_applied)
+        self.assertFalse(card.advertising_week.complete)
+        self.assertEqual((card.turnover, card.buyout_percent, card.total_drr), (1300, 80, 10))
+        self.assert_row(10)
+        await self.flow.assert_published(1)
+
+    # Тест-кейс: Стадия и сумма отмены неизвестны в агрегате за Y−2.
+    # allureid: a1599d52-ec65-4451-83b2-4a760f5e36db
+    async def test_missing_cancellation_amount(self):
+        """Тест-кейс: Стадия и сумма отмены неизвестны в агрегате за Y−2.
+        Ожидается отсутствие ТО и M, остальные показатели дневной строки неизменны.
+        """
+        # Given
+        await self.seed(fbo=0, fbs=1, unknown=1)
+        day = DAY - timedelta(days=2)
+        await self.orders(day, store=TRIS, article=self.article, cancelled=1, amount=300)
+        await self.ad(2, 80)
+        read_source = AsyncTurnoverRepository.read
+
+        async def missing_amount(repository, query, **kwargs):
+            source = await read_source(repository, query, **kwargs)
+            return replace(
+                source,
+                amounts=tuple(
+                    row.model_copy(update={"unknown_cancelled_amount": None}) if row.day == day else row
+                    for row in source.amounts
+                ),
+            )
+
+        # When
+        with patch.object(AsyncTurnoverRepository, "read", missing_amount):
+            card = await self.card()
+            await self.flow.step()
+        # Then
+        self.assertEqual((card.turnover, card.buyout_percent, card.total_drr), (None, 80, None))
+        await self.assert_waiting("orders_incomplete")
+
+    # Тест-кейс: Не закрыт FBS за первый день недели.
+    # allureid: 3c1096b9-e75f-44df-b775-b5d593d6bca5
+    async def test_incomplete_orders(self):
+        """Тест-кейс: Не закрыт FBS за первый день недели.
+        Ожидается ожидание заказов только по M при полном расчёте дня Y.
+        """
+        # Given
+        await self.seed(fbo=2, partial=True)
+        await self.cabinet_defaults(TRIS, 80)
+        await self.ad(5, 160)
+        c = ozon_order_days.c
+        async with self.db.transaction(write=True) as db:
+            await db.execute(
+                ozon_order_days.delete().where(
+                    c.store_slug == TRIS, c.day == WEEK.start.isoformat(), c.scheme == "fbs"
+                )
+            )
+        control = build_table(DAY, await self.repository().load(STORES_OZON, DAY))
+        failed = OzonOrderDayState(
+            store_slug=TRIS,
+            scheme="fbs",
+            day=WEEK.start,
+            listed=False,
+            finalized=False,
+            ok=False,
+            attempted_at=RUN,
+        )
+        await self.insert(
+            ozon_order_days,
+            store_slug=TRIS,
+            day=WEEK.start.isoformat(),
+            scheme="fbs",
+            payload=failed.model_dump_json(),
+        )
+        await self.insert(
+            table_for(SalesSyncStateRecord),
+            store_slug=TRIS,
+            marketplace="OZON",
+            ok=0,
+            last_attempt_at=RUN.isoformat(),
+            error="sync failed",
+        )
+        # When
+        card = await self.card()
+        await self.flow.step()
+        # Then
+        self.assertEqual((card.turnover, card.buyout_percent, card.total_drr), (None, 80, None))
+        self.assertEqual(card.advertising_week.missing_dates, (WEEK.start,))
+        self.assertEqual(card.advertising_week.spend, 160)
+        self.assertEqual(list(control.rows[0][4:12]), self.daily)
+        await self.assert_waiting("orders_incomplete")
+        self.assertEqual((await self.flow.state()).error, control.summary)
+
+        async with self.db.transaction(write=True) as db:
+            failed_today = failed.model_copy(update={"day": DAY, "listed": True, "finalized": True})
+            await db.execute(
+                ozon_order_days.update()
+                .where(c.store_slug == TRIS, c.day == DAY.isoformat(), c.scheme == "fbs")
+                .values(payload=failed_today.model_dump_json())
+            )
+        sync = table_for(SalesSyncStateRecord)
+        for ok in (0, 1):
+            with self.subTest(store_ok=ok):
+                async with self.db.transaction(write=True) as db:
+                    await db.execute(
+                        sync.update()
+                        .where(sync.c.store_slug == TRIS, sync.c.marketplace == "OZON")
+                        .values(ok=ok, error=None if ok else "sync failed")
+                    )
+                incomplete = build_table(DAY, await self.repository().load(STORES_OZON, DAY))
+                self.assertEqual(incomplete.rows[0][8:11], (None, None, None))
+                self.assertIn(f"orders_incomplete {DAY} {TRIS} I,J,K count=1", incomplete.summary)
+
+    # Тест-кейс: Устранено отсутствие привязки CPC за Y−1.
+    # allureid: 9e2b7148-1733-4f9d-8c04-c08e985beb3c
+    async def test_supplement_cpc(self):
+        """Тест-кейс: Устранено отсутствие привязки CPC за Y−1.
+        Ожидается дополнение только M и переход к полному выпуску за тот же Y.
+        """
+        # Given
+        await self.seed(fbo=2)
+        await self.ad(3, 120, SELECTED)
+        await self.ad(1, 0, extra=(self.expense(1, "cpc", 40, None),))
+        # When
+        first = await self.card()
+        due = await self.flow.step()
+        previous_row = self.flow.google.snapshot().rows[1]
+        # Then
+        self.assertIsNone(first.total_drr)
+        self.assertEqual(due, RUN + timedelta(seconds=60))
+        await self.assert_waiting("advertising_pending")
+        self.flow.now = due
+        await self.ad(1, 40, at=due)
+        self.assertEqual((await self.card()).total_drr, 10)
+        self.assertEqual(await self.flow.step(), RUN + timedelta(days=1))
+        await self.flow.assert_published(1, swaps=2)
+        self.assertEqual(self.flow.google.snapshot().rows[1], previous_row[:12] + [10])
+        self.assertEqual([row.status for row in await self.flow.history()], ["success", "partial", "success"])
+
+    # Тест-кейс: Баннеры товара, чужой и без привязки при неподдерживаемом VK.
+    # allureid: 3b2b39c6-9ca9-4351-865d-6a5005fbd5e3
+    async def test_banner(self):
+        """Тест-кейс: Баннеры товара, чужой и без привязки при неподдерживаемом VK.
+        Ожидается учёт 16 ₽ баннера своего товара и ДРР 12%.
+        """
+        # Given
+        await self.seed()
+        await self.ad(3, 60)
+        await self.ad(3, 20, SELECTED)
+        await AsyncAdvertisingRepository(self.db).save(
+            AdvertisingSnapshot(
+                store_slug=TRIS,
+                source=AdvertisingSource.CAMPAIGNS,
+                period=WEEK,
+                synced_at=RUN,
+                includes_cpc=False,
+                finalized=True,
+                unavailable_kinds=("vk",),
+                facts=tuple(
+                    self.expense(3, "banner", amount, key)
+                    for amount, key in ((16, self.article), (30, None), (40, "other"))
+                ),
+            )
+        )
+        # When
+        card = await self.card()
+        await self.flow.step()
+        # Then
+        self.assertTrue(card.advertising_week.other_incomplete)
+        self.assertEqual((card.other_spend, card.advertising_week.spend, card.total_drr), (16, 96, 12))
+        self.assert_row(12)
+        await self.flow.assert_published(1)
+
+    # Тест-кейс: Расход больше ожидаемого оборота.
+    # allureid: 2cf47bbc-f762-4061-8a51-6a5fb855eed6
+    async def test_above_100(self):
+        """Тест-кейс: Расход больше ожидаемого оборота.
+        Ожидается число 120 в M при расчётной цене Y, отличной от суммы заказа.
+        """
+        # Given
+        await self.seed(fbo=0, fbs=1, amount=200, received=1)
+        await self.ad(4, 120)
+        # When
+        card = await self.card()
+        await self.flow.step()
+        # Then
+        self.assertEqual((card.turnover, card.buyout_percent, card.total_drr), (200, 50, 120))
+        self.assert_row(120)
+        await self.flow.assert_published(1)
+
+    # Тест-кейс: У TOYKA за Y−1 подтверждено отсутствие кампании без принятого отчёта.
+    # allureid: e30d3b5a-af52-4d8e-a864-31cf5de43526
+    async def test_toyka_yesterday(self):
+        """Тест-кейс: У TOYKA за Y−1 подтверждено отсутствие кампании без принятого отчёта.
+        Ожидается ожидание CPO_ALL только по M при полной экономике Y.
+        """
+        # Given
+        self.store = TOYKA
+        await self.seed()
+        await self.ad(3, 80)
+        missing = DAY - timedelta(days=1)
+        async with self.db.transaction(write=True) as db:
+            await db.execute(
+                WINDOWS.delete().where(WINDOWS.c.store_slug == TOYKA, WINDOWS.c.source == ALL_PRODUCTS)
+            )
+        repo = AsyncAdvertisingRepository(self.db)
+        for period in (
+            AdvertisingPeriod(start=WEEK.start, end=missing - timedelta(days=1)),
+            AdvertisingPeriod(start=DAY, end=DAY),
+        ):
+            await repo.save(
+                AdvertisingSnapshot(
+                    store_slug=TOYKA, source=ALL_PRODUCTS, period=period, synced_at=RUN, finalized=True
+                )
+            )
+        await repo.fail(
+            AdvertisingSourceStatus(
+                store_slug=TOYKA,
+                source=ALL_PRODUCTS,
+                period=AdvertisingPeriod(start=missing, end=missing),
+                state="missing",
+                historical_campaign_absent=True,
+                attempted_at=RUN - timedelta(days=1),
+            )
+        )
+        # When
+        card = await self.card()
+        await self.flow.step()
+        # Then
+        self.assertEqual(card.turnover, 1000)
+        self.assertIsNone(card.order_spend)
+        self.assertIsNone(card.total_drr)
+        await self.assert_waiting("advertising_pending")
+
+    # Тест-кейс: В недельном окне ошибка обновления после принятого CPC.
+    # allureid: 12fa1f31-a54d-4a59-9206-4f8d79fa4780
+    async def test_stale_weekly_cpc(self):
+        """Тест-кейс: В недельном окне ошибка обновления после принятого CPC.
+        Ожидается ожидание M без переноса ошибки на день Y.
+        """
+        # Given
+        await self.seed(buyout=80)
+        age = 4
+        day = DAY - timedelta(days=age)
+        await self.ad(age, 80)
+        self.assertEqual((await self.card()).total_drr, 10)
+        await AsyncAdvertisingRepository(self.db).fail(
+            AdvertisingSourceStatus(
+                store_slug=TRIS,
+                source=CPC,
+                period=AdvertisingPeriod(start=day, end=day),
+                state="error",
+                attempted_at=RUN + timedelta(seconds=1),
+                error="update_failed",
+            )
+        )
+        # When
+        card = await self.card()
+        await self.flow.step()
+        # Then
+        self.assertIsNone(card.total_drr)
+        self.assertIn(day, card.advertising_week.partial_dates)
+        await self.assert_waiting("advertising_pending", [1000, 800, 750, 80, 300, 75, 30, 20])
+
+    # Тест-кейс: Смена недельной рекламы при чтении, затем новое подтверждение цены.
+    # allureid: 087ca35b-314e-4b4c-8840-7725e128b86d
+    async def test_week_changed(self):
+        """Тест-кейс: Смена недельной рекламы при чтении, затем новое подтверждение цены.
+        Ожидается единственная публикация второй согласованной пары F и M.
+        """
+        # Given
+        await self.seed(seller=500, storefront=400)
+        await self.ad(3, 80)
+        self.assertEqual((await self.card()).total_drr, 10)
+        revision = OzonListRevisionReader(self.db, None)
+        versions = []
+
+        async def change_before_check():
+            if len(versions) == 1:
+                await self.ad(3, 120, at=RUN + timedelta(seconds=1))
+            elif len(versions) == 2:
+                async with self.db.transaction(write=True) as db:
+                    await db.execute(table_for(OzonPriceDailyRecord).delete())
+                await self.full_price(
+                    store=TRIS, article=self.article, product_id="2233", seller=500, storefront=450, card=750
+                )
+            versions.append(await revision())
+            return versions[-1]
+
+        self.revision.side_effect = change_before_check
+        # When
+        due = await self.flow.step()
+        # Then
+        self.assertEqual(len(versions), 4)
+        self.assertNotEqual(versions[0], versions[1])
+        self.assertEqual(versions[2], versions[3])
+        self.assertEqual((await self.card()).total_drr, 15)
+        self.assert_row(15, [500, 450, 750, 50, 300, 75, 30, 10])
+        self.assertEqual([row.status for row in await self.flow.history()], ["success", "success"])
+        self.assertIn("rereads=1", (await self.flow.state()).error)
+        self.assertEqual(self.flow.google.swaps, 1)
+        self.assertEqual(due, RUN + timedelta(days=1))
+
+    # Тест-кейс: Сбой чтения рекламы до начала дня Y.
+    # allureid: 3a9c32a7-0b0f-4ed9-9e5a-13f749678762
+    async def test_week_unavailable(self):
+        """Тест-кейс: Сбой чтения рекламы до начала дня Y.
+        Ожидается технический отказ без раскрытия данных и изменения прошлой публикации.
+        """
+        # Given
+        await self.seed()
+        read = AsyncAdvertisingRepository.overlapping
+        previous = self.flow.google.publications.versions.copy()
+
+        async def fail_week(repo, stores, period, **options):
+            if period.start < DAY:
+                raise OSError("sensitive 11950.52 test-secret")
+            return await read(repo, stores, period, **options)
+
+        # When
+        with patch.object(AsyncAdvertisingRepository, "overlapping", fail_week):
+            due = await self.flow.step()
+        # Then
+        await self.flow.assert_blocked(f"source_unavailable {DAY} OSError")
+        self.assertEqual(self.flow.google.publications.versions, previous)
+        self.assertEqual([row.status for row in await self.flow.history()], ["success", "error"])
+        self.assertEqual(due, RUN + timedelta(seconds=60))
+
+    # Тест-кейс: Семь кабинетов, паузы на границе активности и смена каталога между попытками.
+    # allureid: 764beaf2-8d96-4b20-b094-affc38201cbc
+    async def test_first_publication_catalog(self):
+        """Тест-кейс: Семь кабинетов, паузы на границе активности и смена каталога между попытками.
+        Ожидается ровно девять пар из «Все», неизменный повтор и новый отбор на следующий день.
+        """
+        # Given
+        from app.config import settings
+        from app.dto.identity import User
+        from tests.infrastructure.ozon_storage_fixture import StorageFixture
+        from tests.web.ozon_stock_fixture import stock_app
+
+        accounts = {label: store for store, label in constants.OZON_PROCUREMENT.accounts}
+        expected = []
+        async with self.batch():
+            for index, (store, _) in enumerate(constants.OZON_PROCUREMENT.accounts, 1):
+                await self.product(
+                    store=store, article="0005", stock=1, sku=str(7000 + index), product_id=str(2000 + index)
+                )
+                expected.append((store, "0005", 7000 + index, 2000 + index))
+            for index, key in enumerate(("P", "Q", "R"), 8):
+                await self.product(
+                    store=TRIS, article=key, sku=str(7000 + index), product_id=str(2000 + index)
+                )
+                if key != "R":
+                    expected.append((TRIS, key, 7000 + index, 2000 + index))
+            await self.product(store=TRIS, article="S", stock=1, service=True)
+            await self.orders(date(2026, 12, 7), store=TRIS, article="P", cancelled=1)
+            await self.orders(date(2026, 12, 6), store=TRIS, article="R")
+        await self.advertising(date(2026, 12, 20), 1, store=TRIS, article="R", at=RUN)
+        await self.advertising(WEEK.start, 1, store=TRIS, article="Q", at=RUN)
+
+        config = settings.model_copy(
+            update={"economics_preview_enabled": True, "ozon_advertising_daily_path": None}
+        )
+        self.enterContext(patch("app.access.economics_preview.settings", config))
+        self.enterContext(patch("app.web.routers.ozon_economics.settings", config))
+        user = User(id=1, full_name="Fixture", login="fixture", created_at=RUN)
+        app = stock_app(config, SimpleNamespace(user_for_token=lambda token: user))
+        app.state.async_resources = SimpleNamespace(database=self.db)
+        client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+            cookies={"paketa_session": "fixture"},
+            headers={"Accept-Encoding": "identity"},
+        )
+        self.addAsyncCleanup(client.aclose)
+
+        async def website():
+            response = await client.get("/api/unit-economics-1c/ozon/catalog?stock=all")
+            self.assertEqual(response.status_code, 200)
+            return sorted(
+                (p["store_slug"], p["article"], int(p["mp_sku"]), int(p["mp_product_id"]))
+                for p in response.json()["products"]
+            )
+
+        def published():
+            return [(accounts[r[0]], r[3], r[1], r[2]) for r in self.flow.google.read_rows("'ОзонRBM'")[1:]]
+
+        full = await self.site.catalog(
+            STORES_OZON, stock_view=OzonStockView.ALL, today=RUN.date(), omit_inactive=False
+        )
+        self.assertCountEqual([p.article for p in full.products], ["0005"] * 7 + ["P", "Q", "R"])
+        first = await website()
+        prepared = await self.repository().load(STORES_OZON, DAY)
+        # When
+        await self.flow.step()
+        # Then
+        self.assertEqual(first, sorted(expected))
+        self.assertEqual(
+            sorted(
+                (p.product.store_slug, p.product.article, int(p.product.mp_sku), int(p.product.mp_product_id))
+                for p in prepared
+            ),
+            first,
+        )
+        self.assertEqual(published(), first)
+        await self.flow.assert_partial(9, "missing_prices")
+        async with self.db.transaction(write=True) as db:
+            stock = table_for(StockItemRecord)
+            await db.execute(stock.delete().where(stock.c.store_slug == TRIS, stock.c.article == "P"))
+        await self.product(store=TRIS, article="5", stock=1, sku="7011", product_id="2011")
+        self.flow.now += timedelta(minutes=1)
+        await self.flow.step()
+        self.assertEqual(published(), first)
+        self.flow.now += timedelta(days=1, minutes=-1)
+        await StorageFixture(self.db, TRIS).coverage(RUN.date(), RUN.date())
+        for source in AdvertisingSource:
+            await AsyncAdvertisingRepository(self.db).save(
+                AdvertisingSnapshot(
+                    store_slug=TRIS,
+                    source=source,
+                    period=AdvertisingPeriod(start=DAY, end=RUN.date()),
+                    includes_cpc=False,
+                    finalized=True,
+                    synced_at=self.flow.now,
+                    facts=(self.expense(0, "cpc", 1, "Q"),) if source == CPC else (),
+                )
+            )
+        expected.remove((TRIS, "P", 7008, 2008))
+        expected.append((TRIS, "5", 7011, 2011))
+        self.assertEqual(await website(), sorted(expected))
+        await self.flow.step()
+        self.assertEqual(published(), sorted(expected))
 
 
 class ChangesDuringRead(ProcurementDatabaseCase):

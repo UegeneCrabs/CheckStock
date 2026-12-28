@@ -1,4 +1,5 @@
-from datetime import date, datetime, timedelta
+import asyncio
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -7,30 +8,54 @@ from sqlalchemy import select
 from app.application.ozon_margin_service import OzonMarginService
 from app.application.ozon_procurement import build_table
 from app.core.constants import OZON_MARGIN, TIME, JobStatus
+from app.dto.orders import OzonOrderDayState
 from app.dto.ozon_advertising import AdvertisingPeriod
-from app.dto.ozon_cabinet import OzonBuyoutProduct, OzonBuyoutSnapshot, OzonCabinetValues
+from app.dto.ozon_cabinet import (
+    OzonBuyoutProduct,
+    OzonBuyoutSnapshot,
+    OzonCabinetExpenses,
+    OzonCabinetValues,
+    OzonEffectiveBuyout,
+    OzonEffectiveParameters,
+    OzonFboCostBasis,
+)
 from app.dto.ozon_calendar import OzonCalendarJournal, OzonCalendarOverride
 from app.dto.ozon_commissions import FboCommissionObservation, FboCommissionValue
-from app.dto.ozon_logistics import LogisticsInputs, LogisticsPeriod, LogisticsSnapshot
-from app.dto.ozon_margin import OzonMarginInputs, OzonMarginSnapshot
+from app.dto.ozon_history import OzonHistoryQuery
+from app.dto.ozon_logistics import LogisticsData, LogisticsInputs, LogisticsPeriod, LogisticsSnapshot
+from app.dto.ozon_margin import OzonMarginInputs, OzonMarginSnapshot, OzonMarginSource
 from app.dto.ozon_new_product_costs import OzonFboLocality
 from app.dto.ozon_prices import PriceValue, PriceValues
-from app.dto.ozon_storage import StoragePeriod, StorageSnapshot, StorageStoreSnapshot
+from app.dto.ozon_procurement import ProcurementEvidence, ProcurementRow, ProcurementTable, RecoveryReport
+from app.dto.ozon_storage import StorageData, StorageDay, StoragePeriod, StorageSnapshot, StorageStoreSnapshot
+from app.economics import ozon_commissions, ozon_margin
 from app.infrastructure.async_commissions_repository import AsyncCommissionsRepository
 from app.infrastructure.async_database import table_for, upsert
 from app.infrastructure.async_orders_repository import AsyncOrdersRepository
 from app.infrastructure.async_storage_repository import AsyncStorageRepository
-from app.infrastructure.orm import OrmBase, StockItemRecord, UnitEconomics1CSourceValueRecord
+from app.infrastructure.economics_coverage_orm import ozon_order_days
+from app.infrastructure.orm import (
+    MarketplaceStockDailyHistoryRecord,
+    OrmBase,
+    SalesOrderLineRecord,
+    StockItemRecord,
+    UnitEconomics1CSourceValueRecord,
+)
 from app.infrastructure.ozon_cabinet_orm import OzonBuyoutDailyRecord, OzonCabinetRecord
 from app.infrastructure.ozon_cabinet_repository import OzonCabinetRepository
 from app.infrastructure.ozon_calendar_repository import records_table
+from app.infrastructure.ozon_history_repository import OzonHistoryRepository
 from app.infrastructure.ozon_logistics_orm import OzonLogisticsDailyRecord, OzonLogisticsRunRecord
 from app.infrastructure.ozon_margin_orm import OzonMarginDailyRecord
 from app.infrastructure.ozon_margin_repository import OzonMarginRepository
 from app.infrastructure.ozon_prices_orm import OzonPriceDailyRecord
-from app.infrastructure.ozon_procurement_daily import BuyoutObservation
-from app.infrastructure.ozon_procurement_orm import ProcurementDailyRecord
+from app.infrastructure.ozon_procurement_daily import BuyoutObservation, MarginObservation
+from app.infrastructure.ozon_procurement_orm import ProcurementDailyRecord, ProcurementRecoveryRecord
+from app.infrastructure.ozon_storage_orm import OzonStorageDailyRecord
+from app.ozon.history_normalizer import history_days
+from app.ozon.price_normalizer import price_freshness
 from tests.infrastructure import test_ozon_procurement_repository as fixtures
+from tests.integrations import test_ozon_procurement_sheet as sheets
 
 Y = date(2026, 12, 17)
 D = Y + timedelta(days=1)
@@ -466,7 +491,7 @@ class DailyEconomicsTests(fixtures.ProcurementDatabaseCase):
         # When
         table, item = await self.read_day()
         # Then
-        self.assertEqual(table.rows[0][4:], (None, None, None, 60, None, None, None, None))
+        self.assertEqual(table.rows[0][4:12], (None, None, None, 60, None, None, None, None))
         self.assertFalse(item.has_margin_snapshot)
         self.assertFalse(await OzonMarginRepository(self.db).read_history((STORE,), Y, Y))
 
@@ -701,7 +726,7 @@ class DailyEconomicsTests(fixtures.ProcurementDatabaseCase):
         # Then
         self.assertEqual(after.rows[0][7:11], (80, 250, 62.5, 25))
         self.assertEqual(before.rows[0][:7], after.rows[0][:7])
-        self.assertEqual(before.rows[0][-1], after.rows[0][-1])
+        self.assertEqual(before.rows[0].coinvest, after.rows[0].coinvest)
         self.assertEqual(after.status, JobStatus.SUCCESS)
 
     # Тест-кейс: Корректировка закупки имеет приоритет
@@ -740,3 +765,776 @@ class DailyEconomicsTests(fixtures.ProcurementDatabaseCase):
         self.assertEqual(table.rows[0][7:11], (80, None, None, None))
         self.assertIsNotNone(item.economics_reason)
         self.assertEqual(item.economics_reason.name, "CONFLICT")
+
+
+class ProcurementStorageTests(fixtures.ProcurementDatabaseCase):
+    day = date(2026, 12, 27)
+    previous = day - timedelta(days=1)
+    report = date(2026, 12, 21)
+    observed = datetime(2026, 12, 27, 15, tzinfo=TIME.moscow_timezone)
+    slot = datetime(2026, 12, 28, 5, tzinfo=TIME.moscow_timezone)
+
+    async def asyncSetUp(self):
+        asyncio.get_running_loop().set_debug(False)
+        self.enterContext(
+            patch.multiple(
+                fixtures,
+                DAY=self.day,
+                RUN=self.slot,
+                OBSERVED=self.observed,
+                WEEK=AdvertisingPeriod(start=self.report, end=self.day),
+            )
+        )
+        self.enterContext(patch.multiple(sheets, PREVIOUS=self.previous, YESTERDAY=self.day))
+        await super().asyncSetUp()
+        async with self.db.transaction(write=True) as db:
+            await db.run_sync(
+                OrmBase.metadata.create_all,
+                tables=[
+                    OrmBase.metadata.tables[name]
+                    for name in (
+                        "fulfillment_stock_daily_history",
+                        "ozon_analytics_funnel_daily",
+                    )
+                ],
+            )
+        await self.product(store=STORE, article=ARTICLE, product_id="2233", sku="7001")
+        self.flow = sheets.ScheduledSheet(self, self.db, self.repository())
+        self.flow.now = self.slot - timedelta(days=1)
+        self.flow.previous_success = self.flow.now.astimezone(UTC).isoformat()
+        prior = ProcurementRow("ТРИС", 7001, 2233, "0005", 500, 400, 370, 90, 100, 50, 20, 20, 7)
+        previous = ProcurementTable(day=self.previous, rows=(prior,))
+        with patch.object(sheets.ProcurementSheetTests, "table", return_value=previous):
+            await self.flow.setup()
+
+    async def orders_window(self, *, fbs=False, age=40, gap=False, carried=False):
+        first = self.day - timedelta(days=age)
+        await self.insert(
+            table_for(MarketplaceStockDailyHistoryRecord),
+            store_slug=STORE,
+            article=ARTICLE,
+            marketplace="OZON",
+            day=first.isoformat(),
+            scheme="fbs" if fbs else "fbo",
+            quantity=1,
+            captured_at=(self.observed - timedelta(days=age)).isoformat(),
+        )
+        states = [
+            OzonOrderDayState(
+                store_slug=STORE,
+                scheme=scheme,
+                day=self.day - timedelta(days=n),
+                listed=True,
+                finalized=True,
+                ok=True,
+                attempted_at=self.slot,
+            )
+            for n in range(22, 30)
+            for scheme in ("fbo", "fbs")
+            if not (gap and n == 29 and scheme == "fbo")
+        ]
+        async with self.batch():
+            for state in states:
+                await self.insert(
+                    ozon_order_days,
+                    store_slug=STORE,
+                    day=state.day.isoformat(),
+                    scheme=state.scheme,
+                    payload=state.model_dump_json(),
+                )
+            await self.orders(
+                self.day,
+                store=STORE,
+                article=ARTICLE,
+                fbo=0 if fbs else 4,
+                fbs=(2 if carried else 4) if fbs else 0,
+                amount=500 if carried else 1000,
+            )
+            await self.buyout_snapshot(STORE, ARTICLE, received=4 if carried else 1, partial=gap)
+            if gap:
+                await self.cabinet_defaults(STORE, 50)
+        await self.advertising(self.day, 80 if carried else 40, store=STORE, article=ARTICLE, at=self.slot)
+
+    async def margin_day(self, *, storage=None, overrides=(), carried=False):
+        for day in (self.previous, self.day) if carried else (self.day,):
+            at = self.observed + (day - self.day)
+
+            def value(price, at=at):
+                return PriceValue(amount=price, state="available", currency="RUB", received_at=at)
+
+            if day == self.previous:
+                prices = PriceValues(seller_price=value(500), black_price=value(400))
+            elif carried:
+                prices = PriceValues(green_price=value(370))
+            else:
+                prices = PriceValues(
+                    seller_price=value(1000), black_price=value(1000), green_price=value(1000)
+                )
+            await self.insert(
+                table_for(OzonPriceDailyRecord),
+                store_slug=STORE,
+                offer_id=ARTICLE,
+                product_id="2233",
+                day=day.isoformat(),
+                first_payload=prices.model_dump_json(),
+                last_payload=prices.model_dump_json(),
+                complete=0,
+                closed_at=self.slot.isoformat(),
+            )
+        data = OzonMarginSnapshot(
+            store_slug=STORE,
+            article=ARTICLE,
+            day=self.day,
+            observed_at=self.observed,
+            buyout_percent=80 if carried else 50,
+            inputs=OzonMarginInputs(
+                seller_price=None if carried else 1000,
+                purchase=400,
+                fulfillment=50,
+                commission_amount=None if carried else 100,
+                logistics_amount=100,
+                storage_amount=storage,
+                acquiring_amount=0,
+                team_amount=0,
+                vat_amount=0,
+                usn_amount=0,
+            ),
+        )
+        await self.insert(
+            table_for(OzonMarginDailyRecord),
+            store_slug=STORE,
+            article=ARTICLE,
+            day=self.day.isoformat(),
+            observed_at=self.observed.isoformat(),
+            payload=data.model_dump_json(),
+        )
+        if overrides:
+            journal = OzonCalendarJournal(original=data, source=data, overrides=overrides, revision=1)
+            await self.insert(
+                records_table(),
+                marketplace="OZON",
+                store_slug=STORE,
+                article=ARTICLE,
+                day=self.day.isoformat(),
+                revision=1,
+                payload_json=journal.model_dump_json(),
+                updated_at=self.observed.isoformat(),
+            )
+        return data
+
+    async def storage_report(
+        self,
+        *,
+        day=report,
+        other=0,
+        partial=False,
+        unknown=False,
+        movements=False,
+        cancelled=False,
+        own=False,
+    ):
+        period = StoragePeriod.for_day(day)
+        observed = self.slot.replace(hour=4) + (day - self.slot.date())
+
+        def product(article, expenses, ordered, percent, *, missing=False, reversal=False, cancellations=0):
+            dates = tuple(period.start + timedelta(days=n) for n in range(29 if missing else 30))
+            charges = {dates[0]: expenses}
+            if reversal:
+                charges = {date(2026, 12, 3): 10, date(2026, 12, 4): -10}
+            return StorageSnapshot(
+                store_slug=STORE,
+                article=article,
+                period=period,
+                observed_at=observed,
+                state="partial" if missing else "insufficient",
+                expenses=expenses,
+                sold_units=0,
+                returned_units=0,
+                retained_units=0,
+                per_unit=None,
+                days=tuple(
+                    StorageDay(
+                        day=d, expenses=charges.get(d, 0), sold_units=0, returned_units=0, report_rows=1
+                    )
+                    for d in dates
+                ),
+                report_sha256="hash",
+                report_days=dates,
+            ).with_cost_basis(
+                OzonFboCostBasis(ordered=ordered, cancelled=cancellations, buyout_percent=percent)
+            )
+
+        products = [
+            product(
+                ARTICLE,
+                40 if own else 0,
+                4 if own else int(cancelled),
+                50,
+                reversal=movements,
+                cancellations=int(cancelled),
+            )
+        ]
+        if other:
+            products.extend(
+                [
+                    product("second", other - 20, 8, 75),
+                    product("third", 20, 2 if unknown else 0, None, missing=partial),
+                ]
+            )
+        await AsyncStorageRepository(self.db).commit(
+            StorageStoreSnapshot(
+                store_slug=STORE, period=period, observed_at=observed, products=tuple(products)
+            )
+        )
+
+    async def history_point(self):
+        query = OzonHistoryQuery(store=STORE, article=ARTICLE)
+        evidence = await OzonHistoryRepository(self.db).load(query, self.day, self.slot.date())
+        return history_days(query, AdvertisingPeriod(start=self.day, end=self.day), evidence)[0]
+
+    async def publish(self, control=None):
+        point = control or await self.history_point()
+        (item,) = await self.repository().load(fixtures.STORES_OZON, self.day)
+        await self.flow.step()
+        self.assertEqual(self.flow.google.swaps, 1, (await self.flow.state()).error)
+        row = self.flow.google.read_rows("'ОзонRBM'")[1]
+        self.assertEqual(row[:4], ["ТРИС", 7001, 2233, "0005"])
+        return point, item, row
+
+    async def check_storage(self, result, storage=None, metrics=None, *, estimated=False):
+        point, item, row = result
+        daily = item.economics
+        self.assertEqual(daily.inputs.storage_amount, storage)
+        self.assertEqual(
+            (daily.inputs.fulfillment, daily.inputs.advertising_amount, daily.expected_buyouts), (50, 20, 2)
+        )
+        self.assertEqual(point.storage_estimated, estimated)
+        self.assertEqual(point.margin_rub, daily.profit)
+        self.assertEqual(row[4:8], [1000, 1000, 1000, 50])
+        self.assertEqual(row[11], 0)
+        if metrics is not None:
+            self.assertIsNone(item.economics_reason)
+            self.assertEqual(point.margin_rub, metrics[0] * 2)
+            self.assertEqual(row[8:11], metrics)
+            if item.restorations:
+                state = await self.flow.state()
+                self.assertEqual(state.status, "success")
+                self.assertEqual(state.last_success_at, self.slot.astimezone(UTC).isoformat())
+                self.assertEqual(state.error, f"{self.day} products=0 carried=0 restored=1")
+                self.assertTrue(await self.flow.sheet.published(self.day))
+            else:
+                await self.flow.assert_published(1)
+        else:
+            self.assertEqual(daily.missing, ("storage_amount",))
+            self.assertIsNone(point.margin_rub)
+            self.assertEqual(row[8:11], ["—"] * 3)
+            await self.flow.assert_partial(1, "products=1", "missing_inputs", "I,J,K")
+            error = (await self.flow.state()).error
+            for reason in ("orders_incomplete", "advertising_pending", "missing_buyout"):
+                self.assertNotIn(reason, error)
+        self.assertEqual(row[12:], [2])
+
+    # Тест-кейс: Ноль FBS при полном окне и нулевых днях хранения
+    # allureid: 41b167d5-5984-46ab-8aaa-d7b4067cd768
+    async def test_fbs_storage_zero(self):
+        """Тест-кейс: за 30 подтверждённых дней есть только заказы FBS.
+        Ожидается нулевое хранение без замены исходной ставки, ФФ вычтено один раз.
+        """
+        # Given
+        await self.orders_window(fbs=True)
+        await self.margin_day()
+        await self.storage_report()
+        # When
+        result = await self.publish()
+        # Then
+        async with self.db.transaction() as db:
+            raw = await db.scalar(select(table_for(OzonStorageDailyRecord).c.payload))
+        self.assertIsNone(StorageSnapshot.model_validate_json(raw).per_unit)
+        await self.check_storage(result, 0, [330, 82.5, 33])
+
+    # Тест-кейс: Нет подтверждения FBO за левую границу окна
+    # allureid: e16aa4e0-a720-4b37-8dc4-dcb66786cafa
+    async def test_fbs_storage_gap(self):
+        """Тест-кейс: FBO подтверждён только за последние 29 дней.
+        Ожидается ожидание хранения при полной последней неделе.
+        """
+        # Given
+        await self.orders_window(fbs=True, gap=True)
+        await self.margin_day()
+        await self.storage_report()
+        # When
+        result = await self.publish()
+        # Then
+        await self.check_storage(result)
+
+    # Тест-кейс: Одна отменённая единица FBO за окно
+    # allureid: 9b228150-d1e9-413e-8296-67bc5554f501
+    async def test_cancelled_fbo_blocks_free_storage(self):
+        """Тест-кейс: первый день окна содержит полностью отменённый FBO.
+        Ожидается проверка количества до отмен, бесплатное хранение недоступно.
+        """
+        # Given
+        await self.orders_window(fbs=True)
+        await self.insert(
+            table_for(SalesOrderLineRecord),
+            store_slug=STORE,
+            article=ARTICLE,
+            marketplace="OZON",
+            order_key="old",
+            line_key="7001",
+            scheme="fbo",
+            quantity=1,
+            cancelled_quantity=1,
+            ordered_at="2026-11-28T00:00:00+03:00",
+            synced_at=self.slot.isoformat(),
+        )
+        await self.margin_day()
+        await self.storage_report(cancelled=True)
+        # When
+        result = await self.publish()
+        # Then
+        await self.check_storage(result)
+
+    # Тест-кейс: Два ненулевых дня дают нулевую сумму
+    # allureid: 997af2ac-d241-4ed1-a404-bace70c38a5e
+    async def test_compensating_charges(self):
+        """Тест-кейс: начисление и возврат по 10 ₽ в разные дни.
+        Ожидается запрет бесплатного хранения, обе суммы остаются в отчёте.
+        """
+        # Given
+        await self.orders_window(fbs=True)
+        await self.margin_day()
+        await self.storage_report(movements=True)
+        # When
+        result = await self.publish()
+        # Then
+        async with self.db.transaction() as db:
+            raw = await db.scalar(select(table_for(OzonStorageDailyRecord).c.payload))
+        report = StorageSnapshot.model_validate_json(raw)
+        self.assertEqual([d.expenses for d in report.days if d.expenses], [10, -10])
+        self.assertEqual(report.expenses, 0)
+        await self.check_storage(result)
+
+    # Тест-кейс: Средняя магазина на 21-й день
+    # allureid: d15ccb8c-254a-41ad-a176-60dd215fbf6b
+    async def test_recent_product_cutoff(self):
+        """Тест-кейс: товару 21 день за Y и 22 на дату публикации.
+        Ожидается оценка 120 / 6 = 20 ₽ с учётом строки без заказов.
+        """
+        # Given
+        await self.orders_window(age=21)
+        original = await self.margin_day()
+        await self.storage_report(other=120)
+        # When
+        result = await self.publish()
+        # Then
+        self.assertEqual(
+            (await OzonMarginRepository(self.db).read_history((STORE,), self.day, self.day))[0], original
+        )
+        await self.check_storage(result, 20, [310, 77.5, 31], estimated=True)
+
+    # Тест-кейс: Средняя недоступна на 22-й день
+    # allureid: f14eb02f-1361-4a6b-9b1e-7fb797b3e422
+    async def test_old_product(self):
+        """Тест-кейс: первому остатку 22 дня, расходы и знаменатель магазина известны.
+        Ожидается пропуск I–K без пометки оценки.
+        """
+        # Given
+        await self.orders_window(age=22)
+        await self.margin_day()
+        await self.storage_report(other=120)
+        # When
+        result = await self.publish()
+        # Then
+        await self.check_storage(result)
+
+    # Тест-кейс: Последний отчёт загружен, но неполон
+    # allureid: 57c596d8-57e9-47e3-8169-0ab9befab066
+    async def test_incomplete_latest_report(self):
+        """Тест-кейс: в актуальном отчёте у другой позиции 29 дат, прежняя средняя 15 ₽.
+        Ожидается отказ от обеих оценок.
+        """
+        # Given
+        await self.orders_window(age=12)
+        await self.margin_day()
+        await self.storage_report(day=date(2026, 12, 14), other=90)
+        await self.storage_report(other=120, partial=True)
+        # When
+        result = await self.publish()
+        # Then
+        await self.check_storage(result)
+
+    # Тест-кейс: Неизвестен выкуп третьей позиции отчёта
+    # allureid: 1def8550-2bb1-4ba1-8877-e53c61cbbe10
+    async def test_incomplete_denominator(self):
+        """Тест-кейс: из 120 ₽ только для 100 ₽ известна база из шести выкупов.
+        Ожидается отсутствие оценки при неполном знаменателе.
+        """
+        # Given
+        await self.orders_window(age=12)
+        await self.margin_day()
+        await self.storage_report(other=120, unknown=True)
+        # When
+        result = await self.publish()
+        # Then
+        await self.check_storage(result)
+
+    # Тест-кейс: Нулевое хранение из календаря
+    # allureid: 3775661b-eec1-4783-9274-e2a1a2edaa08
+    async def test_manual_zero_beats_current_report(self):
+        """Тест-кейс: в журнале хранение 0 ₽ и закупка 410 ₽, в отчёте ставка 20 ₽.
+        Ожидается применение обеих поправок с сохранением исходных сумм.
+        """
+        # Given
+        await self.orders_window()
+        await self.orders(date(2026, 12, 10), store=STORE, article=ARTICLE, fbo=4)
+        overrides = (
+            OzonCalendarOverride(field="storage_amount", value=0),
+            OzonCalendarOverride(field="purchase", value=410),
+        )
+        original = await self.margin_day(storage=7, overrides=overrides)
+        await self.storage_report(own=True)
+        # When
+        result = await self.publish()
+        # Then
+        async with self.db.transaction() as db:
+            journal = OzonCalendarJournal.model_validate_json(
+                await db.scalar(select(records_table().c.payload_json))
+            )
+        self.assertEqual((journal.original, journal.overrides), (original, overrides))
+        self.assertEqual(result[1].economics.inputs.purchase, 410)
+        await self.check_storage(result, 0, [320, 78.05, 32])
+
+    async def save_margin_inputs(self, original, **fields):
+        amended = original.model_copy(update={"inputs": original.inputs.model_copy(update=fields)})
+        async with self.db.transaction(write=True) as db:
+            await db.execute(
+                table_for(OzonMarginDailyRecord).update().values(payload=amended.model_dump_json())
+            )
+        return amended
+
+    async def additional_margin(self):
+        staged = MarginObservation(
+            observed_at=self.observed,
+            source=OzonMarginSource(
+                store_slug=STORE,
+                article=ARTICLE,
+                mp_product_id="2233",
+                purchase_price=400,
+                fulfillment_cost=50,
+                team_commission_percent=0,
+            ),
+            expenses=OzonCabinetExpenses(acquiring_percent=0, vat_percent=0, usn_percent=0),
+            synced_at=self.observed,
+            default_percent=None,
+        )
+        await self.insert(
+            table_for(ProcurementDailyRecord),
+            store_slug=STORE,
+            article=ARTICLE,
+            product_id="2233",
+            day=self.day.isoformat(),
+            margin_payload=staged.model_dump_json(),
+        )
+        return staged
+
+    # Тест-кейс: Совместимые снимки одной секунды
+    # allureid: 35d1d786-bcec-4d9c-8248-468fc100b896
+    async def test_simultaneous_inputs(self):
+        """Тест-кейс: обычный снимок без комиссии и дополнительный без хранения и логистики.
+        Ожидается объединение до полного расчёта без изменения обоих источников.
+        """
+        # Given
+        await self.orders_window()
+        await self.buyout_snapshot(STORE, ARTICLE, day=self.day, received=1, cancelled=1)
+        full = await self.margin_day(storage=7)
+        control = await self.history_point()
+        stale = full.model_copy(update={"issues": (OZON_MARGIN.sources_stale,)})
+        await self.save_margin_inputs(stale)
+        (confirmed,) = await self.repository().load(fixtures.STORES_OZON, self.day)
+        original = await self.save_margin_inputs(stale, commission_amount=None)
+        staged = await self.additional_margin()
+        await AsyncCommissionsRepository(self.db).save(
+            STORE,
+            (
+                FboCommissionObservation(
+                    offer_id=ARTICLE,
+                    product_id=2233,
+                    value=FboCommissionValue(received_at=self.observed, percent=10, state="available"),
+                ),
+            ),
+        )
+        # When
+        result = await self.publish(control)
+        # Then
+        self.assertEqual(confirmed.economics.inputs.seller_price, 1000)
+        self.assertEqual(confirmed.economics.inputs.commission_amount, 100)
+        self.assertEqual(confirmed.economics.margin, 323)
+        async with self.db.transaction() as db:
+            self.assertEqual(
+                await db.scalar(select(table_for(ProcurementDailyRecord).c.margin_payload)),
+                staged.model_dump_json(),
+            )
+        self.assertEqual(
+            (await OzonMarginRepository(self.db).read_history((STORE,), self.day, self.day))[0], original
+        )
+        inputs = result[1].economics.inputs
+        self.assertEqual((inputs.commission_amount, inputs.logistics_amount), (100, 100))
+        await self.check_storage(result, 7, [323, 80.75, 32.3])
+
+        cached = self.cached_margin(staged, self.observed - timedelta(days=2), buyout=50)
+        with self.subTest(logistics="actual"):
+            await self.save_margin_inputs(cached, logistics_amount=Decimal(100), storage_amount=Decimal(7))
+            (refreshed,) = await self.repository().load(fixtures.STORES_OZON, self.day)
+            self.assertEqual(refreshed.economics.inputs.seller_price, 1000)
+            self.assertEqual(refreshed.economics.inputs.commission_amount, 100)
+            self.assertEqual(refreshed.economics.margin, 323)
+        with self.subTest(logistics="estimated"):
+            estimate = cached.model_copy(update={"issues": (*cached.issues, OZON_MARGIN.logistics_estimated)})
+            await self.save_margin_inputs(estimate, logistics_amount=Decimal(125), storage_amount=Decimal(7))
+            (pending,) = await self.repository().load(fixtures.STORES_OZON, self.day)
+            self.assertIsNone(pending.economics.inputs.logistics_amount)
+            self.assertNotIn(OZON_MARGIN.logistics_estimated, pending.economics.issues)
+            self.assertIsNone(pending.economics.margin)
+
+    # Тест-кейс: Подтверждённое архивом хранение
+    # allureid: 2d265cfd-b988-41df-81c5-1052af172f83
+    async def test_restored_storage_beats_estimate(self):
+        """Тест-кейс: известно восстановленное хранение 7 ₽ при средней магазина 20 ₽.
+        Ожидается сохранение подтверждения с одним восстановлением в сводке.
+        """
+        # Given
+        await self.orders_window(age=12)
+        full = await self.margin_day(storage=7)
+        await self.storage_report(other=120)
+        control = await self.history_point()
+        original = await self.save_margin_inputs(full, storage_amount=None)
+        op = RecoveryReport(
+            day=self.day,
+            stores=(STORE,),
+            version="storage",
+            request_hash="hash",
+            additions=(
+                ProcurementEvidence(
+                    store_slug=STORE,
+                    article=ARTICLE,
+                    product_id="2233",
+                    day=self.day,
+                    field="storage_amount",
+                    amount=7,
+                    received_at=self.observed,
+                    source="archive",
+                ),
+            ),
+            rejected=(),
+            rows=(),
+        )
+        await self.insert(
+            table_for(ProcurementRecoveryRecord),
+            operation=op.version,
+            day=self.day.isoformat(),
+            created_at=self.observed.isoformat(),
+            payload=op.model_dump_json(),
+        )
+        # When
+        result = await self.publish(control)
+        # Then
+        async with self.db.transaction() as db:
+            self.assertEqual(
+                await db.scalar(select(table_for(ProcurementRecoveryRecord).c.payload)), op.model_dump_json()
+            )
+        self.assertEqual(
+            (await OzonMarginRepository(self.db).read_history((STORE,), self.day, self.day))[0], original
+        )
+        table = self.flow.publish.await_args.args[0]
+        self.assertEqual(table.operations, ("storage",))
+        self.assertIn("restored=1", table.summary)
+        await self.check_storage(result, 7, [323, 80.75, 32.3])
+
+    # Тест-кейс: Отчёт появился в D
+    # allureid: e197fc92-c289-478a-b03b-5421033fc2b6
+    async def test_future_report(self):
+        """Тест-кейс: ни одного завершённого отчёта за Y и ранее, только FBS.
+        Ожидается запрет применения нуля и средней из отчёта следующего дня.
+        """
+        # Given
+        await self.orders_window(fbs=True, age=12)
+        await self.margin_day()
+        before = await self.history_point()
+        await self.storage_report(day=self.slot.date(), other=120)
+        # When
+        result = await self.publish()
+        # Then
+        self.assertEqual(before, result[0])
+        await self.check_storage(result)
+
+    async def older_seller_price(self, received):
+        table = table_for(OzonPriceDailyRecord)
+        seller = PriceValue(amount=500, currency="RUB", state="available", received_at=received)
+        previous = self.observed - timedelta(days=1)
+        black = PriceValue(amount=400, currency="RUB", state="available", received_at=previous)
+        payload = PriceValues(black_price=black).model_dump_json()
+        async with self.db.transaction(write=True) as db:
+            await db.execute(
+                table.update()
+                .where(table.c.day == self.previous.isoformat())
+                .values(first_payload=payload, last_payload=payload)
+            )
+        older = PriceValues(seller_price=seller).model_dump_json()
+        await self.insert(
+            table,
+            store_slug=STORE,
+            offer_id=ARTICLE,
+            product_id="2233",
+            day=received.date().isoformat(),
+            first_payload=older,
+            last_payload=older,
+            complete=0,
+            closed_at=self.slot.isoformat(),
+        )
+
+    def cached_margin(self, staged, received, *, state="error", buyout=80):
+        seller = PriceValue(
+            amount=500,
+            currency="RUB",
+            state=state,
+            received_at=received,
+            attempted_at=self.observed,
+        )
+        prices = price_freshness(
+            PriceValues(
+                seller_price=seller,
+                black_price=PriceValue(
+                    amount=400,
+                    currency="RUB",
+                    state="error",
+                    received_at=self.observed - timedelta(days=1),
+                    attempted_at=self.observed,
+                ),
+                green_price=PriceValue(
+                    amount=370, currency="RUB", state="available", received_at=self.observed
+                ),
+            ),
+            self.observed,
+        )
+        rate = FboCommissionValue(received_at=self.observed, percent=10, state="available")
+        data = ozon_margin.snapshot(
+            staged.source,
+            prices,
+            ozon_commissions.snapshot(rate, prices.seller_price, self.observed),
+            LogisticsData(),
+            StorageData(),
+            OzonEffectiveParameters(
+                target_drr_percent=0,
+                target_roi_percent=0,
+                expenses=staged.expenses,
+                buyout=OzonEffectiveBuyout(percent=buyout),
+            ),
+            self.observed,
+        )
+        self.assertEqual(data.seller_price_day, received.astimezone(TIME.moscow_timezone).date())
+        self.assertEqual(data.issues, (OZON_MARGIN.sources_stale,))
+        self.assertEqual((data.inputs.seller_price, data.inputs.commission_amount), (500, 50))
+        return data
+
+    async def check_without_published_seller(self, metrics=None):
+        flow = sheets.ScheduledSheet(self, self.db, self.repository())
+        flow.google.cells[sheets.TARGET][0] = sheets.HEADER[:12]
+        result = await flow.service.run(self.day)
+        self.assertEqual(result.status, JobStatus.PARTIAL, result.error)
+        row = flow.google.read_rows("'ОзонRBM'")[1]
+        self.assertEqual(row[4:], ["—", 400, 370, 80, *(metrics or ["—"] * 3), "—", 10], result.error)
+        version = await flow.sheet.read(self.day)
+        self.assertEqual(version.dates, ((None, self.previous, self.day),))
+        self.assertIn("products=1 carried=1", result.error)
+        self.assertIn(f"missing_prices {self.day} tris E,L count=1", result.error)
+        self.assertIn(f"carried_price {self.day} tris F count=1", result.error)
+        self.assertNotIn(" M count=", result.error)
+        if metrics is None:
+            self.assertIn(f"missing_inputs {self.day} tris I,J,K count=1", result.error)
+        else:
+            self.assertNotIn("missing_inputs", result.error)
+        self.assertEqual(await flow.service.run(self.day), result)
+        self.assertEqual(await flow.sheet.read(self.day), version)
+        self.assertEqual(flow.google.swaps, 1)
+
+    # Тест-кейс: Временные цены вне расчёта затрат
+    # allureid: 6ddc5ba6-0f60-4ed7-a0d8-1ec7ffed8045
+    async def test_carried_price_not_charged(self):
+        """Тест-кейс: два заказа FBS, за Y есть G, последняя E в Y−1 или Y−2.
+        Ожидается расчёт I–K только с подтверждённой ценой за Y, перенос только из Y−1 и независимый ДРР.
+        """
+        # Given
+        await self.orders_window(fbs=True, carried=True)
+        full = await self.margin_day(storage=0, carried=True)
+        control = await self.history_point()
+        (initial,) = await self.repository().load(fixtures.STORES_OZON, self.day)
+        undated = await self.save_margin_inputs(
+            full.model_copy(update={"issues": (OZON_MARGIN.sources_stale,)}),
+            seller_price=Decimal(500),
+            commission_amount=Decimal(50),
+        )
+        staged = await self.additional_margin()
+        # When
+        point, item, row = await self.publish(control)
+        previous = await self.flow.sheet.read(self.day)
+        await self.flow.service.run(self.day)
+        # Then
+        self.assertEqual(await self.flow.sheet.read(self.day), previous)
+        self.assertEqual(previous.dates, ((self.previous, self.previous, self.day),))
+        self.assertEqual(row[4:], [500, 400, 370, 80, "—", "—", "—", 20, 10])
+        self.assertIsNone(point.margin_rub)
+        self.assertIsNone(item.economics.inputs.team_amount)
+        self.assertIsNone(item.economics.inputs.unallocated_amount)
+        for daily in (initial.economics, item.economics):
+            self.assertIsNone(daily.inputs.seller_price)
+            self.assertIsNone(daily.inputs.commission_amount)
+            self.assertIsNone(daily.margin)
+            self.assertEqual((daily.inputs.storage_amount, daily.inputs.logistics_amount), (0, 100))
+        await self.flow.assert_partial(
+            1, "products=1 carried=2", f"missing_inputs {self.day} tris I,J,K count=1"
+        )
+        self.assertNotIn(" M count=", (await self.flow.state()).error)
+
+        older = self.observed - timedelta(days=2)
+        await self.older_seller_price(older)
+        with self.subTest(source="no cache"):
+            await self.save_margin_inputs(full)
+            await self.check_without_published_seller()
+        with self.subTest(source="cached Y-2"):
+            cached = self.cached_margin(staged, older)
+            await self.save_margin_inputs(cached, logistics_amount=Decimal(100), storage_amount=Decimal(0))
+            await self.check_without_published_seller()
+        for issues in ((), undated.issues):
+            with self.subTest(source="legacy", issues=issues):
+                legacy = undated.model_copy(update={"issues": issues})
+                payload = legacy.model_dump_json(exclude={"seller_price_day"})
+                async with self.db.transaction(write=True) as db:
+                    await db.execute(table_for(OzonMarginDailyRecord).update().values(payload=payload))
+                await self.check_without_published_seller()
+        with self.subTest(source="confirmed Y"):
+            midnight = self.observed.replace(hour=0).astimezone(UTC)
+            fresh = self.cached_margin(staged, midnight, state="available")
+            saved = await self.save_margin_inputs(
+                fresh, logistics_amount=Decimal(100), storage_amount=Decimal(0)
+            )
+            await self.check_without_published_seller([-150, -37.5, -30])
+            await self.save_margin_inputs(saved, acquiring_amount=None)
+            await self.check_without_published_seller([-150, -37.5, -30])
+            journal = OzonCalendarJournal(
+                original=saved,
+                source=saved,
+                overrides=(OzonCalendarOverride(field="purchase", value=410),),
+                revision=1,
+            )
+            await self.insert(
+                records_table(),
+                marketplace="OZON",
+                store_slug=STORE,
+                article=ARTICLE,
+                day=self.day.isoformat(),
+                revision=1,
+                payload_json=journal.model_dump_json(),
+                updated_at=self.observed.isoformat(),
+            )
+            await self.check_without_published_seller([-160, -39.02, -32])

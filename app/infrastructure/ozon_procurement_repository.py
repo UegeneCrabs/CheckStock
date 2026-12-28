@@ -1,6 +1,6 @@
 from collections import defaultdict
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
 from sqlalchemy import literal, select
@@ -8,6 +8,7 @@ from sqlalchemy import literal, select
 from app.application.ozon_report_work import report_items
 from app.core.constants import (
     OZON_ADVERTISING,
+    TIME,
     AdvertisingSource,
     AdvertisingState,
     OzonPriceState,
@@ -16,8 +17,10 @@ from app.core.constants import (
     ProcurementIssue,
     ProcurementPriceIssue,
 )
-from app.dto.ozon_advertising import AdvertisingPeriod, AdvertisingSourceDay
-from app.dto.ozon_economics import OzonCatalogProduct, OzonProductsQuery
+from app.core.stores import StoreSlug
+from app.dto.ozon_advertising import AdvertisingPeriod, AdvertisingSourceDay, AdvertisingSpendDay
+from app.dto.ozon_cabinet import OzonProductGoals
+from app.dto.ozon_economics import OzonCalculatorMetrics, OzonCatalogProduct, OzonProductsQuery
 from app.dto.ozon_prices import PriceValue
 from app.dto.ozon_procurement import (
     ProcurementAd,
@@ -33,6 +36,7 @@ from app.infrastructure.async_database import AsyncDatabase, table_for
 from app.infrastructure.async_orders_repository import AsyncOrdersRepository
 from app.infrastructure.async_turnover_repository import AsyncTurnoverRepository
 from app.infrastructure.ozon_article_reports import article_advertising_history
+from app.infrastructure.ozon_cabinet_repository import OzonCabinetRepository
 from app.infrastructure.ozon_economics_repository import OzonEconomicsRepository
 from app.infrastructure.ozon_list_revision import RevisionReader
 from app.infrastructure.ozon_margin_orm import OzonMarginDailyRecord
@@ -44,7 +48,15 @@ from app.infrastructure.ozon_procurement_orm import (
     ProcurementRecoveryRecord,
 )
 from app.infrastructure.ozon_procurement_prices import ProcurementPrice, ProcurementPrices, procurement_prices
-from app.ozon.advertising_normalizer import daily_expense, kind_source, source_days, spend_summary
+from app.ozon import drr, tokens
+from app.ozon.advertising_normalizer import (
+    daily_expense,
+    kind_source,
+    period_days,
+    source_days,
+    spend_days,
+    spend_summary,
+)
 from app.ozon.advertising_read_index import AdvertisingReadIndex
 
 
@@ -73,6 +85,20 @@ def _advertising_reason(
         if expense.state != AdvertisingState.READY or expense.amount is None:
             return ProcurementAdReason.UNALLOCATED
     return None
+
+
+def _drr_issue(metrics: OzonCalculatorMetrics) -> ProcurementIssue | None:
+    if metrics.total_drr is not None:
+        return None
+    if (metrics.turnover is not None and metrics.turnover <= 0) or (
+        metrics.buyout_percent is not None and metrics.buyout_percent <= 0
+    ):
+        return None
+    if metrics.turnover is None:
+        return ProcurementIssue.ORDERS
+    if metrics.buyout_percent is None:
+        return ProcurementIssue.BUYOUT
+    return ProcurementIssue.PENDING
 
 
 class OzonProcurementRepository:
@@ -142,11 +168,16 @@ class OzonProcurementRepository:
         )
 
     async def load(
-        self, stores: tuple[str, ...], day: date, *, historical: bool = False
+        self, stores: tuple[StoreSlug, ...], day: date, *, historical: bool = False
     ) -> tuple[ProcurementItem, ...]:
         before = await self.revision()
         today = day + timedelta(days=1)
-        period = AdvertisingPeriod(start=day, end=day)
+        period = (
+            AdvertisingPeriod(start=day, end=day) if historical else drr.calculator_advertising_period(today)
+        )
+        snapshot_at = min(
+            datetime.now(UTC), datetime.combine(today, time.max, TIME.moscow_timezone)
+        ).astimezone(UTC)
         reports = await article_advertising_history(
             self.database, self.article_daily_path, stores, period, ""
         )
@@ -161,16 +192,27 @@ class OzonProcurementRepository:
         )
         selected = {product.store_slug for product in products}
         required = {kind_source(kind) for kind in OZON_ADVERTISING.required_spend_kinds}
-        indexes = {}
+        indexes: dict[str, AdvertisingReadIndex] = {}
+        configured: dict[str, bool] = {}
+        defaults: dict[str, dict[date, AdvertisingSpendDay]] = {}
+        days = period_days(period)
         issues: dict[str, tuple[ProcurementAd, ...]] = {}
         empty: list[ProcurementAd] = []
+        store: str
         for store in stores:
+            configured[store] = historical or tokens.has_performance_credentials(store)
             statuses = tuple(report for report in reports if report.store_slug == store)
             attempted = frozenset(
                 status.source for status in statuses if status.period.start <= day <= status.period.end
             )
             sources = source_days(period, statuses)
             indexes[store] = AdvertisingReadIndex(sources)
+            defaults[store] = {
+                item.day: item
+                for item in spend_days(
+                    days, indexes[store].unallocated(), article="", credentials_present=configured[store]
+                )
+            }
             issues[store] = tuple(
                 ProcurementAd(
                     store=store,
@@ -180,7 +222,7 @@ class OzonProcurementRepository:
                     empty_store=store not in selected,
                 )
                 for report in sources
-                if report.source in required
+                if report.day == day and report.source in required
                 if (reason := _advertising_reason(store, report, attempted)) is not None
             )
             if store not in selected:
@@ -217,14 +259,29 @@ class OzonProcurementRepository:
                 recovered=tuple(e for group in additions.values() for e in group),
             )
         }
-        states = await AsyncOrdersRepository(self.database).state_evidence(stores, day, day)
-        turnover = await AsyncTurnoverRepository(self.database).load(
-            OzonProductsQuery(stores=stores, period_from=day, period_to=day), today=today, order_states=states
+        states = await AsyncOrdersRepository(self.database).state_evidence(stores, period.start, day)
+        query = OzonProductsQuery(stores=stores, period_from=period.start, period_to=day)
+        orders = await AsyncTurnoverRepository(self.database).read(query, today=today, order_states=states)
+        turnover = orders.view(query)
+        daily = turnover
+        if not historical:
+            daily = orders.view(query.model_copy(update={"period_from": day}))
+            daily = replace(
+                daily,
+                stale_stores=frozenset(
+                    slug for slug in stores if day not in daily.eligible_days.get(slug, ())
+                ),
+            )
+        cabinets = (
+            None
+            if historical
+            else await OzonCabinetRepository(self.database).parameters(stores, today, snapshot_at)
         )
         if await self.revision() != before:
             raise ProcurementError(ProcurementIssue.REVISION)
 
         result: list[ProcurementItem] = []
+        goals = OzonProductGoals()
         async for product in report_items(products):
             store, article = product.store_slug, product.article
             economic = margins[store, article]
@@ -237,14 +294,29 @@ class OzonProcurementRepository:
             seller = price.seller if price else unavailable
             storefront = price.storefront if price else unavailable
             card = price.card if price else unavailable
-            expenses = None
-            if not issues[store]:
-                expenses = spend_summary(
-                    period,
-                    indexes[store].article(article),
+            reports_for_product = indexes[store].article(article)
+            spending = spend_summary(
+                period,
+                reports_for_product,
+                article=article,
+                credentials_present=configured[store],
+                defaults=defaults[store],
+            )
+            expenses = None if issues[store] else spending.days[-1]
+            metrics = (
+                drr.calculator(
+                    today,
+                    turnover,
+                    reports_for_product,
+                    store=store,
                     article=article,
-                    credentials_present=True,
-                ).days[0]
+                    buyout=cabinets[store].for_product(article, None, goals).buyout,
+                    credentials_present=configured[store],
+                    spending=spending,
+                )
+                if cabinets is not None
+                else None
+            )
             result.append(
                 ProcurementItem(
                     product=product,
@@ -273,7 +345,9 @@ class OzonProcurementRepository:
                     card_issue=card.issue,
                     advertising=issues[store] if result else (*issues[store], *empty),
                     has_margin_snapshot=snapshot is not None,
-                    economics=calculate_day(store, article, day, snapshot, turnover, expenses),
+                    economics=calculate_day(store, article, day, snapshot, daily, expenses),
+                    drr=metrics.total_drr if metrics else None,
+                    drr_issue=_drr_issue(metrics) if metrics else None,
                 )
             )
         return tuple(result)
