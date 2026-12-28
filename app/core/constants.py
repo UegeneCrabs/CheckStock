@@ -62,6 +62,7 @@ class FboStockErrorCode(StrEnum):
     INBOUND_ONLY_FULFILLMENT = StockErrorCode.INBOUND_ONLY_FULFILLMENT
     INVALID_FULFILLMENT = "fbo_invalid_fulfillment"
     FULFILLMENT_REQUIRED = "fbo_fulfillment_required"
+    WMS_REQUEST_NUMBER_REQUIRED = "fbo_wms_request_number_required"
     FULFILLMENT_LOCKED = "fbo_fulfillment_locked"
     FULFILLMENT_STATUS = "fbo_fulfillment_status"
     INVALID_REQUEST = "fbo_invalid_request"

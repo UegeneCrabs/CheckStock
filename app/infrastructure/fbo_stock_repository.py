@@ -245,9 +245,12 @@ class FboStockUnitOfWork:
         )
 
     async def claim(self, command: FboStockCommand) -> FboStockResult | None:
-        payload = command.change.model_dump_json(
-            exclude={"fulfillment"} if not command.change.fulfillment else set()
-        )
+        excluded = set()
+        if not command.change.fulfillment:
+            excluded.add("fulfillment")
+        if not command.change.wms_request_number:
+            excluded.add("wms_request_number")
+        payload = command.change.model_dump_json(exclude=excluded)
         payload_hash = hashlib.sha256(payload.encode()).hexdigest()
         statement = upsert(
             self.connection,

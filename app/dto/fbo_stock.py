@@ -1,8 +1,12 @@
+from typing import Annotated
+
 from pydantic import Field
 
 from app.core.constants import FBO_STOCK, FboStockAction, FboStockErrorCode, FboStockIssue, FboStockState
 from app.dto.common import DtoModel
 from app.dto.inbound_supplies import InboundMarketplace, InboundSupply
+
+WmsRequestNumber = Annotated[str, Field(strict=True, pattern=r"^[^\r\n\v\f\x1c-\x1e\x85\u2028\u2029]*$")]
 
 
 class FboTarget(DtoModel):
@@ -55,6 +59,7 @@ class FboMovement(DtoModel):
     posted_at: str = ""
     posted_by: str = ""
     fulfillment: str = ""
+    wms_request_number: WmsRequestNumber = ""
     checked_fulfillment: str = ""
     stock_checked: bool = False
     can_post: bool = False
@@ -87,6 +92,7 @@ class FboStockRequest(DtoModel):
     action: FboStockAction = FboStockAction.POST
     batch_ids: tuple[int, ...] = ()
     fulfillment: str = ""
+    wms_request_number: WmsRequestNumber = ""
 
 
 class FboStockCommand(DtoModel):

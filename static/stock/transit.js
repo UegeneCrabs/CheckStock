@@ -35,12 +35,16 @@
     var filtersByKind = new Map();
     var supplyExpansion = new Map();
     var supplyTableFilters = new Map();
+    var supplyDrafts = new Map();
+    var pendingSupplyControls = new Map();
+    var supplyRetries = new WeakMap();
     var reopenContext = null;
     var reopenBusy = false;
     var numberFormat = new Intl.NumberFormat('ru-RU');
     var fboErrors = {
         fbo_invalid_fulfillment: 'ФФ не найден. Обновите список и выберите ФФ заново.',
         fbo_fulfillment_required: 'Выберите ФФ и дождитесь проверки остатков.',
+        fbo_wms_request_number_required: 'Укажите номер заявки ВМС',
         fbo_fulfillment_locked: 'Поставка уже проведена. Изменить ФФ списания нельзя.',
         fbo_fulfillment_status: 'На текущем этапе выбор ФФ недоступен. Обновите список поставок.',
         fbo_invalid_request: 'Не удалось определить запрос. Обновите страницу и повторите.',
@@ -494,39 +498,106 @@
         return card;
     }
 
-    function supplyAction(movement, action, button, batchIds, fulfillment) {
-        var mp = marketplace();
-        var controls = button.closest('.stock-fbo-card').querySelectorAll('[data-fbo-action-control]');
+    function disableSupplyControls(key, root) {
+        var controls = root.querySelectorAll(
+            ':is(.stock-fbo-fulfillment, .stock-fbo-alert) :is(select, input, button):enabled'
+        );
+        pendingSupplyControls.set(key, controls);
         controls.forEach(function (control) { control.disabled = true; });
-        button.disabled = true;
-        var payload = { marketplace: mp, supply_key: movement.supply.key,
-            action: action, batch_ids: batchIds || [] };
-        if (fulfillment !== undefined) payload.fulfillment = fulfillment;
-        return request('/stock/' + storeSlug + '/fbo-stock?supply=' +
-            encodeURIComponent(movement.supply.key) + '&mp=' + encodeURIComponent(mp), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
-            body: JSON.stringify(payload),
-        }).then(function (data) {
-            if (action !== 'select_fulfillment') reloadStocks();
-            return refresh().then(function () {
-                var issue = data.movement.issue;
-                var shortages = data.movement.shortages || [];
-                if (shortages.length && (action !== 'select_fulfillment' || !data.movement.fulfillment)) {
-                    message('Остатков на выбранном ФФ не хватает. Подробности — внутри поставки.', true);
-                } else if (action === 'select_fulfillment') message(data.movement.fulfillment ?
-                    (data.movement.can_post ? 'ФФ выбран. Остатков хватает, поставку можно провести.' :
-                        'ФФ сохранён.') : 'Выбор ФФ сброшен.', false);
-                else message(issue ? 'Поставка не проведена. Проверьте сообщение внутри.' :
-                    'Движение поставки обновлено.', Boolean(issue));
+    }
+
+    function supplyNotice(action, result) {
+        if (action === 'select_fulfillment' && result.fulfillment) {
+            return { text: 'ФФ и номер заявки ВМС сохранены.', error: false };
+        }
+        if (result.shortages.length) {
+            return { text: 'Остатков на выбранном ФФ не хватает. Подробности — внутри поставки.', error: true };
+        }
+        if (action === 'select_fulfillment') return { text: 'ФФ и номер заявки ВМС сброшены.', error: false };
+        if (result.issue) return { text: 'Поставка не проведена. Проверьте сообщение внутри.', error: true };
+        return { text: 'Движение поставки обновлено.', error: false };
+    }
+
+    function supplyUrl(supply, mp) {
+        return '/stock/' + storeSlug + '/fbo-stock?supply=' +
+            encodeURIComponent(supply.key) + '&mp=' + encodeURIComponent(mp);
+    }
+
+    function supplyBody(supply, mp, change) {
+        return JSON.stringify({ marketplace: mp, supply_key: supply.key,
+            action: change.action, batch_ids: change.batch_ids || [],
+            fulfillment: change.fulfillment, wms_request_number: change.wms_request_number });
+    }
+
+    async function prepareSupplyRetry(movement, mp, fulfillments) {
+        var supply = movement.supply;
+        var url = supplyUrl(supply, mp);
+        var mutation = window.CheckStockMutation;
+        if (!mutation.hasPending(url)) return;
+        var clear = { action: 'select_fulfillment', fulfillment: '', wms_request_number: '' };
+        if (await mutation.matchesPendingJson(url, supplyBody(supply, mp, clear))) {
+            supplyRetries.set(movement, clear);
+            return;
+        }
+        var sources = new Set([movement.fulfillment, movement.checked_fulfillment].concat(fulfillments));
+        for (var source of sources) {
+            if (!source) continue;
+            var post = { action: 'post', fulfillment: source };
+            if (await mutation.matchesPendingJson(url, supplyBody(supply, mp, post))) {
+                supplyRetries.set(movement, post);
+                return;
+            }
+        }
+        supplyRetries.set(movement, null);
+    }
+
+    async function supplyAction(movement, button, change) {
+        var mp = marketplace();
+        var key = supplyIdentity(movement.supply);
+        if (pendingSupplyControls.has(key)) return;
+        disableSupplyControls(key, button.closest('.stock-fbo-card'));
+        var action = change.action;
+        var result;
+        try {
+            var data = await request(supplyUrl(movement.supply, mp), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+                body: supplyBody(movement.supply, mp, change),
+                pendingOnly: supplyRetries.has(movement),
             });
-        }).catch(function (error) {
-            if (button.tagName === 'SELECT') button.value = movement.fulfillment || '';
-            message(error.message, true);
-        }).finally(function () {
-            controls.forEach(function (control) { control.disabled = false; });
-            button.disabled = false;
-        });
+            result = data.movement;
+        } catch (error) {
+            pendingSupplyControls.get(key).forEach(function (control) { control.disabled = false; });
+            if (currentKind === 'fbo_shipment' && mp === marketplace()) {
+                var row = currentData && currentData.fbo.movements.find(function (item) {
+                    return item.supply.key === movement.supply.key;
+                });
+                if (row && supplyRetries.has(row) && !window.CheckStockMutation.hasPending(supplyUrl(row.supply, mp))) {
+                    supplyRetries.delete(row);
+                    var card = Array.from(list.querySelectorAll('[data-fbo-supply-key]')).find(function (node) {
+                        return node.dataset.fboSupplyKey === key;
+                    });
+                    var section = card && card.querySelector('.stock-fbo-fulfillment');
+                    if (section) section.replaceWith(renderFulfillment(row));
+                }
+                message(error.message, true);
+            }
+            return;
+        } finally {
+            pendingSupplyControls.delete(key);
+        }
+        supplyDrafts.delete(key);
+        if (action !== 'select_fulfillment') reloadStocks();
+        if (currentKind !== 'fbo_shipment' || mp !== marketplace()) return;
+        if (currentData) {
+            currentData.fbo.movements = currentData.fbo.movements.map(function (row) {
+                return row.supply.key === movement.supply.key ? result : row;
+            });
+            renderFiltered();
+        }
+        var notice = supplyNotice(action, result);
+        message(notice.text, notice.error);
+        await refresh(notice.text);
     }
 
     function supplyIdentity(supply) {
@@ -536,11 +607,22 @@
     function renderFulfillment(movement) {
         var section = el('div', 'stock-fbo-fulfillment');
         var supply = movement.supply;
+        var key = supplyIdentity(supply);
+        var retry = supplyRetries.get(movement);
+        var pending = supplyRetries.has(movement);
+        var post;
+        if (movement.can_post && !retry) {
+            post = el('button', 'btn-primary', 'Провести');
+            post.type = 'button';
+            post.addEventListener('click', function () {
+                supplyAction(movement, post, { action: 'post', fulfillment: movement.fulfillment });
+            });
+        }
         if (movement.can_select_fulfillment) {
+            var draft = supplyDrafts.get(key) || movement;
             var label = el('label');
             label.appendChild(el('span', '', 'ФФ для поставки №' + (supply.number || supply.supply_id)));
             var select = el('select');
-            select.setAttribute('data-fbo-action-control', '');
             var empty = el('option', '', 'Выберите ФФ');
             empty.value = '';
             select.appendChild(empty);
@@ -550,24 +632,75 @@
                 option.value = name;
                 select.appendChild(option);
             });
-            select.value = movement.fulfillment || '';
-            select.addEventListener('change', function () {
-                supplyAction(movement, 'select_fulfillment', select, [], select.value);
-            });
+            if (draft.fulfillment && !fulfillments.includes(draft.fulfillment)) {
+                var previous = el('option', '', draft.fulfillment);
+                previous.disabled = true;
+                select.appendChild(previous);
+            }
+            select.value = draft.fulfillment || '';
             label.appendChild(select);
             section.appendChild(label);
+            var numberLabel = el('label');
+            numberLabel.appendChild(el('span', '', 'Номер заявки ВМС *'));
+            var number = el('input');
+            number.type = 'text';
+            number.autocomplete = 'off';
+            number.value = draft.wms_request_number || '';
+            numberLabel.appendChild(number);
+            section.appendChild(numberLabel);
+            var save = el('button', 'btn-primary', 'Сохранить');
+            save.type = 'button';
+            section.appendChild(save);
+            var hint = el('p', 'stock-fbo-choice-hint');
+            hint.setAttribute('role', 'status');
+            function clearing() {
+                return movement.fulfillment && !select.value;
+            }
+            function updateChoice() {
+                var changed = select.value !== movement.fulfillment || number.value !== (movement.wms_request_number || '');
+                if (changed) supplyDrafts.set(key, { fulfillment: select.value, wms_request_number: number.value });
+                else supplyDrafts.delete(key);
+                if (post) post.disabled = changed || pending;
+                save.disabled = !select.value && !number.value && !movement.fulfillment;
+                number.required = !clearing();
+                hint.textContent = clearing() ? 'При сохранении будут сброшены и ФФ, и номер заявки ВМС.' : '';
+                if (pending && !retry && !pendingSupplyControls.has(key) && movement.issue !== 'legacy_review') {
+                    hint.textContent = 'Результат сохранения неизвестен. Укажите прежние ФФ и номер заявки ВМС и нажмите «Сохранить».';
+                }
+                hint.classList.remove('ff-select-status--bad');
+            }
+            select.addEventListener('change', updateChoice);
+            number.addEventListener('input', updateChoice);
+            save.addEventListener('click', function () {
+                var value = clearing() ? '' : number.value.trim();
+                if (!clearing() && (!select.value || !value)) {
+                    hint.textContent = !select.value ? 'Выберите ФФ' : 'Укажите номер заявки ВМС';
+                    hint.classList.add('ff-select-status--bad');
+                    (select.value ? number : select).focus();
+                    return;
+                }
+                supplyAction(movement, save, { action: 'select_fulfillment',
+                    fulfillment: select.value, wms_request_number: value });
+            });
+            updateChoice();
+            if (retry) select.disabled = number.disabled = save.disabled = true;
             if (!fulfillments.length) section.appendChild(el('p', '', 'В справочнике пока нет ФФ.'));
         } else if (movement.fulfillment) {
             section.appendChild(el('strong', '', 'ФФ: ' + movement.fulfillment));
+            if (movement.wms_request_number) {
+                section.appendChild(el('span', 'stock-fbo-wms-number', 'Номер заявки ВМС: ' + movement.wms_request_number));
+            }
         }
-        if (movement.can_post) {
-            var post = el('button', 'btn-primary', 'Провести');
-            post.type = 'button';
-            post.setAttribute('data-fbo-action-control', '');
-            post.addEventListener('click', function () {
-                supplyAction(movement, 'post', post, [], movement.fulfillment);
-            });
-            section.appendChild(post);
+        if (post) section.appendChild(post);
+        if (hint) section.appendChild(hint);
+        if (retry) {
+            var repeat = el('button', 'btn-secondary', retry.action === 'post' ? 'Повторить проведение' : 'Повторить сброс');
+            repeat.type = 'button';
+            repeat.addEventListener('click', function () { supplyAction(movement, repeat, retry); });
+            section.appendChild(repeat);
+            section.appendChild(el('p', 'stock-fbo-choice-hint',
+                'Ответ не получен. Повторите исходное действие' +
+                (retry.fulfillment ? ' для ФФ «' + retry.fulfillment + '»' : '') + ', чтобы узнать результат.'));
         }
         if (movement.shortages && movement.shortages.length) {
             var errors = el('div', 'stock-fbo-shortage-errors');
@@ -716,6 +849,8 @@
         body.appendChild(el('p', 'inbound-card-note stock-fbo-table-hint',
             '«В пути» показывает списанное с ФФ количество за вычетом принятого площадкой.'));
         if (movement.issue) body.appendChild(renderSupplyIssue(movement, legacy));
+        var key = supplyIdentity(supply);
+        if (pendingSupplyControls.has(key)) disableSupplyControls(key, body);
         return body;
     }
 
@@ -800,7 +935,7 @@
         if (movement.issue === 'cancelled_review') {
             var returned = el('button', 'btn-secondary', 'Товар вернулся — вернуть на ФФ');
             returned.type = 'button';
-            returned.addEventListener('click', function () { supplyAction(movement, 'return', returned); });
+            returned.addEventListener('click', function () { supplyAction(movement, returned, { action: 'return' }); });
             alert.appendChild(returned);
         }
         if (movement.issue === 'legacy_review') {
@@ -825,7 +960,7 @@
                     var ids = selectors.filter(function (input) { return input.checked; })
                         .map(function (input) { return Number(input.value); });
                     if (!ids.length) { message('Выберите отгрузки для этой поставки.', true); return; }
-                    supplyAction(movement, 'link', link, ids);
+                    supplyAction(movement, link, { action: 'link', batch_ids: ids });
                 });
                 alert.appendChild(link);
             }
@@ -967,32 +1102,50 @@
         });
     }
 
-    function refresh() {
+    function refresh(confirmedNotice) {
         if (!storeSlug) return Promise.resolve();
         var currentRequest = ++requestNumber;
         var mp = encodeURIComponent(marketplace());
         loading = true;
-        currentData = null;
-        rememberExpansion();
-        list.replaceChildren();
-        if (filterCount) filterCount.textContent = '';
-        expansionButtons.forEach(function (button) { button.disabled = true; });
+        if (!confirmedNotice) {
+            currentData = null;
+            rememberExpansion();
+            list.replaceChildren();
+            if (filterCount) filterCount.textContent = '';
+            expansionButtons.forEach(function (button) { button.disabled = true; });
+            message(currentView === 'history' ? 'Загружаем историю...' : 'Загружаем партии...', false);
+        }
         if (refreshButton) refreshButton.disabled = true;
-        message(currentView === 'history' ? 'Загружаем историю...' : 'Загружаем партии...', false);
         return Promise.all([
             request('/stock/' + storeSlug + '/transfers/in-transit?mp=' + mp +
                 '&view=' + encodeURIComponent(currentView) + '&kind=' + encodeURIComponent(currentKind)),
             currentKind === 'fbo_shipment' ? request('/stock/' + storeSlug + '/fbo-stock?mp=' + mp) : {},
         ])
-            .then(function (data) {
+            .then(async function (data) {
+                if (currentRequest !== requestNumber) return;
+                var movements = data[1].movements || [];
+                await Promise.all(movements.map(function (row) {
+                    return prepareSupplyRetry(row, marketplace(), data[1].fulfillments || []);
+                }));
                 if (currentRequest !== requestNumber) return;
                 currentData = { batches: data[0].batches || [], fbo: data[1] };
+                movements.forEach(function (movement) {
+                    var key = supplyIdentity(movement.supply);
+                    if (!movement.can_select_fulfillment || supplyRetries.get(movement) ||
+                        (supplyRetries.has(movement) && !movement.fulfillment && movement.checked_fulfillment)) {
+                        supplyDrafts.delete(key);
+                    }
+                });
                 filterOptions(currentData.batches, currentData.fbo);
                 renderFiltered();
-                message('', false);
+                if (!confirmedNotice) message('', false);
             })
             .catch(function (error) {
                 if (currentRequest !== requestNumber) return;
+                if (confirmedNotice && currentData) {
+                    message(confirmedNotice + ' Список не удалось обновить. ' + error.message, true);
+                    return;
+                }
                 list.innerHTML = '';
                 list.appendChild(
                     el(
