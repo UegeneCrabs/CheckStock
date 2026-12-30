@@ -1,0 +1,21 @@
+.cs-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-height: 30px;
+    padding: 4px 10px;
+    font: inherit;
+    border-radius: 5px;
+    border: 1px solid #a9bff6;
+    background: #e7eeff;
+    color: #234ab8;
+    cursor: pointer;
+
+    &.cs-button-compact { min-height: 20px; padding: 1px 5px; }
+    &.cs-button-primary, &[aria-expanded="true"] { background: #315ee9; border-color: #315ee9; color: white; }
+    &:enabled:hover { background: #1d40b5; border-color: #1d40b5; color: white; }
+    &:enabled:active { background: #142e89; }
+    &:focus-visible { outline: 2px solid #244ed9; outline-offset: 1px; }
+    &:disabled { opacity: .55; cursor: not-allowed; }
+}

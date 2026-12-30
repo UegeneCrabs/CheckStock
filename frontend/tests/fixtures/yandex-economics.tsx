@@ -23,7 +23,7 @@ export const missingName = 'Товар без активности'
 const inactive = { store_slug: 's', article: 'NO-ACTIVITY' }
 export const products = [
   { ...b, name: bName, is_new: false, barcode: '2000000000012' },
-  { ...inactive, name: missingName }, { ...a, name: aName, is_new: true, barcode: '2000000000005' },
+  { ...inactive, name: missingName }, { ...a, name: aName, is_new: true, barcode: '2000000000005', mp_product_id: '12345', mp_sku: '67890' },
 ]
 export const stock = [
   { ...inbound, name: inboundName, barcode: '2000000000043', sellable: null, inbound: 5, inbound_partial: true },

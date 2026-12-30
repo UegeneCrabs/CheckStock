@@ -11,7 +11,7 @@ export default defineConfig({
       },
       {
         extends: true,
-        test: { name: 'integration', environment: 'jsdom', include: ['tests/integration/**/*.test.{ts,tsx}'] },
+        test: { name: 'integration', env: { VITE_YANDEX_CALCULATOR_LIVE: '1' }, environment: 'jsdom', include: ['tests/integration/**/*.test.{ts,tsx}'] },
       },
     ],
   },

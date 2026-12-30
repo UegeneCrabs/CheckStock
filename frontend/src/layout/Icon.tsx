@@ -1,7 +1,7 @@
 import {
   ArrowDown, ArrowUp, ArrowUpDown, Bot, Box, Calculator, CalendarDays, ChartColumn,
-  ChartNoAxesCombined, ChevronRight, ChevronDown, Copy, Flag, Funnel, GripVertical, KeyRound, LogOut, Maximize, Menu,
-  Minimize, Minus, Pause, Play, Plus, RotateCw, Search, Settings, TrendingUp, X,
+  ChartNoAxesCombined, ChevronRight, ChevronDown, CircleQuestionMark, Copy, Flag, Funnel, GripVertical, KeyRound, LogOut, Maximize, Menu,
+  Minimize, Minus, Pause, Play, Plus, RotateCcw, RotateCw, Search, Settings, TrendingUp, X,
 } from 'lucide-react'
 
 const glyphs = {
@@ -34,6 +34,8 @@ const glyphs = {
   pause: Pause,
   play: Play,
   retry: RotateCw,
+  help: CircleQuestionMark,
+  reset: RotateCcw,
 }
 
 export type IconName = keyof typeof glyphs

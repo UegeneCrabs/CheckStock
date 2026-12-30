@@ -11,11 +11,13 @@ export type Coverage = { complete: boolean; days?: number; expected_days?: numbe
 export type Store = { slug: string; name: string; marketplaces: string[] }
 export type Prices = {
   seller_price?: Amount; buyer_price?: Amount; pay_price?: Amount
+  spp_percent?: Amount; pay_discount_percent?: Amount
   seller_fresh?: boolean; buyer_estimated?: boolean; pay_estimated?: boolean; status?: string | null
 }
 export type Catalog = Identity & {
   product_key: string
   name?: string | null; store_name?: string; barcode?: string | null; image_url?: string | null
+  mp_product_id?: string | null; mp_sku?: string | null
   rating?: Amount; reviews_count?: number | null; is_new?: boolean | null
   tag_data?: { goal_week?: Amount; goal_day?: Amount; status?: string | null; ends?: Amount; code?: string | null; fact?: Amount; plan?: Amount }
 }
@@ -45,6 +47,7 @@ type AddressedActual = PeriodTotals & {
 }
 export type Advertising = {
   drr?: Amount; spend?: Amount; ctr?: Amount; cpc?: Amount; delivered?: Amount; clicks?: Amount; impressions?: Amount
+  per_delivery?: Amount
   sales_spend?: Amount; sales_revenue?: Amount; sales_drr?: Amount
   impression_spend?: Amount; impressions_order_basis?: Amount; impressions_drr?: Amount
   coverage?: Coverage | null; drr_coverage?: Coverage | null
@@ -62,7 +65,7 @@ export const valueLabels = {
   company_commission_percent: ['Комиссия компании', '%'], loss_percent: ['Потери', '%'], disposal_cost: ['Утилизация', '₽'],
 } as const
 type Values = Partial<Record<keyof typeof valueLabels, Amount>> & { category_name?: string | null }
-type Result = { margin?: Amount; roi?: Amount; messages?: string[]; costs?: Record<string, Amount> }
+type Result = { margin?: Amount; margin_percent?: Amount; roi?: Amount; messages?: string[]; costs?: Record<string, Amount> }
 export type HistoryDay = {
   day: string; orders_count?: number | null; net_orders_count?: number | null; expected_buyouts?: Amount
   advertising_spend?: Amount; profit?: Amount; complete?: boolean; messages?: string[]
@@ -115,10 +118,11 @@ async function read<T>(path: string, signal: AbortSignal): Promise<T> {
 
 type State<T> = { status: 'loading' } | { status: 'ready'; data: T } | { status: 'error'; error: unknown }
 
-export function useYandexResource<T>(path: string) {
+export function useYandexResource<T>(path: string | null) {
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState<{ path: string; attempt: number; state: State<T> }>()
   useEffect(() => {
+    if (path === null) return
     const controller = new AbortController()
     queueMicrotask(() => {
       if (controller.signal.aborted) return
