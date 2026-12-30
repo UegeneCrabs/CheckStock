@@ -5,8 +5,10 @@ import { fetchApi, reactDataUrl } from '../browser-api'
 export const base = '/api/v2/sales/unit-economics-1c/yandex-market'
 const marketplaceBase = '/api/v2/marketplaces/yandex-market'
 export const catalogPath = marketplaceBase + '/products'
+export const commentsPath = '/api/unit-economics-1c/product-comments/YANDEX%20MARKET'
 export type Amount = number | string | null
 export type Identity = { store_slug: string; article: string }
+export type ProductComment = Identity & { text: string }
 export type Coverage = { complete: boolean; days?: number; expected_days?: number; reasons?: string[] }
 export type Store = { slug: string; name: string; marketplaces: string[] }
 export type Prices = {
@@ -101,9 +103,9 @@ export class ApiError extends Error {
   }
 }
 
-async function read<T>(path: string, signal: AbortSignal): Promise<T> {
-  const response = await fetchApi(reactDataUrl(path), { signal })
-  if (response.status === 401 && !signal.aborted) await useSession.getState().checkSession()
+async function request<T>(path: string, options: RequestInit): Promise<T> {
+  const response = await fetchApi(reactDataUrl(path), options)
+  if (response.status === 401 && !options.signal?.aborted) await useSession.getState().checkSession()
   if (!response.ok) {
     const body = await response.json().catch(() => null) as { error?: unknown } | null
     const message = response.status === 403 ? 'Нет доступа к запрошенным данным.'
@@ -111,6 +113,10 @@ async function read<T>(path: string, signal: AbortSignal): Promise<T> {
     throw new ApiError(response.status, message)
   }
   return response.json() as Promise<T>
+}
+
+export function writeComment(comment: ProductComment, signal: AbortSignal) {
+  return request<ProductComment>(commentsPath, { signal, method: 'PUT', body: JSON.stringify(comment) })
 }
 
 type State<T> = { status: 'loading' } | { status: 'ready'; data: T } | { status: 'error'; error: unknown }
@@ -122,7 +128,7 @@ export function useYandexResource<T>(path: string) {
     const controller = new AbortController()
     queueMicrotask(() => {
       if (controller.signal.aborted) return
-      void read<T>(path, controller.signal).then(
+      void request<T>(path, { signal: controller.signal }).then(
         data => {
           if (!controller.signal.aborted) setResult({ path, attempt, state: { status: 'ready', data } })
         },

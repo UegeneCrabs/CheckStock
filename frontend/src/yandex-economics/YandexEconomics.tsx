@@ -13,8 +13,10 @@ import { combine } from './products'
 import type { Product } from './products'
 import { ProductDrawer } from './ProductDrawer'
 import { ProductTable } from '../unit-economics/ProductTable'
+import { Failure } from '../unit-economics/ui'
 import { WarehouseError } from '../layout/WarehouseError'
 import { columnReady, useProductTable, type ListingProps } from './ProductTable'
+import { useProductComments } from './useProductComments'
 
 const styles = ['yandex/calculator.css?v=20261020-category-picker']
 
@@ -56,6 +58,7 @@ export default function YandexEconomics({ userId }: { userId?: number }) {
   const stock = useYandexResource<{ stock: Stock[] }>(base + '/stock')
   const calculations = useYandexResource<Calculations>(calculationPath(period))
   const context = useYandexResource<{ stores: Store[] }>('/api/ui/context')
+  const comments = useProductComments()
   const [search, setSearch] = useState('')
   const [store, setStore] = useState('')
   const [segment, setSegment] = useState<Segment>('all')
@@ -74,6 +77,7 @@ export default function YandexEconomics({ userId }: { userId?: number }) {
   [activePeriod, computed, products, quantities, stores])
   const ready = {
     turnover: !!activePeriod, calculations: !!computed, catalog: !!products, stock: !!quantities, context: !!contextStores,
+    comments: comments.ready,
   }
 
   function setPeriod(next: URLSearchParams) {
@@ -103,7 +107,8 @@ export default function YandexEconomics({ userId }: { userId?: number }) {
     && (segment !== 'new' || row.isNew)
     && (segment !== 'negative' || (row.calculation?.economics_7d?.margin != null &&
       Number(row.calculation.economics_7d.margin) < 0))
-    && (!term || [row.title, row.article, row.barcode, row.store, row.rating, row.reviews, ...Object.values(row.metrics).flat()]
+    && (!term || [row.title, row.article, row.barcode, row.store, row.rating, row.reviews, comments.text(row.key),
+      ...Object.values(row.metrics).flat()]
       .some(value => value.toLocaleLowerCase('ru').includes(term))),
   )
   const resources = [catalog, turnover, stock, calculations, context]
@@ -124,7 +129,7 @@ export default function YandexEconomics({ userId }: { userId?: number }) {
   const pendingFilter = rows.length > 0 && ((segment === 'new' && !ready.catalog) ||
     (segment === 'negative' && !ready.calculations) ||
     Object.entries(filters).some(([id, value]) => value && !columnReady(ready, id)))
-  const pendingSearch = rows.length > 0 && term !== '' && !filtered.length && Object.values(ready).some(value => !value)
+  const pendingSearch = rows.length > 0 && term !== '' && !filtered.length && (waiting || comments.loading)
   const loadingRows = !ready.turnover || pendingFilter || pendingSearch
 
   return <EconomicsLayout marketplace="Яндекс Маркет" className="yandex-economics" styles={styles}>
@@ -140,11 +145,13 @@ export default function YandexEconomics({ userId }: { userId?: number }) {
         columns={{ id: 'yandex-column-panel', groups: columnGroups, ...panelOptions(prefs, labels, saveColumns) }} />
       {detail && <WarehouseError title="Не удалось загрузить данные Яндекс Маркета"
         detail={detail} onRetry={failed.length ? retryFailed : undefined} />}
+      {comments.error && <Failure error={new Error('Не удалось загрузить комментарии. ' + comments.error.message)}
+        retry={comments.retry} />}
       <ProductListing key={JSON.stringify([search, store, segment, period])} hidden={!!detail}
         preferenceKey={userId == null ? undefined : preferenceKey}
         scale={prefs.scale} tableScale={prefs.tableScale} groups={groups} sort={sort} onSort={setSort}
         filters={filters} onFilter={(id, value) => setFilters({ ...filters, [id]: value })}
-        ready={ready} loadingRows={loadingRows} rows={loadingRows ? [] : filtered}
+        ready={ready} loadingRows={loadingRows} rows={loadingRows ? [] : filtered} comments={comments}
         selected={selected} onOpen={open} period={activePeriod} />
       {selected && <ProductDrawer key={selected.key} product={rows.find(row => row.key === selected.key) ?? selected}
         period={period} onClose={close} />}

@@ -12,7 +12,7 @@ from app.core.constants import MARKETPLACE_READ_API, OZON_ANALYTICS, UI_ECONOMIC
 from app.core.domain import MOSCOW_TIMEZONE
 from app.core.feature_toggles import FEATURE_TOGGLES
 from app.infrastructure.feature_toggles_orm import FeatureToggleAssignmentRecord
-from app.infrastructure.orm import AnalyzerDailyNoteRecord, StockItemRecord
+from app.infrastructure.orm import AnalyzerDailyNoteRecord, ProductCommentRecord, StockItemRecord
 from tests.web.routers.react_session_fixture import (
     API_ORIGIN,
     LOGIN,
@@ -35,6 +35,9 @@ STORE = "rimili"
 ARTICLE = "QA-cors-1"
 VERSION = "x-ozon-report-version"
 PUBLISHED = "x-ozon-report-published-at"
+YANDEX_COMMENTS = "/api/unit-economics-1c/product-comments/YANDEX%20MARKET"
+PROXY_COMMENTS = PROXY + YANDEX_COMMENTS
+COMMENT = {"store_slug": STORE, "article": ARTICLE, "text": "План"}
 
 
 class ReactApiCorsTests(ReactSessionFixture):
@@ -388,3 +391,322 @@ class ReactApiCorsTests(ReactSessionFixture):
         self.assertEqual(self.assignment_ids(), [2])
         self.assertEqual(personal_before.json(), personal_after.json())
         self.assertIn({"key": KEY, "enabled": True}, personal_after.json()["toggles"])
+
+    def seed_comments(self) -> None:
+        self.seed_products()
+        with self.database.engine.begin() as connection:
+            for store, article in (
+                (STORE, "SKU-02"),
+                ("south", ARTICLE),
+                ("hidden", ARTICLE),
+                (STORE, f"{ARTICLE} / XL"),
+            ):
+                connection.execute(
+                    insert(StockItemRecord).values(
+                        marketplace="YANDEX MARKET",
+                        store_slug=store,
+                        article=article,
+                        name="Тестовый товар",
+                        barcode="",
+                    )
+                )
+            for marketplace, store, article, message in (
+                ("YANDEX MARKET", STORE, ARTICLE, "План"),
+                ("YANDEX MARKET", "south", ARTICLE, "Юг"),
+                ("YANDEX MARKET", "hidden", ARTICLE, "Скрытый"),
+                ("YANDEX MARKET", STORE, f"{ARTICLE} / XL", "Размер"),
+                ("OZON", STORE, ARTICLE, "Озон"),
+            ):
+                connection.execute(
+                    insert(ProductCommentRecord).values(
+                        marketplace=marketplace, store_slug=store, article=article, text=message
+                    )
+                )
+
+    def comment_headers(self) -> dict[str, str]:
+        self.enterContext(
+            patch("app.web.routers.product_comments.accessible_stores", return_value=(STORE, "south"))
+        )
+        self.seed_comments()
+        return {"origin": UI_ORIGIN, "cookie": self.cookie(), "accept": "application/json"}
+
+    def comment_texts(self) -> dict[tuple[str, str, str], str]:
+        with self.database.engine.connect() as connection:
+            return {
+                (row.marketplace, row.store_slug, row.article): row.text
+                for row in connection.execute(select(ProductCommentRecord))
+            }
+
+    # Тест-кейс: чтение комментариев разрешённых магазинов.
+    # allureid: 420d4da7-c39e-4637-881e-2965b9356793
+    async def test_yandex_comments_read(self) -> None:
+        """Тест-кейс: чтение комментариев разрешённых магазинов.
+
+        Ожидается, что GET возвращает записи Яндекса из доступной области.
+        """
+        # Given
+        headers = self.comment_headers()
+        # When
+        response = await self.client.get(PROXY_COMMENTS, headers=headers)
+        # Then
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assert_cors(response)
+        self.assertEqual(response.headers["cache-control"], "private, no-store")
+        self.assertEqual(
+            {(row["store_slug"], row["article"]): row["text"] for row in response.json()["comments"]},
+            {(STORE, ARTICLE): "План", ("south", ARTICLE): "Юг", (STORE, f"{ARTICLE} / XL"): "Размер"},
+        )
+
+    # Тест-кейс: замена записи по точному ключу.
+    # allureid: 374eabd0-834c-45ce-9c40-970c0a319e43
+    async def test_yandex_comments_replace(self) -> None:
+        """Тест-кейс: замена записи по точному ключу.
+
+        Ожидается, что каждый PUT возвращает сохранённый текст и меняет только одну запись.
+        """
+        # Given
+        headers = self.comment_headers()
+        before = self.comment_texts()
+        # When
+        first = await self.client.put(PROXY_COMMENTS, headers=headers, json=COMMENT | {"text": "Первый"})
+        second = await self.client.put(
+            PROXY_COMMENTS, headers=headers, json=COMMENT | {"text": "Второй\r\nПлан"}
+        )
+        read = await self.client.get(PROXY_COMMENTS, headers=headers)
+        # Then
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(first.json(), COMMENT | {"text": "Первый"})
+        self.assertEqual(second.status_code, 200, second.text)
+        saved = COMMENT | {"text": "Второй\nПлан"}
+        self.assertEqual(second.json(), saved)
+        self.assertEqual(read.status_code, 200, read.text)
+        self.assertEqual(
+            [
+                row
+                for row in read.json()["comments"]
+                if row["article"] == ARTICLE and row["store_slug"] == STORE
+            ],
+            [saved],
+        )
+        self.assertEqual(self.comment_texts(), before | {("YANDEX MARKET", STORE, ARTICLE): saved["text"]})
+
+    # Тест-кейс: preflight записи комментария.
+    # allureid: 220af1f6-bf68-4d43-9d5a-ca96eff5d1c0
+    async def test_yandex_comments_preflight(self) -> None:
+        """Тест-кейс: preflight записи комментария.
+
+        Ожидается, что точный Origin получает 204 без создания сессии.
+        """
+        # Given
+        self.seed_comments()
+        before = self.comment_texts()
+        # When
+        response = await self.preflight(PROXY_COMMENTS, "PUT")
+        # Then
+        self.assertEqual(response.status_code, 204, response.text)
+        self.assert_preflight(response, "PUT")
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(
+            {value.strip().lower() for value in response.headers["vary"].split(",")},
+            {"origin", "access-control-request-method", "access-control-request-headers"},
+        )
+        self.assertEqual(self.session_rows(), [])
+        self.assertEqual(self.comment_texts(), before)
+
+    # Тест-кейс: неподдерживаемые методы комментариев.
+    # allureid: c40f15ab-2313-4973-866f-1c535ed13a94
+    async def test_yandex_comments_unsupported_methods(self) -> None:
+        """Тест-кейс: неподдерживаемые методы комментариев.
+
+        Ожидается, что POST и DELETE получают 404 без CORS.
+        """
+        # Given
+        headers = self.comment_headers()
+        before = self.comment_texts()
+        # When
+        responses = [
+            await self.client.post(PROXY_COMMENTS, headers=headers, json=COMMENT),
+            await self.preflight(PROXY_COMMENTS, "POST"),
+        ]
+        read = await self.client.get(PROXY_COMMENTS, headers=headers)
+        # Then
+        self.assertEqual(read.status_code, 200, read.text)
+        self.assertIn(COMMENT, read.json()["comments"])
+        for response in responses:
+            self.assertEqual(response.status_code, 404, response.text)
+            self.assertEqual(response.json(), {"detail": "not_found"})
+            self.assert_no_cors(response)
+        self.assertEqual(self.comment_texts(), before)
+
+    # Тест-кейс: импорт комментариев через прокси.
+    # allureid: 44c0a341-edc6-4670-b321-31543adb15d7
+    async def test_yandex_comments_import_outside_proxy(self) -> None:
+        """Тест-кейс: импорт комментариев через прокси.
+
+        Ожидается, что POST импорта получает 404 без CORS.
+        """
+        # Given
+        headers = self.comment_headers()
+        before = self.comment_texts()
+        new = COMMENT | {"article": "SKU-02"}
+        # When
+        response = await self.client.post(
+            PROXY_COMMENTS + "/import", headers=headers, json={"comments": [new]}
+        )
+        read = await self.client.get(PROXY_COMMENTS, headers=headers)
+        # Then
+        self.assertEqual(read.status_code, 200, read.text)
+        self.assertNotIn(new["article"], {row["article"] for row in read.json()["comments"]})
+        self.assertEqual(response.status_code, 404, response.text)
+        self.assertEqual(response.json(), {"detail": "not_found"})
+        self.assert_no_cors(response)
+        self.assertEqual(self.comment_texts(), before)
+
+    # Тест-кейс: запись с постороннего Origin.
+    # allureid: ca0481bc-414d-44dc-8d43-f0f2bb0d5675
+    async def test_yandex_comments_foreign_origin(self) -> None:
+        """Тест-кейс: запись с постороннего Origin.
+
+        Ожидается, что preflight и PUT получают 403 без CORS.
+        """
+        # Given
+        headers = self.comment_headers() | {"origin": OUTSIDE_ORIGIN}
+        before = self.comment_texts()
+        # When
+        preflight = await self.preflight(PROXY_COMMENTS, "PUT", origin=OUTSIDE_ORIGIN)
+        response = await self.client.put(PROXY_COMMENTS, headers=headers, json=COMMENT | {"text": "Новый"})
+        # Then
+        self.assertEqual(preflight.status_code, 403, preflight.text)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(response.json(), {"detail": "invalid_origin"})
+        self.assert_no_cors(preflight)
+        self.assert_no_cors(response)
+        self.assertEqual(self.comment_texts(), before)
+
+    # Тест-кейс: чтение и запись с истёкшей сессией.
+    # allureid: 164291a8-8ef9-4716-8d11-03c45cc91b20
+    async def test_yandex_comments_expired_session(self) -> None:
+        """Тест-кейс: чтение и запись с истёкшей сессией.
+
+        Ожидается, что оба запроса получают JSON 401 с CORS.
+        """
+        # Given
+        headers = self.comment_headers()
+        before = self.comment_texts()
+        self.now += timedelta(days=90)
+        # When
+        read = await self.client.get(PROXY_COMMENTS, headers=headers)
+        write = await self.client.put(PROXY_COMMENTS, headers=headers, json=COMMENT | {"text": "Новый"})
+        # Then
+        for response in (read, write):
+            self.assertEqual(response.status_code, 401, response.text)
+            self.assertEqual(response.json(), {"ok": False, "error": "Требуется вход в систему"})
+            self.assert_cors(response)
+        self.assertEqual(self.comment_texts(), before)
+
+    # Тест-кейс: запись в недоступный магазин.
+    # allureid: 926488b2-7c6e-4adb-b14c-af7c2dd04aae
+    async def test_yandex_comments_inaccessible_store(self) -> None:
+        """Тест-кейс: запись в недоступный магазин.
+
+        Ожидается, что PUT получает 403 и оставляет запись прежней.
+        """
+        # Given
+        headers = self.comment_headers()
+        before = self.comment_texts()
+        # When
+        response = await self.client.put(
+            PROXY_COMMENTS, headers=headers, json=COMMENT | {"store_slug": "hidden", "text": "Новый"}
+        )
+        # Then
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(response.json(), {"detail": "forbidden"})
+        self.assertEqual(self.comment_texts(), before)
+
+    # Тест-кейс: запись для отсутствующего товара.
+    # allureid: e1f09e99-da71-43d0-be7d-4cef88fc3547
+    async def test_yandex_comments_missing_article(self) -> None:
+        """Тест-кейс: запись для отсутствующего товара.
+
+        Ожидается, что PUT получает 404 и запись не появляется.
+        """
+        # Given
+        headers = self.comment_headers()
+        before = self.comment_texts()
+        # When
+        response = await self.client.put(
+            PROXY_COMMENTS, headers=headers, json=COMMENT | {"article": "MISSING-01"}
+        )
+        read = await self.client.get(PROXY_COMMENTS, headers=headers)
+        # Then
+        self.assertEqual(response.status_code, 404, response.text)
+        self.assertEqual(response.json(), {"detail": "not_found"})
+        self.assertEqual(read.status_code, 200, read.text)
+        self.assertNotIn("MISSING-01", {row["article"] for row in read.json()["comments"]})
+        self.assertEqual(self.comment_texts(), before)
+
+    # Тест-кейс: запись текста длиннее лимита.
+    # allureid: dbd99c52-cd69-4a7e-af68-5b960c2d9bf3
+    async def test_yandex_comments_text_limit(self) -> None:
+        """Тест-кейс: запись текста длиннее лимита.
+
+        Ожидается, что PUT получает 422 с ошибкой поля text и оставляет запись прежней.
+        """
+        # Given
+        headers = self.comment_headers()
+        before = self.comment_texts()
+        # When
+        response = await self.client.put(PROXY_COMMENTS, headers=headers, json=COMMENT | {"text": "а" * 481})
+        # Then
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn("text", response.json()["detail"][0]["loc"])
+        self.assertEqual(self.comment_texts(), before)
+
+    # Тест-кейс: очистка комментария и последующий импорт.
+    # allureid: d8550198-27ae-4574-80c6-4771c47ef007
+    async def test_yandex_comments_clear_and_import(self) -> None:
+        """Тест-кейс: очистка комментария и последующий импорт.
+
+        Ожидается, что пустая строка сохраняется в обоих чтениях и защищена от импорта.
+        """
+        # Given
+        headers = self.comment_headers()
+        legacy_headers = {"cookie": headers["cookie"], "accept": "application/json"}
+        cleared = COMMENT | {"text": ""}
+        # When
+        write = await self.client.put(PROXY_COMMENTS, headers=headers, json=cleared)
+        imported = await self.client.post(
+            YANDEX_COMMENTS + "/import", headers=legacy_headers, json={"comments": [COMMENT]}
+        )
+        reads = [
+            await self.client.get(PROXY_COMMENTS, headers=headers),
+            await self.client.get(YANDEX_COMMENTS, headers=legacy_headers),
+        ]
+        # Then
+        self.assertEqual(write.status_code, 200, write.text)
+        self.assertEqual(write.json(), cleared)
+        self.assertEqual(imported.status_code, 200, imported.text)
+        self.assertEqual(imported.json(), {"accepted": []})
+        for read in reads:
+            self.assertEqual(read.status_code, 200, read.text)
+            self.assertIn(cleared, read.json()["comments"])
+
+    # Тест-кейс: preflight с неподдерживаемым заголовком.
+    # allureid: c203c7e2-d2d3-43f9-a6d5-211e28a84902
+    async def test_yandex_comments_preflight_unsupported_header(self) -> None:
+        """Тест-кейс: preflight с неподдерживаемым заголовком.
+
+        Ожидается, что preflight получает 403 без CORS.
+        """
+        # Given
+        self.seed_comments()
+        before = self.comment_texts()
+        # When
+        response = await self.preflight(
+            PROXY_COMMENTS, "PUT", headers="content-type, x-checkstock-outside-contract"
+        )
+        # Then
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assert_no_cors(response)
+        self.assertNotIn("set-cookie", response.headers)
+        self.assertEqual(self.comment_texts(), before)

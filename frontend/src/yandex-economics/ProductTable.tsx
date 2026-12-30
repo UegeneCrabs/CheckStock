@@ -1,17 +1,18 @@
 import { useState } from 'react'
 import { useColumnSizing } from '../unit-economics/columnSettings'
-import type { TableColumn, TableProps as SharedProps } from '../unit-economics/tableModel'
+import type { CommentState, TableColumn, TableProps as SharedProps } from '../unit-economics/tableModel'
 import type { Period } from './api'
 import { columnValue, compareValues, type VisibleGroup, type Filters, type Sort } from './columns'
 import { format, totals } from './products'
 import type { Product } from './products'
 
-type Ready = { turnover: boolean; calculations: boolean; catalog: boolean; stock: boolean; context: boolean }
+type Ready = { turnover: boolean; calculations: boolean; catalog: boolean; stock: boolean; context: boolean; comments: boolean }
 
 export function columnReady(ready: Ready, id: string) {
   if (!ready.turnover) return false
   const [key, index] = id.split(':')
-  if (key === 'actual' && index === '0' || key === 'comments') return true
+  if (key === 'comments') return ready.comments
+  if (key === 'actual' && index === '0') return true
   if (key === 'product' || key === 'newness' || key === 'tag') return ready.catalog
   if (key === 'stock' && index !== '4') return ready.stock
   return ready.calculations
@@ -29,6 +30,7 @@ export type ListingProps = {
   ready: Ready
   loadingRows: boolean
   rows: Product[]
+  comments: { text: (key: string) => string; field: (row: Product) => CommentState }
   selected: Product | null
   period?: Period
   onOpen: (product: Product, trigger: HTMLButtonElement) => void
@@ -43,20 +45,21 @@ const kinds: Record<string, TableColumn['kind']> = {
 
 export function useProductTable({
   preferenceKey, scale, tableScale, groups, filters, onFilter, sort, onSort, ready, loadingRows, rows: source,
-  selected, onOpen, period,
+  selected, onOpen, period, comments,
 }: ListingProps): SharedProps<Product> {
   const [page, setPage] = useState(1)
   const [size, setSize] = useState(20)
   const sizing = useColumnSizing(scale, preferenceKey)
   const selections = Object.entries(filters)
+  const value = (row: Product, id: string) => id === 'comments:0' ? comments.text(row.key) : columnValue(row, id)
   const matches = (row: Product, except?: string) => selections.every(([id, selected]) =>
-    id === except || !selected || selected.has(columnValue(row, id)))
+    id === except || !selected || selected.has(value(row, id)))
   const rows = source.filter(row => matches(row))
   if (sort && columnReady(ready, sort.id)) {
     const [key, index] = sort.id.split(':')
     const group = groups.find(group => group.key === key)
     const numeric = !!group && group.columns.length > 1 && !group.columns[Number(index)].text
-    rows.sort((a, b) => compareValues(columnValue(a, sort.id), columnValue(b, sort.id), numeric, sort.direction))
+    rows.sort((a, b) => compareValues(value(a, sort.id), value(b, sort.id), numeric, sort.direction))
   }
 
   const summary = totals(rows)
@@ -65,7 +68,7 @@ export function useProductTable({
     : `за ${period?.period_days ?? 7} дней`
   return {
     label: 'Товары Яндекс Маркета', page, size, onSize: setSize, onPage: setPage,
-    scale, tableScale, rows, selectedKey: selected?.key, onOpen, sort, resetSort: true,
+    scale, tableScale, rows, selectedKey: selected?.key, onOpen, sort, resetSort: true, comment: comments.field,
     onSort(id, direction) {
       onSort(direction ? {id, direction} : null)
       setPage(1)
@@ -101,7 +104,7 @@ export function useProductTable({
               title: gaps ? 'Неполные данные по товарам: ' + gaps : undefined} : undefined,
             filter: {
               values() {
-                const values = source.filter(row => matches(row, id)).map(row => columnValue(row, id))
+                const values = source.filter(row => matches(row, id)).map(row => value(row, id))
                 return [...new Set(values)].sort((a, b) => compareValues(a, b, numeric, 1))
               },
               selection: filters[id] ?? null,
