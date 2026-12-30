@@ -6,6 +6,7 @@ const economics = '/sales/unit-economics-1c/yandex-market'
 const api = '/static/checkstock-ui/api/v2' + economics
 const marketplaceApi = '/static/checkstock-ui/api/v2/marketplaces/yandex-market'
 const catalogApi = marketplaceApi + '/products'
+const commentsApi = '/static/checkstock-ui/api/unit-economics-1c/product-comments/YANDEX%20MARKET'
 const turnoverApi = marketplaceApi + '/turnover'
 const sku = 'ym-e2e-sku'
 const item = 'Тестовый товар ЯМ'
@@ -253,7 +254,7 @@ test('таблица и карточка ЯМ используют GET на ос
   const table = page.getByRole('table')
   await choosePeriod(page, '30')
   await expect(page.getByRole('columnheader', { name: 'Экономика за 30 дней' })).toBeVisible()
-  await expect(table.getByRole('textbox', { name: /комментарий/i }).first()).toBeDisabled()
+  await expect(table.getByRole('textbox', { name: /комментарий/i }).first()).toBeEnabled()
   await table.getByRole('button', { name: item }).click()
   await expect(page.getByRole('button', { name: /сохранить цену/i })).toBeDisabled()
   await page.getByRole('tab', { name: 'Параметры 1С' }).click()
@@ -263,16 +264,16 @@ test('таблица и карточка ЯМ используют GET на ос
   // Then
   await expect(page).toHaveURL(ui + economics + '?period_days=30&tag=a%2Bb&tag=&tag=c' + hash)
   expect(await readStorage()).toEqual(storage)
-  const subject = requests.filter(({ url }) => url.pathname.startsWith(api) || url.pathname.startsWith(marketplaceApi))
+  const subject = requests.filter(({ url }) => url.pathname.startsWith(api) || url.pathname.startsWith(marketplaceApi) || url.pathname === commentsApi)
   expect(subject.map(({ url, method }) => [method, url.pathname])).toEqual([
-    ['GET', catalogApi], ['GET', turnoverApi], ['GET', api + '/stock'], ['GET', api + '/calculations'],
+    ['GET', catalogApi], ['GET', turnoverApi], ['GET', api + '/stock'], ['GET', api + '/calculations'], ['GET', commentsApi],
     ['GET', turnoverApi], ['GET', api + '/calculations'], ['GET', api + '/calculations'],
   ])
   expect(subject.at(-1)?.url.searchParams.get('article')).toBe(sku)
   expect(subject.at(-1)?.url.searchParams.get('store')).toBe('rimili')
   expect(subject.at(-1)?.url.searchParams.get('period_days')).toBe('30')
   const reads = ['/api/auth/session', personalApi, '/static/checkstock-ui/api/ui/context', catalogApi, turnoverApi,
-    api + '/stock', api + '/calculations']
+    api + '/stock', api + '/calculations', commentsApi]
   for (const { method, url, type } of requests) {
     expect(method, url.href).toBe('GET')
     if (type === 'fetch' || type === 'xhr') {

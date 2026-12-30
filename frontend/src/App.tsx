@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router'
 import type { SessionProfile } from './auth/api'
+import { BackgroundProcesses } from './BackgroundProcesses'
 import { Login } from './auth/Login'
 import { useSession } from './auth/session'
 import { FeatureTogglesPage } from './feature-toggles/FeatureTogglesPage'
@@ -75,7 +76,7 @@ function Layout({ profile }: { profile: SessionProfile }) {
       <div className="workspace">
         <main className="content">
           {logoutFailed && <p className="login-error" role="alert">Не удалось выйти. Попробуйте ещё раз.</p>}
-          <Outlet />
+          <BackgroundProcesses key={profile.id}><Outlet /></BackgroundProcesses>
         </main>
       </div>
     </div>
