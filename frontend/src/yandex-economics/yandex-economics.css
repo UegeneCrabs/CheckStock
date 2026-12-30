@@ -54,7 +54,6 @@
 }
 
 .yandex-economics .ue1c-page.has-detail {
-    --ym-panel: clamp(520px, 39vw, 550px);
     transition: none;
     /* Скрытие групп общими стилями меняет смещение прокрученной таблицы. */
     &.is-yandex-economics .ue1c-redesign-table {
@@ -62,87 +61,18 @@
         & th:is([data-column-group="comments"], [data-column-group="tag"]),
         & td:is(.ue1c-col-comments, .ue1c-col-tag) { display: table-cell; }
     }
-    @media (min-width: 1051px) {
-        padding-right: var(--ym-panel);
-    }
 }
 
 .yandex-economics .ue1c-drawer {
-    top: var(--app-header-height);
+    position: absolute;
+    top: 0;
     z-index: 190;
-    width: var(--ym-panel);
-    height: calc(100dvh - var(--app-header-height));
-    --ym-thumb: calc(32 * var(--economics-unit));
-
-    & .ue1c-drawer-head {
-        grid-template-columns: var(--ym-thumb) minmax(0, 1fr) 34px;
-        gap: 5px;
-        padding: 2px 5px;
-    }
-    & .ue1c-drawer-thumb { width: var(--ym-thumb); height: calc(36 * var(--economics-unit)); }
-    & .ue1c-drawer-head h2 { font-size: calc(14 * var(--economics-unit)); }
-    & .ue1c-drawer-meta span { display: inline-block; }
-    & .ue1c-drawer-meta { margin-top: 0; line-height: 1.15; overflow-wrap: anywhere; }
-    & .ue1c-drawer-tabs { padding-inline: 12px; gap: 12px; }
-    & .ue1c-drawer-tab { height: 32px; font-size: var(--economics-data); }
-    & .ue1c-drawer-body { padding: 0 2px 2px; overscroll-behavior: contain; }
-    & .ue1c-drawer-section { margin-top: 1px; }
-    & .ue1c-calculator { border-radius: 3px; box-shadow: none; }
-    & .ue1c-calculator-head {
-        flex-direction: row;
-        align-items: center;
-        padding: 1px 4px;
-        gap: var(--economics-gap);
-    }
-    & .ue1c-calculator-head h3 { margin: 0; font-size: calc(13 * var(--economics-unit)); }
-    & .ym-scheme-row { padding: 2px 4px; }
-    & .ue1c-calculator-body { grid-template-columns: minmax(0, 1fr) 158px; }
-    @media (min-width: 761px) {
-        & .ue1c-calculator-inputs {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            align-content: start;
-        }
-    }
-    & .ue1c-calculator-row {
-        min-height: var(--economics-row);
-        padding: 0 3px;
-        grid-template-columns: minmax(0, 1fr) 78px;
-        gap: 2px;
-    }
-    & .ue1c-calculator-row > span:first-child { font-size: var(--economics-caption); line-height: 1.05; }
-    & .ue1c-calculator-field input {
-        height: calc(19 * var(--economics-unit));
-        padding: 0 19px 0 2px;
-        font-size: var(--economics-input);
-        border-radius: 3px;
-    }
-    & .ue1c-calculator-field b { right: 4px; }
-    & .ue1c-calculator-results {
-        grid-row: auto;
-        grid-template-columns: minmax(0, 1fr);
-        top: 0;
-        padding: 0;
-        gap: 0;
-        overflow-wrap: anywhere;
-    }
-    & .ue1c-calculator-results > div { padding: 6px; border-bottom: 1px solid var(--ue-line); }
-    & .ue1c-calculator-results strong { font-size: calc(15 * var(--economics-unit)); white-space: normal; }
-    & .ue1c-calculator-actions { padding: 1px 2px; gap: 2px; }
-    & .ue1c-calculator-actions button {
-        min-height: var(--economics-row);
-        height: auto;
-        font-size: var(--economics-data);
-        padding: 1px 8px;
-    }
+    height: 100%;
     & .ue1c-parameter-groups { gap: 6px; }
     & .ue1c-parameter-group { min-width: 0; padding: 6px; }
-    & .ym-costs { font-size: var(--economics-data); overflow-wrap: anywhere; gap: 0 12px; }
+    & .ym-costs { font-size: inherit; overflow-wrap: anywhere; gap: 0 12px; }
     & .ym-costs > div { min-width: 0; gap: 4px; padding: 3px 0; }
     & .ym-costs dd { white-space: normal; text-align: right; }
-    & .ue1c-chart { height: auto; }
-    & .ym-history { padding: 6px; }
-    & .ym-history :is(th, td) { padding: 4px; }
 }
 
 @media (max-width: 1050px) {
@@ -152,18 +82,9 @@
     }
 }
 
-@media (max-width: 480px) {
-    .yandex-economics .ue1c-drawer .ue1c-calculator-body {
-        grid-template-columns: minmax(0, 1fr) 35%;
-    }
-    .yandex-economics .ue1c-drawer .ue1c-calculator-row {
-        grid-template-columns: minmax(0, 1fr) 80px;
-    }
-}
-
 .yandex-economics .ym-price-source {
     display: block;
-    font-size: 10px;
+    font-size: inherit;
     color: var(--ue-muted);
     font-weight: normal;
 }
@@ -172,23 +93,4 @@
     outline-offset: 1px;
 }
 
-.yandex-economics .ue1c-chart-line.is-orders,
-.yandex-economics .ue1c-chart-point.is-orders {
-    stroke: #358bea;
-}
-
-.yandex-economics .ue1c-chart-line.is-buyouts,
-.yandex-economics .ue1c-chart-point.is-buyouts {
-    stroke: #8b5ec7;
-}
-
-.yandex-economics .ue1c-chart-point {
-    stroke: currentColor;
-    fill: var(--ue-text);
-    stroke-width: 2;
-}
-
-.yandex-economics .ue1c-chart-point:focus-visible {
-    outline: 2px solid currentColor;
-}
     & .is-filtered .ozon-filter { background: #244ed9; color: white; border-radius: 4px; }

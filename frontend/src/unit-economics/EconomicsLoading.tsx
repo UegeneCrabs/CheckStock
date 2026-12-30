@@ -42,7 +42,7 @@ export function EconomicsLoading({marketplace, userId}: {marketplace: 'ozon' | '
       store={allStores} stores={[]} allStores={allStores} onStore={() => {}}
       period={period} query={query} loading onApply={() => {}}
       filter={{ ...filter, value: filter.options[0].value, onChange: () => {} }}
-      columns={{ groups: ozon ? ozonGroups : columnGroups, ...panelOptions(prefs, ozon ? ozonLabels : yandexLabels, () => {}) }} />
+      columns={{ groups: ozon ? ozonGroups : columnGroups, ...panelOptions(prefs, ozon ? ozonLabels : yandexLabels, () => {}, !ozon) }} />
     <ProductTable label={ozon ? 'Товары Ozon' : 'Товары Яндекс Маркета'} groups={groups} rows={[]}
       loading={'Загружаем юнит-экономику ' + name} page={1} size={20} scale={prefs.scale} tableScale={prefs.tableScale}
       product={(row: never) => row} read={() => ({})} onOpen={() => {}} onSort={() => {}}

@@ -1,0 +1,31 @@
+@media (min-width: 1051px) {
+    .content--unit-1c .ue1c-page.has-detail:has(.ue-drawer-resize) {
+        transition: none;
+        padding-right: var(--economics-panel);
+    }
+    .content--unit-1c .ue1c-page .ue1c-drawer:has(> .ue-drawer-resize) {
+        position: absolute;
+        inset: 0 0 0 auto;
+        width: var(--economics-panel);
+        padding-left: 9px;
+    }
+}
+
+.ue1c-drawer .ue-drawer-resize {
+    display: none;
+    @media (min-width: 1051px) {
+        display: block;
+        position: absolute;
+        inset: 0 auto 0 0;
+        width: 9px;
+        z-index: 3;
+        touch-action: none;
+        cursor: ew-resize;
+        background: linear-gradient(var(--ue-accent), var(--ue-accent)) center / 3px 44px no-repeat;
+        &:hover, &:focus-visible, &:active {
+            background-color: var(--ue-accent-soft);
+            box-shadow: inset 2px 0 var(--ue-accent);
+            outline-offset: -2px;
+        }
+    }
+}

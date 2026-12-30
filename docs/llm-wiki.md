@@ -12,6 +12,9 @@ React-оболочка на TypeScript и Vite находится в `frontend/`
 
 Персональные фичи React регистрируются в `app/core/feature_toggles.py`, проверяются через API в `app/web/routers/feature_toggles.py` и читаются в интерфейсе через `useFeatureToggle`. Активный пользователь с ID 1 управляет назначениями на `/admin/feature-toggles`. [Контракт и команды проверок](feature-toggles.md).
 
+Карточка Яндекс Маркета использует [компоновку расчёта](../frontend/src/unit-economics/CalculatorLayout.tsx), [порядок блоков](../frontend/src/unit-economics/useEconomicsBlocks.ts) и [изменение ширины](../frontend/src/unit-economics/useDrawerResize.ts).
+Черновой пересчёт и операции с ценой Ozon описаны в [разделе React-калькулятора](ozon-calculator.md#react-калькулятор-ozon).
+
 Общие GET каталога и товарооборота трёх площадок находятся в
 `app/web/routers/marketplace_read.py`. React-юнитка Яндекса использует ТО для
 состава и начального порядка строк. [Контракт API v2](economics-performance.md#общий-каталог-и-товарооборот-в-api-v2).

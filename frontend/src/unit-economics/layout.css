@@ -15,6 +15,10 @@
     height: calc(100dvh - var(--app-header-height));
 }
 
+.content--unit-1c .is-yandex-economics .ue1c-drawer > :is(.ue1c-drawer-head, .ue1c-drawer-tabs, .ue1c-drawer-body) {
+    zoom: var(--calculator-scale, 1);
+}
+
 @media (max-width: 1050px) {
     .content--unit-1c .ue1c-page.has-detail {
         padding-right: 0;

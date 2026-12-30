@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, type CSSProperties, type ReactNode } from 'react'
 import './layout.css'
 import '../yandex-economics/yandex-economics.css'
 
@@ -32,11 +32,14 @@ type PageProps = {
   label: string
   className: string
   hasDetail: boolean
+  calculatorScale?: number
   children: ReactNode
 }
 
-export function EconomicsPage({ label, className, hasDetail, children }: PageProps) {
-  return <section aria-label={label} className={`ue1c-page ${className} has-totals${hasDetail ? ' has-detail' : ''}`}>
+export function EconomicsPage({ label, className, hasDetail, calculatorScale, children }: PageProps) {
+  return <section aria-label={label}
+    style={calculatorScale == null ? undefined : { '--calculator-scale': calculatorScale / 100 } as CSSProperties}
+    className={`ue1c-page ${className} has-totals${hasDetail ? ' has-detail' : ''}`}>
     {children}
   </section>
 }

@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
 import type { Coverage } from '../../src/ozon/api'
 import { assignToggle, choosePeriod, flag, legacy, personalApi, startSession, yandexFlag } from './redirect-fixtures'
+import { storageApi } from '../fixtures/ozon-storage.mjs'
 
 const path = '/sales/unit-economics-1c/yandex-market'
 const api = legacy + '/static/checkstock-ui/api/v2' + path
@@ -412,6 +413,11 @@ test('карточка сохраняет компактный расчёт и �
     // Then
     const box = await drawer.boundingBox()
     expect.soft(box!.width).toBe(width > 1050 ? 550 : width - 8)
+    const productName = drawer.getByRole('heading', { name: title, exact: true })
+    await expect(productName).toHaveAttribute('title', title)
+    await expect(productName).toHaveCSS('white-space', 'nowrap')
+    await expect(productName).toHaveCSS('text-overflow', 'ellipsis')
+    await expect(drawer.getByRole('link', { name: /Карточка товара на ЯМ|Найти товар на ЯМ/ })).toBeInViewport({ ratio: 1 })
     await expect(drawer.getByLabel('Закрыть')).toBeInViewport({ ratio: 1 })
     expect.soft(await drawer.locator('.ue1c-drawer-tab').first().evaluate(e => e.clientHeight)).toBeLessThanOrEqual(32)
     expect.soft(await drawer.locator('.ue1c-calculator-row').last().evaluate(e => e.clientHeight)).toBeLessThanOrEqual(26)
@@ -609,6 +615,355 @@ async function mockOzon(page: Page) {
   }
   await page.route(comments, route => route.fulfill({json:{comments:[]}}))
 }
+
+async function openOzonCalculator(page: Page) {
+  const fixture = storageApi()
+  await mockOzon(page)
+  await page.route(ozonApi + 'ozon?**', route => route.fulfill({json: {product: {
+    ...fixture.product, ...ozonRows[0], current_economics: {margin: -12345678, roi: 0},
+  }}}))
+  await page.route(ozonApi + 'ozon/history**', async route => route.fulfill({
+    json: await (await fixture.fetch(route.request().url())).json(),
+  }))
+  await page.route(ozonApi + 'ozon/reports/target-price?**', route => route.fulfill({json: {rows: []}}))
+  await page.route(ozonApi + 'ozon/category?**', route => route.fulfill({json: {tariff_id: 'T1'}}))
+  await page.route(ozonApi + 'ozon/tariffs', route => route.fulfill({json: {items: [
+    {id: 'T1', group: 'Очень длинное название категории Ozon', category: 'Длинная категория'.repeat(5), type_name: 'Тариф'},
+  ]}}))
+  await page.route(ozonApi + 'ozon/prices/limits?**', route => route.fulfill({
+    json: {price: 12345678.91, min_price: 0, currency: 'RUB'},
+  }))
+  await page.goto(ozonPath)
+  const opener = page.locator('tbody .ue1c-product-name').first()
+  await opener.press('Enter')
+  const drawer = page.getByRole('dialog', {name: /Карточка товара/})
+  const calculator = drawer.locator('.ue1c-calculator:not(.ozon-history)')
+  await expect(calculator).toBeVisible({timeout: 3000})
+  return {drawer, calculator, opener, mode: calculator.getByRole('switch', {name: 'Подробный расчёт'})}
+}
+
+for (const screen of [
+  // allureid: 32e5a578-1f45-4bb3-9691-fca4309002b2
+  {width: 390, height: 740},
+  // allureid: cfa17ad5-b93c-4ac3-9e88-9863f02bcf00
+  {width: 1366, height: 698},
+]) {
+  test('Ozon · размеры карточки при ' + screen.width, async ({page, browser, baseURL}) => {
+    // Given
+    await assignToggle(browser, baseURL!, flag, [2])
+    await page.setViewportSize(screen)
+    const {drawer, calculator, mode} = await openOzonCalculator(page)
+    await page.evaluate(() => document.fonts.ready)
+    // When
+    await mode.press('Space')
+    await calculator.getByText('Минимальная цена Ozon', {exact: true}).click()
+    // Then
+    await expect(drawer.getByRole('separator', {name: /ширина/i})).toHaveCount(0)
+    await expect(drawer.locator('[data-block]')).toHaveCount(0)
+    await expect(drawer.getByRole('tab')).toHaveText(['Экономика', 'Акции', 'Параметры', 'История', 'Связанные товары'])
+    const panel = (await drawer.boundingBox())!
+    const header = (await drawer.locator('.ue1c-drawer-head').boundingBox())!
+    const tabs = (await drawer.getByRole('tablist').boundingBox())!
+    const prices = (await calculator.locator('.ue1c-calculator-inputs').boundingBox())!
+    const summary = (await calculator.locator('.ue1c-calculator-results').boundingBox())!
+    expect(Math.round(header.width)).toBe(await drawer.evaluate(el => el.clientWidth))
+    expect(tabs.y).toBeCloseTo(header.y + header.height)
+    expect(tabs.height).toBeGreaterThan(0)
+    if (screen.width === 390) {
+      expect(panel.width).toBe(await page.locator('.ue1c-page').evaluate(el => el.clientWidth))
+      expect(panel.x).toBe(4)
+      expect(summary.y).toBeCloseTo(prices.y + prices.height)
+    } else {
+      expect(panel.x + panel.width).toBeCloseTo(screen.width)
+      expect(panel.width).toBeCloseTo(screen.width * 0.39, 1)
+      expect(panel.y).toBeGreaterThan(0)
+      expect(summary.x).toBeCloseTo(prices.x + prices.width)
+    }
+    await calculator.getByRole('button', {name: 'Подобрать', exact: true}).click({trial: true})
+    await calculator.getByText('Журнал изменения цен').click({trial: true})
+  })
+}
+
+// allureid: f518f7b2-8eaa-49ff-9ffe-6833fcbaef0f
+test('Ozon · Escape восстанавливает фокус после справки и диалога цены', async ({page, browser, baseURL}) => {
+  // Given
+  await assignToggle(browser, baseURL!, flag, [2])
+  const {drawer, calculator, opener, mode} = await openOzonCalculator(page)
+  const writes: string[] = []
+  await page.route(ozonApi + 'ozon/prices**', route => {
+    if (route.request().method() === 'POST') writes.push(route.request().url())
+    return route.fulfill({json: {items: [], price_change_in_progress: false}})
+  })
+
+  // When
+  await mode.press('Space')
+
+  // Then
+  await expect(mode).toBeChecked()
+  await expect(calculator.getByRole('group', {name: 'Расходы за клики'})).toBeVisible()
+  for (const [trigger, dialog] of [
+    ['Источники и формулы расчёта', 'Источники и формулы расчёта'],
+    ['Пояснение: Расходы за клики', 'Расходы за клики'],
+    ['Сохранить цену', 'Изменение цены в Ozon'],
+  ]) {
+    const button = calculator.getByRole('button', {name: trigger, exact: true})
+    if (dialog === 'Расходы за клики') await button.click()
+    else await button.press('Enter')
+    const modal = page.getByRole('dialog', {name: dialog, exact: true})
+    await expect(modal).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(modal).toHaveCount(0)
+    await expect(button).toBeFocused()
+    await expect(drawer).toBeVisible()
+    await expect(mode).toBeChecked()
+  }
+  await page.keyboard.press('Escape')
+  await expect(drawer).toHaveCount(0)
+  await expect(opener).toBeFocused()
+  expect(writes).toEqual([])
+})
+
+// allureid: dc9a996d-add4-4d46-ba20-f29cb4ee873a
+test('Ozon · минимум читается при раскрытии и различает ошибку, отсутствие и сумму', async ({page, browser, baseURL}) => {
+  // Given
+  await assignToggle(browser, baseURL!, flag, [2])
+  const {calculator} = await openOzonCalculator(page)
+  let release!: () => void
+  const gate = new Promise<void>(resolve => {release = resolve})
+  const reads: string[] = []
+  await page.route(ozonApi + 'ozon/prices/limits?**', async route => {
+    reads.push(new URL(route.request().url()).search)
+    if (reads.length === 1) {
+      await gate
+      return route.fulfill({status: 502, json: {}})
+    }
+    return route.fulfill({json: {price: 1000, min_price: reads.length === 2 ? null : 500, currency: 'RUB'}})
+  })
+
+  // When
+  expect(reads).toEqual([])
+  await calculator.getByText('Минимальная цена Ozon', {exact: true}).click()
+  await expect(calculator.getByLabel('Загружаем цены Ozon')).toBeVisible()
+  release()
+
+  // Then
+  await expect(calculator.getByRole('alert')).toContainText('Не удалось выполнить')
+  await calculator.getByRole('button', {name: 'Повторить', exact: true}).click()
+  await expect(calculator.getByText('Минимум Ozon · —')).toBeVisible()
+  await expect(calculator.getByRole('spinbutton', {name: 'Новый минимум, ₽'})).toHaveCount(0)
+  await calculator.getByRole('button', {name: 'Повторить загрузку'}).click()
+  await expect(calculator.getByText(/Цена без акций · 1\s000 RUB/)).toBeVisible()
+  await expect(calculator.getByText('Минимум Ozon · 500 RUB')).toBeVisible()
+  await expect(calculator.getByRole('spinbutton', {name: 'Новый минимум, ₽'})).toHaveValue('500')
+  expect(reads).toEqual(Array(3).fill('?store=north&article=SKU-01'))
+})
+
+for (const limits of [
+  // allureid: 6d9ddff9-ae67-4692-b226-a63bb6e5d830
+  {price: 1000, min_price: 0, currency: 'RUB', text: 'Не задан', input: ''},
+  // allureid: 45405953-4d67-4708-b5a8-f8d164057ef9
+  {price: 100, min_price: 50, currency: 'USD', text: '50 USD', input: '50'},
+]) {
+  test('Ozon · минимум ' + limits.text, async ({page, browser, baseURL}) => {
+    // Given
+    await assignToggle(browser, baseURL!, flag, [2])
+    const {calculator} = await openOzonCalculator(page)
+    await page.route(ozonApi + 'ozon/prices/limits?**', route => route.fulfill({json: limits}))
+    const posts: string[] = []
+    let preview: unknown
+    await page.route(ozonApi + 'ozon/prices/preview', route => {
+      posts.push(route.request().url())
+      preview = route.request().postDataJSON()
+      return route.fulfill({status: 422, json: {}})
+    })
+
+    // When
+    await calculator.getByText('Минимальная цена Ozon', {exact: true}).click()
+    const input = calculator.getByRole('spinbutton', {name: 'Новый минимум, ₽'})
+    await expect(input).toHaveValue(limits.input)
+
+    // Then
+    await expect(calculator.getByText('Минимум Ozon · ' + limits.text)).toBeVisible()
+    if (limits.currency === 'RUB') {
+      await input.fill('500')
+      await calculator.getByText('Минимальная цена Ozon', {exact: true}).click()
+      expect(posts).toEqual([])
+    } else {
+      await expect(input).toBeDisabled()
+      await expect(calculator.getByText('Цена без акций · 100 USD')).toBeVisible()
+      await calculator.getByRole('button', {name: 'Сохранить цену'}).click()
+      await page.getByRole('button', {name: 'Проверить изменение цены'}).click()
+      await expect.poll(() => posts.length).toBe(1)
+      expect(preview).toMatchObject({new_min_price: null, minimum_only: false})
+      await expect(page.getByRole('button', {name: 'Подтвердить отправку в Ozon'})).toHaveCount(0)
+    }
+  })
+}
+
+// allureid: 7a608997-c830-418f-ab09-170ec736775d
+test('Ozon · подробности калькулятора не меняют геометрию истории и акций', async ({page, browser, baseURL}) => {
+  // Given
+  await assignToggle(browser, baseURL!, flag, [2])
+  await page.setViewportSize({width: 390, height: 740})
+  const {drawer, mode, calculator} = await openOzonCalculator(page)
+  await page.route(ozonApi + 'ozon/promotions?**', route => route.fulfill({json: {
+    checked_at: '2026-12-29T08:00:00Z', complete: true, items: [{
+      action: {id: 3, title: 'Тестовая акция Ozon', date_start: '2026-12-20', date_end: '2026-12-29', freeze_date: null},
+      status: 'candidate', product: {price: null, action_price: {amount: 730, currency: 'RUB'}, max_action_price: null, stock: 5, min_stock: 1},
+    }],
+  }}))
+  await page.route(ozonApi + 'ozon/promotions/entry?**', route => route.fulfill({json: {items: []}}))
+  const historyTab = drawer.getByRole('tab', {name: 'История'})
+  const promotionsTab = drawer.getByRole('tab', {name: 'Акции'})
+  const economicsTab = drawer.getByRole('tab', {name: 'Экономика'})
+  const chart = drawer.getByRole('group', {name: 'Динамика товара за 14 дней'})
+  const table = drawer.getByRole('table').filter({has: page.getByRole('columnheader', {name: 'Цена акции'})})
+  const dimensions = (locator: Locator) => locator.evaluate(el => [el.clientWidth, el.clientHeight, el.scrollWidth])
+  await historyTab.click()
+  await expect(chart).toBeVisible()
+  const before = await dimensions(chart)
+  await chart.locator('.ue1c-chart-hit').nth(3).hover()
+  await expect(drawer.locator('.ozon-chart-values')).toBeVisible()
+  expect(await dimensions(chart)).toEqual(before)
+  const historySize = await dimensions(chart)
+  await promotionsTab.click()
+  await expect(table).toBeVisible()
+  const tableSize = await dimensions(table)
+
+  // When
+  await economicsTab.click()
+  await mode.press('Space')
+  await expect(mode).toBeChecked()
+
+  // Then
+  await historyTab.click()
+  await expect(calculator).toBeHidden()
+  expect(await dimensions(chart)).toEqual(historySize)
+  await drawer.getByRole('button', {name: '7 дней', exact: true}).click()
+  await expect(drawer.getByRole('group', {name: 'Динамика товара за 7 дней'})).toBeVisible()
+  await promotionsTab.click()
+  expect(await dimensions(table)).toEqual(tableSize)
+  await expect(table).toContainText('730 ₽')
+  await table.getByRole('button', {name: 'Тестовая акция Ozon'}).click()
+  const price = drawer.getByRole('textbox', {name: 'Цена акции'})
+  await expect(price).toHaveValue('730')
+  await price.fill('715')
+  await economicsTab.click()
+  await expect(price).toHaveCount(0)
+  await expect(chart).toBeHidden()
+  const week = drawer.getByRole('group', {name: 'Динамика товара за 7 дней'})
+  await expect(week).toBeVisible()
+  await drawer.getByRole('button', {name: '14 дней', exact: true}).click()
+  await expect(chart).toBeVisible()
+  expect(await dimensions(chart)).toEqual(historySize)
+  await expect(drawer.locator('.ozon-promotions')).toHaveCount(0)
+})
+
+// allureid: 53016557-14d3-461f-be38-09717a6a4b6a
+test('Ozon · подтверждённый новый минимум перечитывается из ограничений и журнала', async ({page, browser, baseURL}) => {
+  // Given
+  await assignToggle(browser, baseURL!, flag, [2])
+  const {calculator} = await openOzonCalculator(page)
+  const now = Date.now()
+  const initial = {
+    id: 'X', state: 'prepared', updated_at: new Date(now).toISOString(), expires_at: new Date(now + 180000).toISOString(),
+    plan: {price: 1000, previous_price: 1000, min_price: 550, previous_min_price: 500, old_price: 1400, currency: 'RUB', impacts: []},
+  }
+  const verifying = {...initial, state: 'verifying', sent_at: new Date(now + 1000).toISOString(), updated_at: new Date(now + 1000).toISOString()}
+  const done = {...initial, state: 'succeeded', minimum_verified_at: new Date(now + 2000).toISOString(), updated_at: new Date(now + 2000).toISOString()}
+  const posts: {action: string; body: unknown}[] = []
+  let state: typeof initial | null = null
+  let historyRead = 0
+  let limitRead = 0
+  await page.route(ozonApi + 'ozon/prices?**', route => {
+    if (state?.state === 'verifying' && ++historyRead === 2) state = done
+    return route.fulfill({json: {items: state ? [state] : [], price_change_in_progress: state?.state === 'verifying'}})
+  })
+  await page.route(ozonApi + 'ozon/prices/limits?**', route => {
+    limitRead++
+    return route.fulfill({json: {price: 1000, min_price: state?.state === 'succeeded' ? 550 : 500, currency: 'RUB'}})
+  })
+  await page.route(ozonApi + 'ozon/prices/preview', route => {
+    posts.push({action: 'preview', body: route.request().postDataJSON()})
+    state = initial
+    return route.fulfill({json: state})
+  })
+  await page.route(ozonApi + 'ozon/prices/X/confirm?store=north', route => {
+    posts.push({action: 'confirm', body: route.request().postDataJSON()})
+    state = verifying
+    return route.fulfill({json: state})
+  })
+
+  // When
+  await calculator.getByText('Минимальная цена Ozon', {exact: true}).click()
+  const minimum = calculator.getByRole('spinbutton', {name: 'Новый минимум, ₽'})
+  await expect(minimum).toHaveValue('500')
+  await minimum.fill('550')
+  await calculator.getByRole('button', {name: 'Сохранить цену'}).click()
+  const dialog = page.getByRole('dialog', {name: 'Изменение цены в Ozon'})
+  await dialog.getByRole('button', {name: 'Проверить изменение цены'}).click()
+  await expect(dialog.getByText('500 ₽ → 550 ₽')).toBeVisible()
+
+  // Then
+  expect(posts).toEqual([{action: 'preview', body: {
+    store: 'north', article: 'SKU-01', target_field: 'base_price', target_price: '1000',
+    new_min_price: '550', minimum_only: true,
+  }}])
+  await dialog.getByRole('button', {name: 'Подтвердить отправку в Ozon'}).click()
+  await expect(dialog.getByText('Проверяем результат в Ozon', {exact: true})).toBeVisible()
+  await expect(dialog.getByText('Минимум подтверждён · 550 ₽')).toBeVisible({timeout: 8000})
+  expect(posts.slice(1)).toEqual([{action: 'confirm', body: {confirmed: true}}])
+  await dialog.getByRole('button', {name: 'Закрыть изменение цены'}).click()
+  await expect(calculator.getByText('Минимум Ozon · 550 RUB')).toBeVisible()
+  await expect(minimum).toHaveValue('550')
+  expect(limitRead).toBeGreaterThan(1)
+  await calculator.getByText('Журнал изменения цен').click()
+  await expect(calculator.getByText('Минимум подтверждён · 550 ₽')).toBeVisible()
+})
+
+// allureid: bb151b2b-502f-4378-bcec-6a8cb2183095
+test('Ozon · карточка основного сайта использует шаблонные поля и стили', async ({page}) => {
+  // Given
+  await page.setViewportSize({width: 1366, height: 698})
+  const fixture = storageApi()
+  const row = {...fixture.product, ...ozonRows[0], store_slug: 'test-ozon',
+    current_economics: fixture.product.current_economics}
+  const base = legacy + '/api/unit-economics-1c/'
+  await page.route(base + 'ozon?**', route => {
+    const url = new URL(route.request().url())
+    return route.fulfill({json: url.searchParams.has('article') ? {ok: true, product: row} : {
+      ok: true, products: [row], period_from: '2026-12-14', period_to: '2026-12-20', last_complete_day: '2026-12-20',
+    }})
+  })
+  await page.route(base + 'product-comments/OZON**', route => route.fulfill({json: {comments: []}}))
+  await page.route(base + 'ozon/history**', async route => route.fulfill({
+    json: {ok: true, ...await (await fixture.fetch(route.request().url())).json()},
+  }))
+  await page.route(base + 'ozon/reports/target-price?**', route => route.fulfill({json: {ok: true, rows: []}}))
+  await startSession(page, legacy, 'a')
+
+  // When
+  await page.goto(legacy + ozonPath + '?ui=legacy')
+  await page.locator('tbody .ue1c-product-name').first().press('Enter')
+
+  // Then
+  await expect(page).toHaveURL(legacy + ozonPath + '?ui=legacy')
+  const drawer = page.locator('#ue1c-detail.is-open')
+  const seller = drawer.getByRole('spinbutton', {name: 'Цена с акцией', exact: true})
+  await expect(seller).toHaveValue('1000')
+  await expect(drawer.getByRole('heading', {name: 'Расчёт чистой прибыли'})).toBeVisible()
+  await expect(drawer.locator('#ue1c-price-metrics')).toBeVisible()
+  const chart = drawer.getByRole('group', {name: /Динамика по дням/})
+  await chart.scrollIntoViewIfNeeded()
+  await expect(chart).toBeInViewport()
+  await expect(drawer.getByRole('button', {name: 'Сохранить цену'})).toBeVisible()
+  expect(await drawer.getByRole('group', {name: 'Цены и скидки'}).evaluate(el => getComputedStyle(el).display)).toBe('contents')
+  expect(await drawer.locator('.ozon-profit .ue1c-calculator-body').evaluate(el => getComputedStyle(el).display)).toBe('grid')
+  expect(await drawer.locator('.ue1c-drawer-body').evaluate(el => getComputedStyle(el).overflowY)).toBe('auto')
+  const styles = await page.evaluate(() => Array.from(document.styleSheets, sheet => sheet.href ?? ''))
+  expect(styles.some(url => url.includes('/static/economics/shared/dashboard.css'))).toBe(true)
+  expect(styles.some(url => /CalculatorLayout-.*\.css|\/unit-economics\/calculator\.css/.test(url))).toBe(false)
+})
 
 async function expectShimmersToFillTable(wrap: Locator) {
   await expect.poll(() => wrap.evaluate(element => element.clientHeight)).toBeGreaterThan(250)
@@ -3203,4 +3558,957 @@ test('F19б · Enter после пробела по краю не отправл
   await expect(field).not.toBeFocused()
   await expect(field).toHaveValue('План')
   expect(requests.map(request => request.method)).toEqual(['GET'])
+})
+
+test.describe('Шторка ЯМ', () => {
+  test.use({ viewport: viewport(1440), hasTouch: true })
+  const key = 'checkstock.yandex.unitEconomics.drawerWidth.v1'
+  const drawer = (page: Page) => page.locator('.ue1c-drawer')
+  const handle = (page: Page) => drawer(page).getByRole('separator', { name: /ширина/i })
+  const mode = (page: Page) => drawer(page).getByRole('switch')
+  const calculator = (page: Page) => drawer(page).locator('.ym-economics')
+  const area = (page: Page) => page.locator('.is-yandex-economics.ue1c-page')
+  const opener = (page: Page, index = 0) => page.locator('tbody .ue1c-product-name').nth(index)
+  const box = async (item: Locator) => (await item.boundingBox())!
+  const stored = (page: Page) => page.evaluate(k => localStorage.getItem(k), key)
+  const width = (page: Page) => area(page).evaluate(el => el.clientWidth)
+  const reserve = (page: Page) => area(page).evaluate(el => parseFloat(getComputedStyle(el).paddingRight))
+  const messages = ['А'.repeat(149) + '1', 'Б'.repeat(149) + '2']
+
+  async function prepare(page: Page, initial?: string, long = false, hold?: Promise<void>) {
+    if (initial) await page.addInitScript(([k, value]) => {
+      if (!sessionStorage.getItem(k)) {
+        localStorage.setItem(k, value)
+        sessionStorage.setItem(k, '1')
+      }
+    }, [key, initial])
+    await mockTable(page)
+    if (long) await page.route(catalogApi, route => route.fulfill({ json: {
+      products: [{ ...products[0], name: 'Я'.repeat(120) }, ...products.slice(1)],
+    } }))
+    await page.route(api + '/calculations**', async route => {
+      const params = new URL(route.request().url()).searchParams
+      if (!params.has('article')) return route.fallback()
+      if (hold) await hold
+      const prices = { seller_price: long ? 12345678.9 : 1000, buyer_price: 870, pay_price: 820 }
+      await route.fulfill({ json: { period_days: 7, period_from: '2026-09-27', period_to: '2026-10-03',
+        period_mode: 'preset', calculations: [{ article: params.get('article'), store_slug: params.get('store'),
+          price_check: { ...prices, spp_percent: 13, pay_discount_percent: 5.75 },
+          advertising: { sales_drr: 8, sales_spend: 350, impressions_drr: 6, impression_spend: 120, per_delivery: 42 },
+          ym_economics: { scheme: 'FBS', history: [
+              ...[27, 28, 29, 30].map(day => ({ ...history[0], day: '2026-09-' + day })), ...history,
+            ],
+            values: { ...values, ...prices, fulfillment_cost: 0, acquiring_percent: 12.75 },
+            result: long ? { margin: -123456.78, messages } : { margin: 13, roi: 71, margin_percent: 1.3 },
+          } }] } })
+    })
+    await page.goto(path + '?period_days=7')
+    await expect(page.getByText('Итого · 101')).toBeVisible()
+    await expect(page.locator('tbody .economics-skeleton')).toHaveCount(0)
+    await page.evaluate(() => document.fonts.ready)
+    const calls: string[] = []
+    page.on('request', request => {
+      if (['xhr', 'fetch'].includes(request.resourceType())) calls.push(request.method() + ' ' + request.url())
+    })
+    await opener(page).click()
+    if (!hold) await expect(mode(page)).toHaveCount(1)
+    return calls
+  }
+
+  // allureid: 12ce8487-7384-4c66-9c95-d9674df9788c
+  test('Масштаб калькулятора меняет всю карточку и сохраняется после перезагрузки', async ({page}) => {
+    // Given
+    await prepare(page)
+    const toggle = page.getByRole('button', {name: 'Колонки', exact: true})
+    const percent = page.getByLabel('Масштаб калькулятора в процентах')
+    const field = calculator(page).locator('input[inputmode="decimal"]').first()
+    const original = await box(field)
+    const chartIcon = drawer(page).locator('[data-block="chart"] .ym-icon').first()
+    const icon = await box(chartIcon)
+    const panel = await box(drawer(page))
+    // When
+    await toggle.click()
+    await expect(percent).toHaveValue('100')
+    await percent.fill('120')
+    await percent.press('Enter')
+    // Then
+    await expect.poll(async () => (await box(field)).height).toBeCloseTo(original.height * 1.2, 0)
+    await expect.poll(async () => (await box(chartIcon)).height).toBeCloseTo(icon.height * 1.2, 0)
+    await expect(drawer(page).locator('.ue1c-drawer-tabs')).toHaveCSS('zoom', '1.2')
+    expect((await box(drawer(page))).width).toBe(panel.width)
+    await expect(page.getByLabel('Масштаб таблицы в процентах')).toHaveValue('100')
+    await expect(page.getByLabel('Масштаб шапки в процентах')).toHaveValue('100')
+    await page.reload()
+    await opener(page).click()
+    await toggle.click()
+    await expect(percent).toHaveValue('120')
+    await expect.poll(async () => (await box(field)).height).toBeCloseTo(original.height * 1.2, 0)
+    for (const [limit, action] of [[50, 'Уменьшить'], [200, 'Увеличить']] as const) {
+      await percent.fill(String(limit))
+      await percent.press('Enter')
+      await expect(percent).toHaveValue(String(limit))
+      await expect(page.getByRole('button', {name: action + ' масштаб калькулятора'})).toBeDisabled()
+      await expect(drawer(page).locator('.ue1c-drawer-tabs')).toHaveCSS('zoom', String(limit / 100))
+      expect((await box(drawer(page))).width).toBe(panel.width)
+      await expect(page.getByLabel('Масштаб таблицы в процентах')).toHaveValue('100')
+      await expect(page.getByLabel('Масштаб шапки в процентах')).toHaveValue('100')
+    }
+  })
+
+  async function size(page: Page, expected: number) {
+    await expect.poll(async () => (await box(drawer(page)))?.width).toBeCloseTo(expected, 1)
+    expect(await reserve(page)).toBeCloseTo(expected, 1)
+    const bounds = await box(area(page))
+    const panel = await box(drawer(page))
+    expect(panel.x + panel.width).toBeCloseTo(bounds.x + bounds.width, 1)
+  }
+
+  async function start(page: Page) {
+    const rect = await box(handle(page))
+    const x = Math.round(rect.x + rect.width / 2)
+    const y = Math.round(rect.y + rect.height / 2)
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    return { x, y }
+  }
+
+  async function drag(page: Page, delta: number) {
+    const { x, y } = await start(page)
+    await page.mouse.move(x - delta, y + 50)
+    await page.mouse.up()
+  }
+
+  async function controls(page: Page) {
+    for (const control of [page.getByRole('searchbox'), page.getByLabel('Начало периода', { exact: true }),
+      page.getByLabel('Конец периода', { exact: true }), opener(page, 1), drawer(page).getByLabel('Закрыть')])
+      await control.click({ trial: true, timeout: 3000 })
+  }
+
+  // allureid: 40898617-d113-4d01-a428-f22c2f961983
+  test('просмотр без операций и лишних чтений', async ({ page }) => {
+    // Given
+    const calls = await prepare(page)
+    const calc = calculator(page)
+    // When
+    await expect(calc).toContainText(/режим просмотра/i)
+    for (const name of ['Справка', 'Сбросить', 'Пересчитать', 'Цена без убытка', 'Сохранить цену', 'Подобрать', 'Журнал изменения цен']) {
+      const action = calc.getByRole('button', { name })
+      await expect(action).toBeDisabled()
+      await action.evaluate((el: HTMLButtonElement) => el.click())
+    }
+    await expect(calc.getByRole('combobox')).toBeDisabled()
+    await expect(calc.locator('option')).toHaveText(['ROI, %', 'Маржа, ₽', 'Маржинальность, %'])
+    await expect(calc.getByLabel('Целевое значение')).toBeDisabled()
+    await calc.getByLabel('Цена без СПП').press('1')
+    await mode(page).press('Space')
+    const cost = calc.getByLabel('Комиссия компании, сумма')
+    await cost.focus()
+    const focus = await cost.evaluate(el => {
+      const css = getComputedStyle(el)
+      return { width: parseFloat(css.outlineWidth), offset: parseFloat(css.outlineOffset), shadow: css.boxShadow }
+    })
+    expect(focus.width).toBeGreaterThan(0)
+    expect(focus.offset + focus.width).toBeLessThanOrEqual(0)
+    expect(focus.shadow).toBe('none')
+    await drag(page, 80)
+    // Then
+    await expect(calc.locator('input:enabled:not([readonly]):not([type=checkbox])')).toHaveCount(0)
+    await expect(calc.getByLabel('Цена без СПП')).toHaveValue('1 000')
+    await expect(calc).toContainText(/13,00\s₽/)
+    await expect(calc).toContainText('71%')
+    await expect(calc).toContainText('1,3%')
+    await expect(calc.getByLabel('Скидка СПП')).toHaveValue('13')
+    await expect(calc.getByLabel('Скидка Пэй')).toHaveValue('5,75')
+    for (const [name, rate, cost] of [['Буст продаж', '8%', '350,00'], ['Буст показов', '6%', '120,00']]) {
+      const channel = calc.getByText(name, { exact: true }).locator('..')
+      await expect(channel).toContainText(rate)
+      await expect(channel).toContainText(cost)
+      await expect(channel.getByRole('cell').nth(1)).toHaveText('—')
+    }
+    await expect(calc.getByText('Все каналы').locator('..')).toContainText('42,00')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    expect(calls).toEqual(['GET ' + api + '/calculations?period_days=7&store=north&article=SKU-01'])
+  })
+
+  // allureid: e4c31741-da99-4051-87dd-82cd686053ae
+  test('мышь, пределы и отпускание за ручкой', async ({ page }) => {
+    // Given
+    await prepare(page)
+    await size(page, 550)
+    const max = await width(page) - 420
+    // When
+    const { x, y } = await start(page)
+    await page.mouse.move(x - 150, y)
+    await size(page, 700)
+    await page.mouse.move(10, y)
+    await size(page, max)
+    expect(await stored(page)).toBeNull()
+    await page.mouse.up()
+    await page.mouse.move(x, y)
+    // Then
+    await size(page, max)
+    expect(await stored(page)).toBe(String(max))
+    await controls(page)
+    await drag(page, -max + 200)
+    await size(page, 360)
+    expect(await stored(page)).toBe('360')
+    await page.keyboard.press('Escape')
+    await expect.poll(() => reserve(page)).toBe(0)
+  })
+
+  // allureid: 6760cdac-3318-4025-b185-b989a66322a1
+  test('касание меняет ширину и не мешает прокрутке', async ({ page }) => {
+    // Given
+    await page.setViewportSize({ width: 1440, height: 698 })
+    await prepare(page, '560')
+    await mode(page).press('Space')
+    const session = await page.context().newCDPSession(page)
+    const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', x = 0, y = 0) =>
+      session.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] })
+    const { x, y } = await box(handle(page))
+    // When
+    await touch('touchStart', x + 3, y + 200)
+    await touch('touchMove', x - 77, y + 200)
+    await size(page, 640)
+    expect(await stored(page)).toBe('560')
+    await touch('touchEnd')
+    // Then
+    await expect.poll(() => stored(page)).toBe('640')
+    const body = page.locator('.ue1c-drawer-body')
+    expect(await body.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0)
+    await touch('touchStart', x + 200, y + 500)
+    await touch('touchMove', x + 200, y + 300)
+    await touch('touchEnd')
+    await expect.poll(() => page.locator('.ue1c-drawer-body').evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+    await size(page, 640)
+  })
+
+  // allureid: 469264a7-fda2-4a29-9235-d3c373354f19
+  test('отмена жеста восстанавливает ширину', async ({ page }) => {
+    // Given
+    await prepare(page, '580')
+    await mode(page).press('Space')
+    // When
+    const { x, y } = await start(page)
+    await page.mouse.move(x - 140, y)
+    await size(page, 720)
+    await handle(page).dispatchEvent('pointercancel', { pointerId: 1 })
+    await page.mouse.move(x - 80, y)
+    await page.mouse.up()
+    // Then
+    await size(page, 580)
+    expect(await stored(page)).toBe('580')
+    await expect(mode(page)).toBeChecked()
+    await drag(page, -20)
+    await size(page, 560)
+    expect(await stored(page)).toBe('560')
+  })
+
+  // allureid: 8e0cd079-2ccc-441c-9807-c07974aa23de
+  test('разделитель сообщает размеры и управляется клавиатурой', async ({ page }) => {
+    // Given
+    await prepare(page, '560')
+    const max = await width(page) - 420
+    const grip = handle(page)
+    await page.keyboard.press('Shift+Tab')
+    await expect(drawer(page).getByRole('link', {name: /на ЯМ в новой вкладке/})).toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    await expect(grip).toBeFocused()
+    await expect(grip).toHaveAttribute('aria-orientation', 'vertical')
+    await expect(grip).toHaveAttribute('aria-valuemin', '360')
+    await expect(grip).toHaveAttribute('aria-valuemax', String(max))
+    // When
+    for (const [command, expected] of [['ArrowLeft', 576], ['ArrowRight', 560], ['Home', 360],
+      ['ArrowRight', 360], ['End', max], ['ArrowLeft', max]] as const) {
+      await page.keyboard.press(command)
+      // Then
+      await size(page, expected)
+      await expect(grip).toHaveAttribute('aria-valuenow', String(expected))
+      expect(await stored(page)).toBe(String(expected))
+      await expect(grip).toBeFocused()
+    }
+  })
+
+  // allureid: d72a805c-a127-4345-a208-20d17effab7a
+  test('ограниченная область оставляет таблице 420 px', async ({ page }) => {
+    // Given
+    await prepare(page, '600')
+    await area(page).evaluate(el => { el.style.width = '760px' })
+    // When
+    await size(page, 340)
+    await drag(page, 100)
+    await handle(page).press('End')
+    // Then
+    await size(page, 340)
+    await expect(handle(page)).toHaveAttribute('aria-valuemin', '340')
+    await expect(handle(page)).toHaveAttribute('aria-valuemax', '340')
+    await controls(page)
+  })
+
+  // allureid: 64091176-dc83-4208-9696-ab2b0abf5e0f
+  test('выбор общий для товаров и магазинов после перезагрузки', async ({ page }) => {
+    // Given
+    await prepare(page)
+    // When
+    await drag(page, 132)
+    expect(await stored(page)).toBe('682')
+    for (const [step, index] of [0, 2, 1, 1].entries()) {
+      await page.keyboard.press('Escape')
+      if (step === 3) await page.reload()
+      await opener(page, index).click()
+      // Then
+      await expect(drawer(page).locator('h2')).toHaveText(products[index].name)
+      await expect(drawer(page)).toContainText(products[index].store_slug)
+      await size(page, 682)
+    }
+  })
+
+  // allureid: 6adf69be-89dc-47cf-af37-250899d9a4d3
+  test('временное сужение не заменяет предпочтение', async ({ page }) => {
+    // Given
+    await prepare(page, '800')
+    await mode(page).press('Space')
+    // When
+    for (const w of [1440, 1051, 1050, 1440]) {
+      await page.setViewportSize(viewport(w))
+      // Then
+      if (w === 1050) {
+        await expect(handle(page)).toHaveCount(0)
+        expect(await reserve(page)).toBe(0)
+        expect((await box(drawer(page))).width).toBe(await width(page))
+        const toolbar = await box(page.locator('.economics-toolbar'))
+        expect((await box(drawer(page))).y).toBeGreaterThanOrEqual(toolbar.y + toolbar.height)
+      } else {
+        await size(page, Math.min(800, await width(page) - 420))
+        await expect(handle(page)).toBeVisible()
+      }
+      expect(await stored(page)).toBe('800')
+      await expect(mode(page)).toBeChecked()
+    }
+  })
+
+  // allureid: 9c263378-80a1-4796-a23c-45a1b72c7271
+  test('исходная ширина следует ширине окна', async ({ page }) => {
+    // Given
+    await prepare(page)
+    // When
+    for (const [w, expected] of [[1051, 520], [1350, 526.5], [1440, 550]]) {
+      await page.setViewportSize(viewport(w))
+      // Then
+      await size(page, expected)
+      expect(await stored(page)).toBeNull()
+    }
+  })
+
+  for (const invalid of [
+    // allureid: 23fb28e0-7c7a-4a3e-a72c-b66ff6ee144d
+    '0',
+    // allureid: 6a0fa0f6-a615-46f8-bdd9-f36e69a15cdd
+    '-80',
+    // allureid: 4c035bc2-065b-4ee9-8209-c19d30146620
+    '620px',
+    // allureid: efa16f10-16a4-4a7f-b286-5c7258103fbd
+    'NaN',
+    // allureid: 17d66b50-4ff8-41f5-9fc5-35420e43531a
+    'Infinity',
+  ]) {
+    test('игнорирует неверную ширину ' + invalid, async ({ page }) => {
+      // Given
+      await prepare(page, invalid)
+      await size(page, 550)
+      // When
+      await handle(page).press('ArrowLeft')
+      await page.reload()
+      await opener(page).click()
+      // Then
+      await size(page, 566)
+      expect(await stored(page)).toBe('566')
+    })
+  }
+
+  // allureid: c91e01cc-39f4-47a3-a939-94bd500fa97f
+  test('при SecurityError чтения сохраняет управление', async ({ page }) => {
+    // Given
+    await page.addInitScript(k => {
+      const get = Storage.prototype.getItem
+      Storage.prototype.getItem = function (name) {
+        if (name === k) throw new DOMException('', 'SecurityError')
+        return get.call(this, name)
+      }
+    }, key)
+    await prepare(page)
+    // When
+    await size(page, 550)
+    await drag(page, 60)
+    await size(page, 610)
+    await handle(page).press('ArrowRight')
+    // Then
+    await size(page, 594)
+    await page.keyboard.press('Escape')
+    await expect(drawer(page)).toHaveCount(0)
+  })
+
+  // allureid: 5082c05c-7592-485e-b6af-77da6881d1ee
+  test('ошибка записи не откатывает выбор', async ({ page }) => {
+    // Given
+    await page.addInitScript(k => {
+      const set = Storage.prototype.setItem
+      set.call(localStorage, k, '600')
+      Storage.prototype.setItem = function (name, value) {
+        if (name === k) throw new DOMException('', 'QuotaExceededError')
+        set.call(this, name, value)
+      }
+    }, key)
+    await prepare(page)
+    await size(page, 600)
+    // When
+    await handle(page).press('ArrowLeft')
+    await size(page, 616)
+    await drag(page, 84)
+    // Then
+    await size(page, 700)
+    expect(await stored(page)).toBe('600')
+    await mode(page).press('Space')
+    await expect(mode(page)).toBeChecked()
+  })
+
+  async function checkOverflow(page: Page) {
+    const overflow = await drawer(page).locator('.ue1c-drawer-body, .ym-economics, .ym-economics *:not(option)').evaluateAll(
+      nodes => nodes.filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1)
+        .map(el => [el.tagName, el.className, el.getAttribute('aria-label'), el.scrollWidth - el.clientWidth]))
+    expect(overflow).toEqual([])
+  }
+
+  async function sweep(page: Page, points: number[], verify: (n: number) => Promise<void>) {
+    const calc = calculator(page)
+    const inner = () => calc.evaluate(el => el.clientWidth)
+    const initial = await inner()
+    const { x, y } = await start(page)
+    for (const n of points) {
+      await page.mouse.move(x + initial - n, y)
+      await expect.poll(inner).toBe(n)
+      await verify(n)
+      await checkOverflow(page)
+    }
+    await page.mouse.up()
+  }
+
+  const orderKey = 'checkstock.yandex.unitEconomics.blockOrder.v1'
+  const order = (page: Page) => drawer(page).locator('[data-block]').evaluateAll(nodes =>
+    nodes.map(el => el.getAttribute('data-block')))
+  const saveOrder = (page: Page, value: string) => page.evaluate(([k, v]) => localStorage.setItem(k, v), [orderKey, value])
+  const readOrder = (page: Page) => page.evaluate(k => localStorage.getItem(k), orderKey)
+
+  async function reloadOrder(page: Page, expected: string[]) {
+    expect(await readOrder(page)).toBe(JSON.stringify(expected))
+    await page.reload()
+    await opener(page).click()
+    await expect.poll(() => order(page)).toEqual(expected)
+  }
+
+  // allureid: 991ffe3c-dccf-482c-9487-dae8287d44d6
+  test('перенос графика кнопкой и мышью сохраняет одинаковый порядок и фокус', async ({page}) => {
+    // Given
+    const calls = await prepare(page)
+    const panel = drawer(page)
+    const expected = ['chart', 'calculator', 'history']
+    for (const method of ['button', 'drag']) {
+      if (method === 'drag') {
+        await saveOrder(page, '["calculator","chart","history"]')
+        await page.reload()
+        await opener(page).click()
+        await expect(mode(page)).toBeVisible()
+      }
+      const initial = calls.length
+      // When
+      if (method === 'button') await panel.getByRole('button', {name: /^Выше · Динамика/}).press('Space')
+      else await panel.getByTitle(/^Перетащить · Динамика/).dragTo(panel.getByRole('heading', {name: 'Расчёт чистой прибыли'}))
+      // Then
+      await expect.poll(() => order(page)).toEqual(expected)
+      await expect(panel.locator('[data-block="chart"] h3 button')).toBeFocused()
+      await expect(panel.getByRole('button', {name: /^Выше · Динамика/})).toBeDisabled()
+      await expect(panel.getByRole('button', {name: 'Ниже · История по дням'})).toBeDisabled()
+      for (const id of expected) {
+        const section = panel.locator('[data-block="' + id + '"]')
+        const title = section.locator('h3 button')
+        await expect(title).toHaveAttribute('aria-expanded', String(id !== 'history'))
+        await expect(section.locator('[id="' + await title.getAttribute('aria-controls') + '"]')).toHaveCount(1)
+      }
+      expect(calls).toHaveLength(initial)
+      await reloadOrder(page, expected)
+    }
+  })
+
+  // allureid: ec0895f4-4960-4ad1-951c-c1590f276905
+  test('повреждённый JSON порядка заменяется после переноса истории', async ({page}) => {
+    // Given
+    await saveOrder(page, '[')
+    await prepare(page)
+    expect(await order(page)).toEqual(['calculator', 'chart', 'history'])
+    // When
+    await drawer(page).getByRole('button', {name: 'Выше · История по дням'}).click()
+    // Then
+    await reloadOrder(page, ['calculator', 'history', 'chart'])
+  })
+
+  // allureid: d553954a-2f6f-4b6d-baf6-ebbdbafa1c2b
+  test('повтор графика в порядке не вытесняет историю', async ({page}) => {
+    // Given
+    await saveOrder(page, '["calculator","chart","chart"]')
+    await prepare(page)
+    const history = drawer(page).getByRole('button', {name: 'История по дням', exact: true})
+    // When
+    await history.click()
+    // Then
+    expect(await order(page)).toEqual(['calculator', 'chart', 'history'])
+    await expect(history).toHaveAttribute('aria-expanded', 'true')
+    await expect(drawer(page).locator('[data-block="history"] table')).toBeVisible()
+  })
+
+  // allureid: 7c717239-999d-48f5-84d8-74d32b960973
+  test('временно скрытая история сохраняет своё место при переносе графика', async ({page}) => {
+    // Given
+    const initial = ['history', 'calculator', 'chart']
+    await saveOrder(page, JSON.stringify(initial))
+    await prepare(page)
+    expect(await order(page)).toEqual(initial)
+    await page.route(api + '/calculations**', route => {
+      const params = new URL(route.request().url()).searchParams
+      if (params.get('article') !== products[2].article) return route.fallback()
+      return route.fulfill({json: {period_days: 7, period_mode: 'preset', period_from: '2026-09-27', period_to: '2026-10-03',
+        calculations: [{article: products[2].article, store_slug: products[2].store_slug, ym_economics: {values, history: []}}]}})
+    })
+    // When
+    await page.keyboard.press('Escape')
+    await opener(page, 2).click()
+    await expect.poll(() => order(page)).toEqual(['calculator', 'chart'])
+    expect(await readOrder(page)).toBe(JSON.stringify(initial))
+    await drawer(page).getByRole('button', {name: /^Выше · Динамика/}).click()
+    // Then
+    expect(await order(page)).toEqual(['chart', 'calculator'])
+    await reloadOrder(page, ['history', 'chart', 'calculator'])
+  })
+
+  for (const cancellation of [
+    // allureid: dc15381e-3b4a-43c9-98b0-d72e407e538d
+    'потеря захвата',
+    // allureid: 0d86d54b-aafc-4565-bc98-4d2ba52de3dd
+    'сужение окна',
+  ]) {
+    test('отмена без записи ширины · ' + cancellation, async ({page}) => {
+      // Given
+      await prepare(page, '580')
+      const writes: string[] = []
+      await page.exposeFunction('recordWidth', (value: string) => writes.push(value))
+      await page.evaluate(k => {
+        const save = Storage.prototype.setItem
+        Storage.prototype.setItem = function(name, value) {
+          if (name === k) Reflect.get(window, 'recordWidth')(value)
+          save.call(this, name, value)
+        }
+      }, key)
+      const {x, y} = await start(page)
+      await page.mouse.move(x - 120, y)
+      await size(page, 700)
+      // When
+      await expect(handle(page)).toBeVisible()
+      expect(await handle(page).evaluate(el => el.hasPointerCapture(1))).toBe(true)
+      if (cancellation === 'потеря захвата') {
+        await handle(page).evaluate(el => el.releasePointerCapture(1))
+        await page.mouse.move(x - 121, y)
+      } else {
+        await page.setViewportSize(viewport(1050))
+        await expect(handle(page)).toBeHidden()
+      }
+      // Then
+      expect(await drawer(page).locator('.ue-drawer-resize').evaluate(el => el.hasPointerCapture(1))).toBe(false)
+      await page.mouse.up()
+      await page.setViewportSize(viewport(1440))
+      await size(page, 580)
+      expect(await stored(page)).toBe('580')
+      expect(writes).toEqual([])
+    })
+  }
+
+  // allureid: cce69990-b868-4988-8753-ad145ef5f07b
+  test('перестановка блоков экономики сохраняет выбор и порядок', async ({ page }) => {
+    // Given
+    const calls = await prepare(page)
+    const panel = drawer(page).getByRole('tabpanel')
+    const titles = panel.getByRole('heading', { level: 3 })
+    const chart = panel.getByRole('group', { name: /^Динамика/ })
+    const daily = panel.getByRole('button', { name: 'История по дням', exact: true })
+    const orders = panel.getByRole('checkbox', { name: 'Заказы' })
+    await expect(titles).toHaveText(['Расчёт чистой прибыли', /^Динамика/, 'История по дням'])
+    await mode(page).press('Space')
+    const options = panel.getByRole('button', {name: 'Настройки графика', exact: true})
+    await options.click()
+    await orders.uncheck()
+    await daily.press('Enter')
+    // When
+    await panel.getByRole('button', { name: 'Ниже · Расчёт чистой прибыли' }).press('Space')
+    await expect(titles).toHaveText([/^Динамика/, 'Расчёт чистой прибыли', 'История по дням'])
+    const calculation = panel.getByRole('button', { name: 'Расчёт чистой прибыли', exact: true })
+    await calculation.click()
+    await panel.getByTitle('Перетащить · История по дням').dragTo(titles.first())
+    await calculation.click()
+    // Then
+    const saved = ['История по дням', /^Динамика/, 'Расчёт чистой прибыли']
+    await expect(titles).toHaveText(saved)
+    await expect(panel.getByRole('button', { name: 'Выше · История по дням' })).toBeDisabled()
+    await expect(daily).toHaveAttribute('aria-expanded', 'true')
+    await expect(mode(page)).toBeChecked()
+    const toggle = panel.getByRole('button', { name: /^Динамика/ })
+    await toggle.press('Space')
+    await expect(chart).toBeHidden()
+    await toggle.press('Enter')
+    await expect(chart).toBeVisible()
+    await expect(orders).not.toBeChecked()
+    await options.click()
+    await chart.locator('.ue1c-chart-hit').nth(2).hover()
+    await expect(page.getByRole('tooltip')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('tooltip')).toHaveCount(0)
+    await expect(chart).toBeVisible()
+    expect(calls).toHaveLength(1)
+    await page.reload()
+    await opener(page).click()
+    await expect(titles).toHaveText(saved)
+  })
+
+  // allureid: 78ecf1d3-bb79-4a16-879e-c881b6534760
+  test('подробный расчёт целиком на экране', async ({ page }) => {
+    // Given
+    await page.setViewportSize({ width: 1113, height: 1176 })
+    const calls = await prepare(page, '590')
+    const calc = calculator(page)
+    // When
+    await mode(page).press('Space')
+    await drawer(page).getByRole('button', { name: 'История по дням', exact: true }).click()
+    // Then
+    const body = drawer(page).locator('.ue1c-drawer-body')
+    await expect(body.locator('.ym-history tbody tr')).toHaveCount(7)
+    expect(await body.evaluate(el => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1)
+    const blocks = body.locator('.ym-block')
+    await expect(blocks).toHaveCount(3)
+    for (const block of await blocks.all()) await expect(block).toBeInViewport({ ratio: 1 })
+    const head = calc.locator('header')
+    await expect(head).toContainText('Модель работы · FBS')
+    await expect(head.getByRole('switch')).toBeChecked()
+    for (const name of ['Справка', 'Сбросить']) await expect(head.getByRole('button', { name })).toBeVisible()
+    const summary = calc.locator('aside > div')
+    await expect(summary).toHaveCount(4)
+    expect((await box(calc.locator('aside'))).height).toBeLessThanOrEqual(26)
+    const fonts = await body.locator('.ym-blocks :is(h3, h4, button, strong, label, input, select, td, th, text, small, caption)').evaluateAll(
+      nodes => nodes.map(el => {
+        const { fontSize, fontFamily } = getComputedStyle(el)
+        return fontSize + ' ' + fontFamily
+      }))
+    expect([...new Set(fonts)]).toHaveLength(1)
+    const weight = (el: Locator) => el.evaluate(node => getComputedStyle(node).fontWeight)
+    const regular = await weight(calc.getByLabel('Цена без СПП'))
+    expect(await weight(body.locator('.ym-history tbody th').first())).toBe(regular)
+    expect(await weight(body.locator('.ym-history td').first())).toBe(regular)
+    await expect(calc.getByRole('button', { name: 'Подобрать' })).toBeInViewport({ ratio: 1 })
+    for (const name of ['Скидка СПП', 'Комиссия ЯМ', 'Логистика на один выкуп', 'Утилизация', 'Выбор категории']) {
+      await expect(calc.getByLabel(name, { exact: true })).toBeInViewport({ ratio: 1 })
+    }
+    const ads = calc.getByRole('table', { name: 'Реклама за выбранный период' })
+    await expect(ads.getByRole('columnheader')).toHaveText(['Канал', 'ДРР', 'На единицу', 'Всего', 'Пояснение'])
+    await expect(ads.getByRole('rowheader')).toHaveText(['Буст продаж', 'Буст показов', 'Все каналы'])
+    await expect(ads.getByText('По сумме заказов с учётом выкупа')).toBeInViewport({ ratio: 1 })
+    await checkOverflow(page)
+
+    // Окно ноутбука с панелью привычной ширины.
+    await page.setViewportSize({ width: 1530, height: 750 })
+    await size(page, 590)
+    const [discounts, fees, logistics] = await Promise.all(['Скидки', 'Комиссии и платежи', 'Логистика']
+      .map(name => box(calc.getByRole('heading', { name, exact: true }))))
+    expect(discounts.x).toBeLessThan(fees.x)
+    expect(fees.x).toBeLessThan(logistics.x)
+    expect(discounts.y).toBe(fees.y)
+    expect(fees.y).toBe(logistics.y)
+    const [, chart, daily] = await Promise.all((await blocks.all()).map(box))
+    expect(chart.width).toBeCloseTo((await box(calc)).width, 0)
+    expect(chart.height).toBeGreaterThanOrEqual(220)
+    expect(chart.y + chart.height).toBeLessThan(daily.y)
+    const source = calc.getByText('Последняя цена продавца из API', { exact: true })
+    await expect(source).toHaveCSS('opacity', '0')
+    await calc.getByLabel('Цена без СПП').focus()
+    await expect(source).toHaveCSS('opacity', '1')
+    for (const block of await blocks.all()) {
+      await block.evaluate(element => element.scrollIntoView({block: 'center'}))
+      await expect(block).toBeInViewport({ ratio: 1 })
+    }
+    await checkOverflow(page)
+
+    const layout = body.locator('.ym-blocks')
+    const down = calc.getByRole('button', { name: 'Ниже · Расчёт чистой прибыли' })
+    const up = calc.getByRole('button', { name: 'Выше · Расчёт чистой прибыли' })
+    for (let step = 0; step < 2; step++) {
+      await down.press('Space')
+      expect((await box(calc)).width).toBeCloseTo((await box(layout)).width, 0)
+    }
+    const [chartAbove, historyAbove] = await Promise.all((await blocks.all()).slice(0, 2).map(box))
+    expect(chartAbove.y + chartAbove.height).toBeLessThan(historyAbove.y)
+    expect(chartAbove.width).toBeCloseTo((await box(layout)).width, 0)
+    await up.press('Space')
+    await up.press('Space')
+
+    for (const viewport of [{ width: 1242, height: 698 }, { width: 1366, height: 768 }, { width: 1911, height: 935 }]) {
+      await page.setViewportSize(viewport)
+      await handle(page).press('End')
+      const [first, second, third] = await Promise.all((await blocks.all()).map(box))
+      expect(first.x + first.width).toBeLessThan(second.x)
+      expect(Math.abs(first.y - second.y)).toBeLessThan(1)
+      expect(third.x).toBe(second.x)
+      expect(second.y + second.height).toBeLessThan(third.y)
+      await expect(blocks.nth(1)).toBeInViewport({ ratio: 1 })
+      await expect(blocks.nth(2)).toBeInViewport({ ratio: 1 })
+      if (viewport.height >= 768) {
+        await expect(calc).toBeInViewport({ ratio: 1 })
+      } else {
+        const action = calc.getByRole('button', { name: 'Подобрать' })
+        await action.scrollIntoViewIfNeeded()
+        await expect(action).toBeInViewport({ ratio: 1 })
+      }
+      await checkOverflow(page)
+    }
+    await drawer(page).getByRole('button', { name: 'Ниже · Расчёт чистой прибыли' }).press('Space')
+    const reordered = await blocks.all()
+    await expect(reordered[0]).toHaveAccessibleName(/^Динамика/)
+    expect((await box(reordered[0])).x + (await box(reordered[0])).width).toBeLessThan((await box(calc)).x)
+    await expect(mode(page)).toBeChecked()
+    expect(calls).toHaveLength(1)
+  })
+
+  // allureid: 99814114-a4fc-445c-8ec0-6c51a65357d0
+  test('компактная карточка и размеры графика при растягивании', async ({ page }) => {
+    // Given
+    await prepare(page)
+    const panel = drawer(page).getByRole('tabpanel')
+    const chart = panel.getByRole('group', { name: /^Динамика/ })
+    const font = (element: Locator) => element.evaluate(el => getComputedStyle(el).fontSize)
+    await panel.getByText('История по дням').click()
+    const points = chart.locator('circle.is-margin')
+    const initialMarker = await box(points.last())
+    const initialHeight = (await box(chart)).height
+    expect(initialHeight).toBeGreaterThanOrEqual(150)
+    // When
+    await sweep(page, [550, 640, 850, 340], async n => {
+      // Then
+      const rect = await box(chart)
+      expect(rect.width).toBeGreaterThanOrEqual(n - 16)
+      expect(rect.width).toBeLessThanOrEqual(n)
+      expect(rect.height).toBeCloseTo(initialHeight, 0)
+      await expect.poll(async () => (await box(points.last())).x - (await box(points.first())).x)
+        .toBeGreaterThan(rect.width - 90)
+      const marker = await box(points.last())
+      expect(marker.width).toBeCloseTo(initialMarker.width, 1)
+      expect(marker.height).toBeCloseTo(marker.width, 1)
+      for (const tick of await chart.locator('text').all()) {
+        const label = await box(tick)
+        expect(label.x).toBeGreaterThanOrEqual(rect.x)
+        expect(label.x + label.width).toBeLessThanOrEqual(rect.x + rect.width)
+      }
+      if (n === 550) {
+        const price = await box(panel.getByLabel('Цена без СПП'))
+        const cost = await box(panel.getByLabel('Закупочная стоимость'))
+        expect(price.x + price.width).toBeLessThan(cost.x)
+        expect(cost.y).toBeLessThan(price.y + price.height)
+      }
+      const heading = await font(panel.getByText('Расчёт чистой прибыли'))
+      expect(await font(panel.getByText('История по дням'))).toBe(heading)
+      const input = await font(panel.getByLabel('Цена без СПП'))
+      expect(await font(panel.locator('label').filter({ hasText: /^Заказы$/ }))).toBe(input)
+      expect(await font(panel.getByRole('cell').first())).toBe(input)
+    })
+  })
+
+  // allureid: 3a574267-c377-469a-b3d9-2e470778e17c
+  test('сетка переключается на 640 без перезагрузки', async ({ page }) => {
+    // Given
+    const calls = await prepare(page)
+    const calc = calculator(page)
+    for (const detailed of [true, false]) {
+      await mode(page).press('Space')
+      // When
+      await sweep(page, [419, 420, 438, 479, 480, 550, 639, 640, 641, 639], async n => {
+        // Then
+        const summary = await box(calc.locator('aside'))
+        const fields = await box(calc.locator('#yandex-calculator-inputs'))
+        if (n < 640) expect(summary.y + summary.height).toBeLessThanOrEqual(fields.y)
+        else expect(fields.x + fields.width).toBeLessThanOrEqual(summary.x)
+        const prices = await box(calc.getByRole('heading', { name: 'Цены', exact: true }))
+        const costs = await box(calc.getByRole('heading', { name: 'Расходы и выкуп' }))
+        expect(prices.y === costs.y).toBe(n >= 420)
+        if (n === 438) expect((await box(calc.locator('header'))).height).toBeLessThanOrEqual(30)
+        if (detailed) {
+          const first = await box(calc.getByText('Скидки', { exact: true }))
+          const second = await box(calc.getByText('Логистика', { exact: true }))
+          expect(first.y).toBeGreaterThanOrEqual(fields.y + fields.height)
+          expect(first.y === second.y).toBe(n >= 420)
+        }
+      })
+    }
+    expect(calls).toHaveLength(1)
+  })
+
+  // allureid: 4e9c919b-147f-4f6d-b041-816974a73032
+  test('перенос подписи ниже 420', async ({ page }) => {
+    // Given
+    await prepare(page, undefined, true)
+    await mode(page).press('Space')
+    const name = 'Перевод платежа (Эквайринг 1)'
+    const calc = calculator(page)
+    // When
+    await sweep(page, [421, 420, 419, 345, 420], async n => {
+      // Then
+      const label = await box(calc.getByText(name, { exact: true }))
+      const input = calc.getByLabel(name, { exact: true })
+      await expect(input).toHaveValue('12,75')
+      expect(label.y + label.height <= (await box(input)).y, 'Ширина расчёта ' + n).toBe(n < 420)
+      const vat = await box(calc.getByText('НДС', { exact: true }))
+      for (const name of ['НДС', 'НДС, сумма']) {
+        const value = await box(calc.getByLabel(name, { exact: true }))
+        expect(value.y).toBeLessThan(vat.y + vat.height)
+        expect(value.x).toBeGreaterThanOrEqual(vat.x + vat.width)
+      }
+    })
+    await drawer(page).getByText('История по дням').scrollIntoViewIfNeeded()
+  })
+
+  // allureid: cd617cf6-1d7f-435a-a0be-20563f0315b1
+  test('загрузка завершается в новой ширине', async ({ page }) => {
+    // Given
+    let release!: () => void
+    const calls = await prepare(page, undefined, false, new Promise<void>(resolve => { release = resolve }))
+    await expect(drawer(page).getByLabel('Закрыть')).toBeFocused()
+    await expect(drawer(page).getByRole('status')).toContainText('Загружаем данные товара…')
+    await expect(calculator(page)).toHaveCount(0)
+    // When
+    await drag(page, 150)
+    release()
+    // Then
+    await expect(drawer(page).getByText('История по дням')).toBeVisible()
+    await expect(calculator(page)).toContainText('13,00')
+    await size(page, 700)
+    expect(calls).toHaveLength(1)
+  })
+
+  // allureid: 13faf81f-87bb-44e5-8fa7-b4ecb9ebd336
+  test('фокус, параметры и история сохраняются при изменении размера', async ({ page }) => {
+    // Given
+    const calls = await prepare(page)
+    const economics = drawer(page).getByRole('tab', { name: 'Экономика' })
+    const params = drawer(page).getByRole('tab', { name: 'Параметры 1С' })
+    await mode(page).press('Space')
+    // When
+    await page.setViewportSize(viewport(1200))
+    await expect(mode(page)).toBeFocused()
+    await drawer(page).getByText('История по дням').scrollIntoViewIfNeeded()
+    await economics.press('ArrowRight')
+    await expect(params).toBeFocused()
+    await handle(page).press('ArrowLeft')
+    // Then
+    await expect(handle(page)).toBeFocused()
+    await expect(params).toHaveAttribute('aria-selected', 'true')
+    await expect(drawer(page).getByRole('tabpanel')).toContainText('500')
+    await params.press('ArrowLeft')
+    await expect(economics).toBeFocused()
+    await economics.press('End')
+    await expect(params).toBeFocused()
+    await params.press('Home')
+    await expect(economics).toBeFocused()
+    await expect(mode(page)).toBeChecked()
+    await page.keyboard.press('Escape')
+    await expect(opener(page)).toBeFocused()
+    expect(calls).toHaveLength(1)
+  })
+
+  // allureid: ef59f992-0684-4258-9f82-ab605f8ec495
+  test('выбор ширины не влияет на Ozon', async ({ page, browser, baseURL }) => {
+    // Given
+    await assignToggle(browser, baseURL!, flag, [2])
+    const old = {
+      'checkstock.ozon.unitEconomics.drawerWidth.v1': '780',
+      'checkstock.ozon.unitEconomics.blockOrder.v1': '["history","chart","calculator","promotions"]',
+      'checkstock.unit-economics-ozon.columns.2': '{"scale":100,"calculatorScale":150}',
+    }
+    await page.evaluate(values => {
+      for (const [k, v] of Object.entries(values)) localStorage.setItem(k, v)
+    }, old)
+    const toggle = page.getByRole('button', {name: 'Колонки', exact: true})
+    const percent = page.getByLabel('Масштаб калькулятора в процентах')
+    async function ozon() {
+      const {calculator: calc, mode} = await openOzonCalculator(page)
+      await mode.press('Space')
+      await expect(calc.getByText('Кошелёк, %')).toBeVisible()
+      await expect(calc.getByRole('combobox', {name: 'Категория Ozon'})).toBeVisible()
+      await expect(handle(page)).toHaveCount(0)
+      await expect(drawer(page).locator('[data-block]')).toHaveCount(0)
+      await expect(calc).not.toContainText(/режим просмотра/i)
+      await expect(drawer(page).getByRole('tabpanel')).toHaveCSS('zoom', '1')
+      await toggle.click()
+      await expect(page.getByLabel('Масштаб таблицы в процентах')).toBeVisible()
+      await expect(percent).toHaveCount(0)
+      await toggle.click()
+      expect(await page.evaluate(keys => keys.map(k => localStorage.getItem(k)), Object.keys(old))).toEqual(Object.values(old))
+      return [(await box(drawer(page))).width, (await box(page.locator('.ue1c-table-card'))).width,
+        await calc.locator('input,button').evaluateAll(nodes => nodes.map(el => el.matches(':disabled')))]
+    }
+    const before = await ozon()
+    expect(await stored(page)).toBeNull()
+    // When
+    await prepare(page)
+    await drag(page, 250)
+    await toggle.click()
+    await percent.fill('120')
+    await percent.press('Enter')
+    await toggle.click()
+    await drawer(page).getByRole('button', {name: /^Выше · Динамика/}).click()
+    // Then
+    expect(await ozon()).toEqual(before)
+    await prepare(page)
+    await size(page, 800)
+    await expect(drawer(page).getByRole('heading', {level: 3}).first()).toHaveText(/^Динамика/)
+    await toggle.click()
+    await expect(percent).toHaveValue('120')
+  })
+
+  for (const w of [
+    // allureid: 8919700a-9409-43d3-b3fa-1456a939b287
+    320,
+    // allureid: 6588855f-71bb-42c1-920d-3d39a4fe8234
+    390,
+  ]) {
+    test('длинные значения и сообщения при ' + w, async ({ page }) => {
+      // Given
+      await page.setViewportSize({ width: w, height: 740 })
+      await prepare(page, undefined, true)
+      const calc = calculator(page)
+      // When
+      for (const detailed of [false, true]) {
+        if (detailed) await mode(page).press('Space')
+        // Then
+        await expect(handle(page)).toHaveCount(0)
+        expect((await box(drawer(page))).width).toBe(await width(page))
+        const summary = await box(calc.locator('aside'))
+        expect(summary.y + summary.height).toBeLessThanOrEqual((await box(calc.locator('#yandex-calculator-inputs'))).y)
+        await expect(calc.locator('aside').getByText('ROI').locator('..')).toContainText('—')
+        await expect(drawer(page).locator('h2')).toHaveText('Я'.repeat(120))
+        await expect(calc.getByLabel('Цена без СПП')).toHaveValue(/12\s345\s678,9/)
+        await expect(calc.getByLabel('Затраты на ФФ')).toHaveValue('0')
+        await expect(calc).toContainText(/-123\s456,78\s₽/)
+        for (const message of messages) await expect(calc.getByText(message)).toBeVisible()
+        await checkOverflow(page)
+        await drawer(page).getByText('История по дням').scrollIntoViewIfNeeded()
+        await expect(drawer(page).getByLabel('Закрыть')).toBeInViewport()
+      }
+      await drawer(page).getByRole('tab', { name: 'Параметры 1С' }).click()
+      await expect(drawer(page).getByText('Параметры расчёта')).toBeVisible()
+      await drawer(page).getByLabel('Закрыть').click()
+      await expect(opener(page)).toBeVisible()
+    })
+  }
 })

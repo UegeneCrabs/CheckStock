@@ -18,9 +18,14 @@ type Props = Omit<Options, 'labels'> & {
   onScaleChange?: (scale: number) => void
   tableScale?: number
   onTableScaleChange?: (scale: number) => void
+  calculatorScale?: number
+  onCalculatorScaleChange?: (scale: number) => void
 }
 
-export function ColumnPanel({ id: panelId, groups, scale, onScaleChange, tableScale, onTableScaleChange, ...options }: Props) {
+export function ColumnPanel({
+  id: panelId, groups, scale, onScaleChange, tableScale, onTableScaleChange,
+  calculatorScale, onCalculatorScaleChange, ...options
+}: Props) {
   const generatedId = useId()
   const id = panelId ?? generatedId
   const [open, setOpen] = useState(false)
@@ -35,6 +40,8 @@ export function ColumnPanel({ id: panelId, groups, scale, onScaleChange, tableSc
       <strong id={id + '-title'}>Порядок и видимость</strong>
       {onScaleChange && scale != null && <ScaleControl label="Масштаб шапки" value={scale} onChange={onScaleChange} />}
       {onTableScaleChange && tableScale != null && <ScaleControl label="Масштаб таблицы" value={tableScale} onChange={onTableScaleChange} />}
+      {onCalculatorScaleChange && calculatorScale != null &&
+        <ScaleControl label="Масштаб калькулятора" value={calculatorScale} onChange={onCalculatorScaleChange} />}
       <ColumnOptions {...options} labels={Object.fromEntries(groups.map(group => [group.key, group.label]))} />
     </div>}
   </div>

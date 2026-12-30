@@ -34,7 +34,7 @@ export default defineConfig({
       command: `npm run dev -- --config tests/fixtures/vite.config.ts --port ${uiPort}`,
       cwd: frontend,
       url: origin,
-      env: { CHECKSTOCK_UI_BACKEND: backend, VITE_CHECKSTOCK_LEGACY_ORIGIN: apiOrigin },
+      env: { VITE_YANDEX_CALCULATOR_LIVE: '1', CHECKSTOCK_UI_BACKEND: backend, VITE_CHECKSTOCK_LEGACY_ORIGIN: apiOrigin },
       reuseExistingServer: false,
     },
   ],

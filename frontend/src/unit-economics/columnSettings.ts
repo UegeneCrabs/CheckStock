@@ -24,7 +24,7 @@ export function useColumnSizing(scale: number, preferenceKey?: string) {
 }
 
 export type Layout = { order: string[]; hidden: string[] }
-export type Preferences = Layout & { details: Record<string, Layout>; scale: number; tableScale: number }
+export type Preferences = Layout & { details: Record<string, Layout>; scale: number; tableScale: number; calculatorScale: number }
 
 function layout(keys: string[], saved?: Partial<Layout>): Layout {
   const valid = (values?: string[]) => Array.isArray(values)
@@ -62,7 +62,8 @@ export function columnSettings(columnGroups: readonly {key: string}[], labels: L
   const validScale = (value?: number) =>
     typeof value === 'number' && value >= 50 && value <= 200 && value % 10 === 0 ? value : 100
   return { order: ['product', ...groups.order], hidden: groups.hidden, details,
-    scale: validScale(saved.scale), tableScale: validScale(saved.tableScale) }
+    scale: validScale(saved.scale), tableScale: validScale(saved.tableScale),
+    calculatorScale: validScale(saved.calculatorScale) }
 }
 
 function panelDetails(prefs: Preferences, labels: Labels) {
@@ -70,7 +71,8 @@ function panelDetails(prefs: Preferences, labels: Labels) {
     [key, { ...settings, labels: Object.fromEntries(labels[key]) }]))
 }
 
-export function panelOptions(prefs: Preferences, labels: Labels, saveColumns: (next: Preferences) => void) {
+export function panelOptions(prefs: Preferences, labels: Labels, saveColumns: (next: Preferences) => void,
+  withCalculatorScale = false) {
   function changeDetail(key: string, detail: Layout) {
     const hidden = new Set(prefs.hidden)
     if (detail.hidden.length === detail.order.length) hidden.add(key)
@@ -93,5 +95,9 @@ export function panelOptions(prefs: Preferences, labels: Labels, saveColumns: (n
     details: panelDetails(prefs, labels), onDetailChange: changeDetail,
     scale: prefs.scale, onScaleChange: (scale: number) => saveColumns({ ...prefs, scale }),
     tableScale: prefs.tableScale, onTableScaleChange: (tableScale: number) => saveColumns({ ...prefs, tableScale }),
+    ...(withCalculatorScale && {
+      calculatorScale: prefs.calculatorScale,
+      onCalculatorScaleChange: (calculatorScale: number) => saveColumns({ ...prefs, calculatorScale }),
+    }),
   }
 }

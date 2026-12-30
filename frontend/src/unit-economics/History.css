@@ -1,0 +1,82 @@
+.ym-blocks .history-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 2px;
+    padding-bottom: 3px;
+
+    & button {
+        padding: 3px 6px;
+        border: 0;
+        border-radius: 4px;
+        background: var(--ue-surface-2);
+        color: inherit;
+        cursor: pointer;
+    }
+    & button[aria-pressed="true"] { background: #dfe7ff; color: #244ed9; }
+}
+
+.ym-blocks .ym-block-head button.history-settings {
+    color: #244ed9;
+    margin-right: 4px;
+    background: var(--ue-accent-soft);
+    &[aria-expanded="true"] { background: #315ee9; color: white; }
+}
+
+.ym-blocks .history-options[hidden] { display: none; }
+.ym-blocks .history-metrics {
+    &:not([hidden]) { display: block; columns: 165px; column-gap: 6px; padding: 4px; }
+    & label { display: flex; break-inside: avoid; padding-block: 2px; white-space: normal; }
+}
+
+.history-order-bar {
+    fill: #315fbd;
+    fill-opacity: .55;
+    &:focus-visible { stroke: #244ed9; stroke-width: 2; }
+}
+
+.history-guide {
+    pointer-events: none;
+    stroke: var(--ue-muted);
+    stroke-dasharray: 3 3;
+}
+
+.history-tip {
+    position: fixed;
+    z-index: 11000;
+    display: grid;
+    gap: 5px;
+    box-sizing: border-box;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 11px 13px;
+    border: 1px solid #cdd7ec;
+    border-radius: 10px;
+    background: white;
+    color: #152032;
+    box-shadow: 0 6px 24px #172f5b24;
+    font-size: 12px;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+
+    & span {
+        display: grid;
+        grid-template-columns: 10px minmax(0, 1fr) minmax(0, auto);
+        align-items: baseline;
+        gap: 7px;
+    }
+    & span::before {
+        content: "";
+        width: 10px;
+        height: 10px;
+        border-radius: 3px;
+        background: #61728f;
+    }
+    & .is-orders::before { background: #315fbd; }
+    & .is-sales::before { background: #078367; }
+    & .is-buyouts::before { background: #8b5ec7; }
+    & .is-margin::before { background: #078367; }
+    & .is-ads::before { background: #be680f; }
+    & b { text-align: right; }
+    & span small { grid-column: 2 / -1; color: #5c677a; font-size: inherit; }
+}

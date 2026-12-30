@@ -1,0 +1,113 @@
+.ue-calculator {
+    container: calculator / inline-size;
+    overflow-wrap: anywhere;
+    & .ue-calculator-mode-short { display: none; }
+    & .ue1c-calculator-mode {
+        gap: 5px;
+        margin: 0 8px 0 12px;
+        font-weight: 600;
+        & i { width: 28px; height: 16px; }
+        & i::after { top: 2px; left: 2px; width: 10px; height: 10px; }
+        & input:checked + i::after { transform: translateX(12px); }
+    }
+    & .ue-calculator-group > h4 {
+        margin: 0;
+        padding: 0 5px;
+        text-align: left;
+        background: var(--ue-surface-2);
+        border-bottom: 1px solid var(--ue-line);
+    }
+    & :is(.ue-calculator-overview, .ue-calculator-inputs) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 1px;
+        background: var(--ue-line);
+    }
+    & .ue-calculator-overview > *,
+    & .ue-calculator-group { min-width: 0; background: var(--ue-surface, white); }
+    & .ue-calculator-inputs { gap: 0 1px; }
+    & .ue-calculator-summary {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        align-content: start;
+        background: var(--ue-accent-soft);
+    }
+    & .ue-calculator-summary > div {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 2px 4px;
+        flex-wrap: wrap;
+        padding: 2px 5px;
+        color: var(--ue-muted);
+        border-right: 1px solid var(--ue-line);
+    }
+    & .ue-calculator-summary strong {
+        color: #244ed9;
+        &.is-negative { color: var(--ue-danger); }
+    }
+    & .ue-calculator-row {
+        display: grid;
+        align-items: center;
+        min-height: calc(17 * var(--economics-unit, 1px));
+        padding: 0 6px;
+        grid-template-columns: minmax(0, 1fr) min(44%, 110px);
+        gap: 4px;
+    }
+    & .ue-calculator-row > span:first-child { font: inherit; }
+    & .ue-calculator-value {
+        min-width: 0;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 12px;
+        align-items: center;
+        gap: 4px;
+        color: var(--ue-muted);
+    }
+    & .ue-calculator-value input {
+        width: 100%;
+        min-width: 0;
+        height: calc(16 * var(--economics-unit, 1px));
+        padding: 0 3px;
+        border: none;
+        text-align: right;
+        color: var(--ue-text);
+        background: var(--ue-surface-2);
+        &:focus { outline: 1px solid var(--ue-accent); outline-offset: -1px; box-shadow: none; }
+    }
+    & .ue-calculator-value input:not([readonly]) {
+        box-sizing: border-box;
+        border: 1px solid var(--ue-line-strong);
+        border-radius: 3px;
+        color: var(--ue-text);
+        background: white;
+        &:hover { border-color: #a4adba; }
+        &:focus { outline: 1px solid var(--ue-muted); outline-offset: -1px; }
+    }
+    @container calculator (width < 46em) {
+        & .ue-calculator-mode-full { display: none; }
+        & .ue-calculator-mode-short { display: inline; }
+        & .ue1c-calculator-mode { margin: 0 5px 0 8px; gap: 3px; }
+    }
+    @container calculator (width < 45em) {
+        & .ue-calculator-summary > div { padding-block: 2px; }
+    }
+    @container calculator (min-width: 420px) {
+        & .ue-calculator-inputs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @container calculator (420px <= width < 510px) {
+        & .ue-calculator-row { padding-inline: 4px; gap: 2px; }
+        & .ue-calculator-value { grid-template-columns: minmax(0, 1fr) 11px; gap: 2px; }
+    }
+    @container calculator (45em <= width < 640px) {
+        & .ue-calculator-summary { grid-template-columns: repeat(4, minmax(0, auto)); }
+        & .ue-calculator-summary:has(> :nth-child(5)) {
+            grid-template-columns: 1.45fr 1.25fr .6fr 1fr 1fr;
+            & > div { flex-direction: column; align-items: flex-start; justify-content: center; }
+        }
+    }
+    @container calculator (min-width: 640px) {
+        & .ue-calculator-overview { grid-template-columns: minmax(0, 1fr) clamp(150px, 23%, 210px); }
+        & .ue-calculator-inputs { grid-area: 1 / 1; }
+        & .ue-calculator-summary { grid-area: 1 / 2; grid-template-columns: minmax(0, 1fr); align-content: space-evenly; }
+    }
+}

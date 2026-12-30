@@ -1,0 +1,49 @@
+.content--unit-1c .ue1c-page .ue1c-drawer:has(> .ue-product-header) {
+    @media (max-height: 1000px) {
+        --economics-unit: 1px;
+        --economics-input: 12px;
+    }
+
+    & .ue1c-drawer-head {
+        grid-template-columns: minmax(0, 1fr) 26px;
+        gap: 5px;
+        padding: 2px 5px;
+        &:has(.ue1c-drawer-thumb) { grid-template-columns: 28px minmax(0, 1fr) 26px; }
+        & .ue1c-close { width: 26px; height: 26px; }
+    }
+    & .ue1c-drawer-thumb { width: 28px; height: 30px; }
+    & .ue1c-drawer-head h2 {
+        font-size: 13px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    & .ue1c-drawer-meta {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        margin-top: 0;
+        line-height: 1.15;
+        white-space: nowrap;
+    }
+    & .ue-product-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    & .ue1c-drawer-product-link {
+        flex: none;
+        margin-top: 0;
+        font-size: inherit;
+        color: #244ed9;
+    }
+    & .ue1c-drawer-tabs { padding-inline: 8px; gap: 0 10px; flex-wrap: wrap; }
+    & .ue1c-drawer-tab { height: 24px; }
+    & .ue1c-drawer-tab, & .ue1c-drawer-meta { font-size: 11px; }
+    & .ue-product-header .ue-product-identity { display: block; min-width: 0; }
+    & .ue-product-meta .ue1c-copy-value { font: inherit; font-weight: 650; color: var(--ue-text); }
+    & .ue-preview-note {
+        display: block;
+        padding: 2px 8px;
+        line-height: 1.15;
+        background: #fff3c4;
+        color: #674700;
+        font-size: 11px;
+    }
+}

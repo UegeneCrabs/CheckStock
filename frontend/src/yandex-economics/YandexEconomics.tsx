@@ -133,7 +133,7 @@ export default function YandexEconomics({ userId }: { userId?: number }) {
   const loadingRows = !ready.turnover || pendingFilter || pendingSearch
 
   return <EconomicsLayout marketplace="Яндекс Маркет" className="yandex-economics" styles={styles}>
-    <EconomicsPage label="Юнит-экономика Яндекс Маркет" className="is-yandex-economics" hasDetail={!!selected}>
+    <EconomicsPage label="Юнит-экономика Яндекс Маркет" className="is-yandex-economics" hasDetail={!!selected} calculatorScale={prefs.calculatorScale}>
       <Toolbar search={search} searchRef={searchInput} onSearch={setSearch}
         store={store} stores={stores} allStores="" onStore={setStore}
         period={selectedPeriod} query={query} applied={activePeriod}
@@ -142,7 +142,7 @@ export default function YandexEconomics({ userId }: { userId?: number }) {
           ...yandexProductFilter, value: segment,
           onChange: ({ value }) => setSegment(value),
         }}
-        columns={{ id: 'yandex-column-panel', groups: columnGroups, ...panelOptions(prefs, labels, saveColumns) }} />
+        columns={{ id: 'yandex-column-panel', groups: columnGroups, ...panelOptions(prefs, labels, saveColumns, true) }} />
       {detail && <WarehouseError title="Не удалось загрузить данные Яндекс Маркета"
         detail={detail} onRetry={failed.length ? retryFailed : undefined} />}
       {comments.error && <Failure error={new Error('Не удалось загрузить комментарии. ' + comments.error.message)}

@@ -1,0 +1,440 @@
+.yandex-economics .ue1c-drawer {
+    & .ue1c-drawer-body {
+        padding: 0 4px 3px;
+        overscroll-behavior: contain;
+        container: economics / size;
+        background: var(--ue-bg);
+        font-size: var(--economics-input);
+    }
+    & .ym-blocks {
+        --economics-unit: 1px;
+        --economics-input: 11px;
+        --calculator-row: 16px;
+        font-size: var(--economics-input);
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 4px;
+        padding-top: 3px;
+        line-height: 1.15;
+        font-weight: 400;
+        font-variant-numeric: tabular-nums;
+        & :is(button, input, select, label, small, table, text) { font: inherit; }
+        & :is(h3, h4, caption, thead th, strong) { font-size: inherit; font-weight: 650; }
+    }
+    @container economics (width >= 900px) or ((width >= 760px) and (height < 640px)) {
+        & .ym-blocks {
+            grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+            grid-template-rows: auto 1fr;
+            align-items: start;
+            gap: 6px;
+            & > :first-child { grid-row: span 2; }
+            &:has(> .ym-economics:not(:first-child)) {
+                grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+            }
+        }
+    }
+    @container economics (550px <= width < 760px) and (height < 700px) {
+        & .ue1c-chart-card { padding: 3px 3px 0; }
+        & .ue1c-chart-controls {
+            gap: 1px 3px;
+            & label { gap: 2px; }
+            & input { width: 11px; height: 11px; }
+        }
+    }
+    @container economics ((550px <= width < 760px) and (height < 700px)) or ((760px <= width < 900px) and (height < 640px)) {
+        & .ym-blocks {
+            --economics-unit: .92px;
+        }
+    }
+    & .ym-block {
+        border: 1px solid #cdd6e3;
+        border-radius: 8px;
+        box-shadow: 0 1px 2px #1421370a;
+        min-width: 0;
+        &.is-target { outline: 2px solid var(--ue-accent); }
+    }
+    & .ym-block-head {
+        display: flex;
+        align-items: center;
+        padding: 0 3px 0 1px;
+        background: #f0f3fa;
+        color: var(--ue-muted);
+        &:has([aria-expanded="true"]) { border-bottom: 1px solid var(--ue-line-strong); }
+        & .ym-icon { width: 16px; height: 16px; flex: none; }
+        & .ym-grip {
+            display: grid;
+            place-items: center;
+            width: 20px;
+            align-self: stretch;
+            cursor: grab;
+            & .ym-icon { pointer-events: none; }
+            &:hover { color: var(--ue-accent); }
+        }
+        & button {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 2px;
+            min-width: 24px;
+            min-height: 22px;
+            color: inherit;
+            background: transparent;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            &:enabled:hover { color: var(--ue-accent); background: #e2e8fa; }
+            &:disabled { opacity: .35; cursor: default; }
+            &:focus-visible { outline: 2px solid var(--ue-accent); outline-offset: -2px; }
+        }
+        & h3 { flex: 1; min-width: 0; margin: 0; color: var(--ue-text); }
+        & h3 button { width: 100%; justify-content: start; gap: 3px; text-align: left; }
+    }
+    & .ue1c-chart-card {
+        border: none;
+        border-radius: 0;
+        padding: 4px 6px 0;
+    }
+    & .ue1c-chart-controls {
+        font-size: inherit;
+        justify-content: center;
+        margin-bottom: 2px;
+        color: var(--ue-text);
+        & .is-orders input { accent-color: #358bea; }
+        & .is-buyouts input { accent-color: #8b5ec7; }
+        & .is-ads input { accent-color: var(--ue-warning); }
+        & .is-margin input { accent-color: var(--ue-green); }
+    }
+    & :is(.ue1c-chart-y, .ue1c-chart-x) {
+        font-size: var(--economics-input);
+        fill: var(--ue-muted);
+    }
+    & .ym-history {
+        font-size: inherit;
+        padding: 0;
+        border: none;
+        overflow-x: auto;
+        container-type: inline-size;
+        & table { width: 100%; margin: 0; border-collapse: collapse; }
+        & tbody tr:nth-child(even) { background: #f6f8fc; }
+        & thead th { font-weight: 500; }
+        & :is(th, td) { padding: 1px 5px; text-align: right; white-space: nowrap; }
+        @container (width < 420px) {
+            & :is(th, td) { padding-inline: 3px; }
+            & thead th { white-space: normal; }
+        }
+        & tbody th { font-weight: inherit; }
+        & th:first-child { text-align: left; }
+        & thead { color: var(--ue-muted); background: var(--ue-surface-2); }
+        & small { display: block; color: var(--ue-warning); font-size: inherit; }
+        & tr:last-child > td, & tr:last-child > th[scope="row"] { border-bottom: 0; }
+    }
+}
+
+.ym-blocks .ym-economics {
+    & .ym-calculator-tools {
+        gap: 2px;
+        display: flex;
+        align-items: center;
+        border-right: 1px solid var(--ue-line-strong);
+        padding-right: 3px;
+        margin-right: 3px;
+    }
+    & .ym-short { display: none; }
+    @container calculator (width < 46em) {
+        & .ym-full { display: none; }
+        & .ym-short { display: inline; }
+        & .ym-calculator-tools { padding-right: 1px; margin-right: 1px; }
+    }
+    @container calculator (width < 420px) {
+        & .ym-block-head { flex-wrap: wrap; }
+        & .ym-calculator-tools {
+            order: 1;
+            width: 100%;
+            flex-wrap: wrap;
+            justify-content: center;
+            border: none;
+            margin: 0;
+            padding: 0 0 2px;
+        }
+    }
+    & :is(h4:not(.ue-calculator-group > h4), caption) {
+        margin: 0;
+        padding: 1px 6px;
+        text-align: left;
+        background: var(--ue-surface-2);
+        border-bottom: 1px solid var(--ue-line);
+    }
+    & .ym-details {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 1px;
+        background: var(--ue-line);
+        & > * { min-width: 0; background: white; }
+    }
+    & .ym-details { grid-template-areas: "rates" "fees" "costs" "delivery" "category" "ads"; }
+    & .ym-tax-rates { grid-area: rates; }
+    & .ym-fees { grid-area: fees; }
+    & .ym-other-costs { grid-area: costs; }
+    & .ym-delivery { grid-area: delivery; }
+    & .ue-scheme {
+        height: 20px;
+        margin-right: 4px;
+        border: 1px solid var(--ue-line-strong);
+        border-radius: 4px;
+        background: var(--ue-surface);
+        color: var(--ue-text);
+        cursor: pointer;
+    }
+    & .ym-delivery-info {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        border-top: 1px solid var(--ue-line);
+        & > :first-child { border-right: 1px solid var(--ue-line); }
+    }
+    & .ym-category {
+        grid-area: category;
+        & .cs-wrap { position: relative; min-width: 0; margin: 0; }
+        & .cs-wrap input { width: 100%; padding-right: 20px; text-overflow: ellipsis; }
+        & .cs-chevron {
+            position: absolute;
+            right: 3px;
+            top: 50%;
+            transform: translateY(-50%);
+            pointer-events: none;
+        }
+        & .cs-panel {
+            position: absolute;
+            inset: calc(100% + 2px) 0 auto;
+            z-index: 60;
+            max-height: 140px;
+            overflow: auto;
+            border: 1px solid var(--ue-line-strong);
+            border-radius: 4px;
+            background: var(--ue-surface);
+            box-shadow: 0 4px 12px #172f5b24;
+            & > div { padding: 4px 5px; font: inherit; color: inherit; overflow-wrap: anywhere; }
+            & .cs-option { cursor: pointer; }
+            & .selected { color: #244ed9; }
+            & .active, & .cs-option:hover { background: #e7eeff; }
+        }
+    }
+    & .ym-wide { grid-area: ads; }
+    & p { margin: 0; padding: 5px 8px; line-height: 1.4; }
+    & :is(.ue-calculator-summary, .ym-details) p {
+        grid-column: 1 / -1;
+        color: var(--ue-warning);
+        background: var(--ue-warning-soft);
+    }
+    &.ue-calculator .ue1c-calculator-row.ue-calculator-row { min-height: var(--calculator-row); }
+    & .ue-calculator-value input { height: calc(var(--calculator-row) - 1px); }
+    & .ym-details .ue-calculator-row {
+        grid-template-columns: minmax(0, 1fr) min(32%, 100px);
+    }
+    & .ym-pair {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) min(29%, 100px);
+        align-items: center;
+        padding-right: 6px;
+        border-bottom: 1px solid var(--ue-line);
+    }
+    & .ym-pair .ue-calculator-row {
+        order: initial;
+        border: 0;
+        grid-template-columns: minmax(0, 1fr) 55px;
+        padding-right: 3px;
+    }
+    & .ym-channels {
+        width: 100%;
+        border-collapse: collapse;
+        & :is(th, td) { padding: 1px 6px; border-bottom: 1px solid var(--ue-line); text-align: right; }
+        & thead { color: var(--ue-muted); }
+        & tbody th { font-weight: inherit; }
+        & th:first-child { text-align: left; }
+        & tr > :last-child { width: 42%; text-align: left; color: var(--ue-muted); }
+        & tbody tr:last-child { background: var(--ue-surface-2); font-weight: 600; }
+    }
+    & footer { border-top: 1px solid var(--ue-line); color: var(--ue-muted); padding: 3px 6px; }
+    & footer p { padding: 0 0 2px; line-height: inherit; }
+    & .ym-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+    & footer .ym-actions + .ym-actions { margin-top: 2px; }
+    & footer .ym-actions > :is(input, button) { flex: 1 1 auto; }
+    & footer .ym-actions input { width: 115px; }
+    & .ym-details .ym-actions { padding: 2px 4px; gap: 2px; }
+    & .ym-details .ym-actions > * { flex: 1 1 160px; }
+    & .ym-actions :is(button:not(.cs-button), input, select) {
+        max-width: 100%;
+        min-width: 0;
+        border-radius: 5px;
+        border: 1px solid var(--ue-line-strong);
+        padding: 1px 5px;
+        min-height: calc(20 * var(--economics-unit));
+        background: #f5f6f8;
+        color: var(--ue-muted);
+        opacity: 1;
+        &:disabled { cursor: not-allowed; }
+        &:enabled { background: white; color: var(--ue-text); }
+        &:enabled:hover { border-color: #a4adba; }
+        &:focus-visible { outline: 2px solid var(--ue-accent); outline-offset: -2px; }
+    }
+    & .ym-actions :is(input, select):enabled {
+        box-sizing: border-box;
+        border: 1px solid var(--ue-line-strong);
+        border-radius: 3px;
+        color: var(--ue-text);
+        background: white;
+        &:hover { border-color: #a4adba; }
+        &:focus { outline: 1px solid var(--ue-muted); outline-offset: -1px; }
+    }
+    & .ym-actions button:not(.cs-button):enabled {
+        border-color: #244ed9;
+        background: #244ed9;
+        color: white;
+        cursor: pointer;
+        &:hover { background: #1d40b5; border-color: #1d40b5; }
+        &:active { background: #142e89; }
+        &:focus-visible { outline: 2px solid white; outline-offset: -3px; }
+    }
+    & footer .ym-actions button { scroll-margin-block: 4px; white-space: normal; }
+    & footer .ym-actions .cs-button {
+        min-width: 0;
+        max-width: 100%;
+        min-height: calc(20 * var(--economics-unit));
+        font-weight: 600;
+    }
+    & .ue-demo-actions .cs-button:disabled { opacity: 1; }
+    & .ym-calculator-tools button:enabled { color: #244ed9; background: var(--ue-accent-soft); }
+    @container calculator (width < 420px) {
+        & .ue-calculator-row:has(.ym-price-source) {
+            grid-template-columns: minmax(0, 1fr);
+            gap: 2px;
+            padding-block: 2px;
+        }
+        & .ym-pair { align-items: end; }
+        & .ym-pair .ue-calculator-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0 3px;
+            & .ue-calculator-value { flex: 0 0 44%; margin-left: auto; }
+        }
+        & footer .ym-actions:first-of-type {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        & footer .ym-actions label { display: flex; width: 100%; gap: 4px; align-items: center; }
+        & footer .ym-actions select { flex: 1; }
+        & .ym-channels {
+            & :is(thead, tbody) { display: block; }
+            & tr { display: grid; grid-template-columns: 1.3fr .7fr 1fr 1.15fr; align-items: center; }
+            & :is(th, td) { padding: 1px 3px; border: 0; }
+            & thead th:last-child { display: none; }
+            & td:last-child { grid-column: 1 / -1; width: auto; padding-top: 0; }
+            & tbody tr { border-top: 1px solid var(--ue-line); }
+        }
+    }
+    @container calculator (min-width: 420px) {
+        & .ue-calculator-inputs {
+            & section { display: grid; grid-row: span 6; grid-template-rows: subgrid; }
+            & .ue-calculator-row { order: initial; }
+            & section:last-of-type .ue-calculator-row { grid-template-columns: minmax(0, 1fr) min(33%, 100px); }
+        }
+        & .ym-details {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            grid-template-areas: "rates delivery" "fees delivery" "costs category" "ads ads";
+        }
+    }
+    @container calculator (width < 510px) {
+        & :is(h4, caption) { padding-top: 0; }
+    }
+    @container calculator (420px <= width < 510px) {
+        & .ue-calculator-inputs section:first-child .ue-calculator-row {
+            grid-template-columns: minmax(0, 1fr) 47%;
+        }
+        & .ue-calculator-inputs section:last-of-type .ue-calculator-row {
+            grid-template-columns: minmax(0, 1fr) 29%;
+        }
+        & .ym-pair { padding-right: 4px; grid-template-columns: minmax(0, 1fr) 26%; }
+        & .ym-pair .ue-calculator-row { grid-template-columns: minmax(0, 1fr) 48px; padding-right: 2px; }
+        & .ym-channels :is(th, td) { padding-inline: 3px; }
+        & .ym-channels tr > :last-child { width: 38%; }
+        & footer { padding: 2px 3px; }
+        & footer .ym-actions { gap: 2px; }
+        & footer .ym-actions :is(button, select, input) { padding-inline: 3px; }
+        & footer .ym-actions input { width: 90px; }
+    }
+    @container calculator (width >= 490px) {
+        & .ym-details {
+            grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1fr);
+            grid-template-areas: "rates fees delivery" "costs category delivery" "ads ads ads";
+            grid-template-rows: min-content 1fr auto;
+        }
+        & .ym-details .ue-calculator-row { padding-inline: 3px; gap: 1px; }
+        & .ym-details .ue-calculator-value { grid-template-columns: minmax(0, 1fr) 10px; gap: 1px; }
+        & .ym-details .ue-calculator-value input { padding-inline: 1px; }
+        & .ym-pair { grid-template-columns: minmax(0, 1fr) clamp(55px, 30%, 88px); padding-right: 2px; }
+        & .ym-pair .ue-calculator-row { grid-template-columns: minmax(0, 1fr) 43px; padding-right: 2px; }
+        & .ym-category .ym-actions > * { flex-basis: 110px; }
+        & .ym-channels :is(th, td) { padding-block: 0; }
+    }
+    @container calculator (width >= 740px) {
+        & footer {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) clamp(285px, 38%, 360px);
+            gap: 2px 6px;
+            & > :not(.ym-actions) { grid-column: 1 / -1; }
+            & .ym-actions { gap: 2px; flex-wrap: nowrap; }
+            & .ym-actions + .ym-actions { margin-top: 0; }
+            & .ym-actions:has(> label) {
+                display: grid;
+                grid-template-columns: minmax(0, 1fr) 80px auto;
+                align-content: center;
+                & label { display: flex; align-items: center; gap: 3px; white-space: nowrap; }
+                & select { flex: 1; width: 0; }
+                & input { width: 100%; }
+            }
+            & .ym-actions :is(button, input, select) { padding-inline: 3px; }
+        }
+    }
+    @container economics (height < 700px) {
+        @container calculator (width >= 550px) {
+            & .ue-calculator-row:has(.ym-price-source) {
+                position: relative;
+                & > span:first-child::after { content: " ⓘ"; color: var(--ue-muted); }
+                & .ym-price-source {
+                    position: absolute;
+                    z-index: 1;
+                    top: 100%;
+                    left: 6px;
+                    max-width: calc(100% - 12px);
+                    padding: 3px 5px;
+                    border: 1px solid var(--ue-line-strong);
+                    border-radius: 4px;
+                    color: var(--ue-text);
+                    background: var(--ue-surface);
+                    opacity: 0;
+                    pointer-events: none;
+                }
+                &:is(:hover, :focus-within) .ym-price-source { opacity: 1; }
+            }
+        }
+    }
+}
+
+.ym-blocks .ue1c-chart-line.is-orders,
+.ym-blocks .ue1c-chart-point.is-orders {
+    stroke: #358bea;
+}
+
+.ym-blocks .ue1c-chart-line.is-buyouts,
+.ym-blocks .ue1c-chart-point.is-buyouts {
+    stroke: #8b5ec7;
+}
+
+.ym-blocks .ue1c-chart-point {
+    stroke: currentColor;
+    fill: var(--ue-text);
+    stroke-width: 2;
+}
+
+.ym-blocks .ue1c-chart-point:focus-visible {
+    outline: 2px solid currentColor;
+}
