@@ -270,8 +270,21 @@ def source_days_for_dates(
     return tuple(result)
 
 
+def needs_article(fact: AdvertisingFact) -> bool:
+    return (
+        fact.kind in OZON_ADVERTISING.required_spend_kinds
+        and fact.article is None
+        and bool(fact.advertised_sku)
+        and bool(fact.amount or fact.impressions or fact.clicks)
+    )
+
+
 def import_plan(
-    period: AdvertisingPeriod, statuses: tuple[AdvertisingSourceStatus, ...], yesterday: date
+    period: AdvertisingPeriod,
+    statuses: tuple[AdvertisingSourceStatus, ...],
+    yesterday: date,
+    *,
+    retry_unallocated: bool = True,
 ) -> tuple[AdvertisingImport, ...]:
     missing = {
         (item.source, item.day)
@@ -280,13 +293,7 @@ def import_plan(
         or item.stale
         or not item.snapshot.finalized
         or (item.source == AdvertisingSource.CPC and not item.snapshot.traffic_collected)
-        or any(
-            fact.kind in OZON_ADVERTISING.required_spend_kinds
-            and fact.article is None
-            and fact.advertised_sku
-            and (fact.amount or fact.impressions or fact.clicks)
-            for fact in item.snapshot.facts
-        )
+        or (retry_unallocated and any(needs_article(fact) for fact in item.snapshot.facts))
     }
     result: list[AdvertisingImport] = []
     for source in AdvertisingSource:
@@ -349,6 +356,8 @@ def daily_expense(
         kind=kind,
         amount=amount,
         state=state,
+        available_for_margin=not unavailable
+        and not (snapshot.source == AdvertisingSource.SELECTED and snapshot.over_expenses),
         stale=source_day.stale if source_day else False,
         raw_types=tuple(
             sorted(

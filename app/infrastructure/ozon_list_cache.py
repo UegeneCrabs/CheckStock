@@ -27,6 +27,7 @@ from app.config import Settings
 from app.core.constants import (
     OZON_HISTORY,
     OZON_LOGISTICS,
+    OZON_MARGIN,
     OZON_REPORTS,
     TIME,
     OzonCacheBuildResult,
@@ -83,6 +84,7 @@ class ListKey:
         scope = [
             self.namespace,
             OZON_LOGISTICS.formula_version,
+            OZON_MARGIN.formula_version,
             self.access,
             selection,
             self.custom,

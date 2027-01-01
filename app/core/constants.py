@@ -944,6 +944,7 @@ OZON_SCENARIO: Final = OzonScenarioConfig()
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OzonMarginConfig:
     version: int = 1
+    formula_version: int = 2
     interval_seconds: int = 3600
     lock_prefix: str = "ozon_margin:"
     expense_fields: tuple[str, ...] = (

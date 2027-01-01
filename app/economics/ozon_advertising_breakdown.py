@@ -5,7 +5,7 @@ from decimal import Decimal
 
 from pydantic import ValidationError
 
-from app.application.ozon_advertising_article_sync import ArticleDailyImport
+from app.application.ozon_advertising_article_sync import ArticleDailyImport, article_retries
 from app.config import settings
 from app.core.constants import (
     OZON_ADVERTISING,
@@ -257,6 +257,16 @@ def safe_error(error: Exception) -> str:
     return AdvertisingError.SYNC_FAILED
 
 
+async def article_resolver(store: str, resources: AsyncResources) -> AdvertisingArticleResolver:
+    return AdvertisingArticleResolver(
+        store,
+        await resources.catalog.get_ozon_articles(store),
+        AsyncSellerApi(resources.http, tokens.get_order_credentials(store))
+        if tokens.has_credentials(store)
+        else None,
+    )
+
+
 async def sync_store(
     store: str,
     resources: AsyncResources,
@@ -270,6 +280,7 @@ async def sync_store(
         today = AdvertisingPeriod(start=now.date(), end=now.date())
         slot = refresh_slot(now)
         batch = None
+        resolver = None
         imports: tuple[AdvertisingImport, ...] = ()
         extra: tuple[AdvertisingImport, ...] = ()
         statuses: tuple[AdvertisingSourceStatus, ...] = ()
@@ -295,14 +306,18 @@ async def sync_store(
             if period.end > yesterday:
                 raise ValueError(AdvertisingError.INVALID_PERIOD)
             close_time = time(OZON_ADVERTISING.run_hour_msk, OZON_ADVERTISING.run_minute_msk)
+            close_through = yesterday if now.time() >= close_time else yesterday - timedelta(days=1)
             if daily is not None and intraday and tokens.has_performance_credentials(store):
-                close_through = yesterday if now.time() >= close_time else yesterday - timedelta(days=1)
                 pending = await daily.pending_history(store, today.start, close_through)
                 batch = ArticleDailyImport(daily, resources.advertising, store, today.start, pending)
-            statuses = await resources.advertising.overlapping(
-                (store,), AdvertisingPeriod(start=period.start, end=today.end if intraday else period.end)
-            )
-            imports = import_plan(period, statuses, yesterday)
+            window = AdvertisingPeriod(start=period.start, end=today.end if intraday else period.end)
+            statuses = await resources.advertising.overlapping((store,), window)
+            if intraday and (retries := article_retries(statuses, window, today.start, close_through, slot)):
+                resolver = await article_resolver(store, resources)
+                for retry in retries:
+                    success &= await retry.reconcile(resolver, resources.advertising, daily)
+                statuses = await resources.advertising.overlapping((store,), window)
+            imports = import_plan(period, statuses, yesterday, retry_unallocated=not intraday)
             if intraday:
                 imports = tuple(
                     item for item in imports if item.period.end != yesterday or now.time() >= close_time
@@ -325,7 +340,7 @@ async def sync_store(
             if batch is not None:
                 statuses += await batch.older_statuses(period.start)
                 imports = batch.unfinished_imports(imports)
-                success = await batch.restore(statuses, imports, slot)
+                success &= await batch.restore(statuses, imports, slot)
                 extra = batch.extra_imports(imports)
         if not (imports or extra):
             return success
@@ -351,13 +366,8 @@ async def sync_store(
             limits=resources.ozon_limits,
             identity=performance_identity(store, client_id),
         )
-        resolver = AdvertisingArticleResolver(
-            store,
-            await resources.catalog.get_ozon_articles(store),
-            AsyncSellerApi(resources.http, tokens.get_order_credentials(store))
-            if tokens.has_credentials(store)
-            else None,
-        )
+        if resolver is None:
+            resolver = await article_resolver(store, resources)
         for item in (*imports, *extra):
             client.refresh_slot = slot if item.period == today else None
             previous = next(

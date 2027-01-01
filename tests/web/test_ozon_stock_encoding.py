@@ -10,7 +10,7 @@ from pydantic import TypeAdapter
 from sqlalchemy import Row
 
 from app.application.ozon_cache_revision import ReportRevision
-from app.core.constants import OZON_LOGISTICS, OzonStockView
+from app.core.constants import OZON_LOGISTICS, OZON_MARGIN, OzonStockView
 from app.dto.ozon_economics import OzonProducts, OzonProductsQuery
 from app.infrastructure.ozon_list_cache import FULL_NAMESPACE
 from app.web.json_gzip import OZON_API
@@ -41,6 +41,7 @@ async def publication_hashes(
     scope = [
         namespace,
         OZON_LOGISTICS.formula_version,
+        OZON_MARGIN.formula_version,
         access,
         selection.model_dump(mode="json"),
         False,
