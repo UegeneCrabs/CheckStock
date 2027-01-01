@@ -1,15 +1,17 @@
-from collections.abc import Sequence
-from datetime import UTC, datetime
+from collections.abc import Awaitable, Callable, Sequence
+from datetime import UTC, date, datetime
 from functools import partial
 from uuid import uuid4
 
-from sqlalchemy import JSON, bindparam, case, cast, delete, func, insert, select, tuple_
+from sqlalchemy import JSON, bindparam, case, cast, delete, func, insert, select, tuple_, update
+from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.sql.elements import BindParameter
 
 from app.application.json_representation import joined_thread
 from app.core.constants import OZON_ADVERTISING, AdvertisingSource, AdvertisingState, DatabaseDialect
 from app.core.request_profile import current_profile, stage
 from app.dto.ozon_advertising import (
+    AdvertisingFact,
     AdvertisingPeriod,
     AdvertisingSnapshot,
     AdvertisingSourceStatus,
@@ -41,6 +43,69 @@ def decode_legacy_reports(payloads: Sequence[str]) -> tuple[AdvertisingSourceSta
             len(report.snapshot.facts) for report in reports if report.snapshot is not None
         )
     return reports
+
+
+async def _accepted_window(
+    connection: AsyncConnection, before: AdvertisingSnapshot, days: frozenset[date]
+) -> AdvertisingSourceStatus | None:
+    table = table_for(OzonAdvertisingSourceRecord)
+    sources = (
+        (before.source, AdvertisingSource.CAMPAIGNS)
+        if before.source == AdvertisingSource.CPC
+        else (before.source,)
+    )
+    statement = (
+        select(table.c.payload)
+        .where(
+            table.c.store_slug == before.store_slug,
+            table.c.source.in_(sources),
+            table.c.period_from <= max(days).isoformat(),
+            table.c.period_to >= min(days).isoformat(),
+        )
+        .order_by(table.c.source, table.c.period_from, table.c.period_to)
+        .with_for_update()
+    )
+    payloads = tuple(await connection.scalars(statement))
+    states = await joined_thread(partial(decode_legacy_reports, payloads))
+    accepted = next(
+        (state for state in states if state.source == before.source and state.period == before.period),
+        None,
+    )
+    if accepted is None or accepted.snapshot != before:
+        return None
+    version = before.synced_at, before.period.start, before.period.end
+    for state in states:
+        candidate = state.snapshot
+        if candidate is None or (state.source != before.source and not candidate.includes_cpc):
+            continue
+        if (candidate.synced_at, candidate.period.start, candidate.period.end) > version and any(
+            candidate.period.start <= day <= candidate.period.end for day in days
+        ):
+            return None
+    return accepted
+
+
+async def _matching_details(
+    connection: AsyncConnection, snapshot: AdvertisingSnapshot, positions: tuple[int, ...]
+) -> bool:
+    facts = table_for(OzonAdvertisingFactRecord)
+    expected = {(snapshot.facts[i].day.isoformat(), i): snapshot.facts[i] for i in positions}
+    statement = (
+        select(facts.c.day, facts.c.position, facts.c.payload)
+        .where(
+            facts.c.store_slug == snapshot.store_slug,
+            facts.c.source == snapshot.source,
+            facts.c.day.in_({day for day, _ in expected}),
+        )
+        .with_for_update()
+    )
+    stored_days = set()
+    for day, position, payload in await connection.execute(statement):
+        stored_days.add(day)
+        original = expected.pop((day, position), None)
+        if original is not None and AdvertisingFact.model_validate_json(payload) != original:
+            return False
+    return all(day not in stored_days for day, _ in expected)
 
 
 class AsyncAdvertisingRepository:
@@ -83,6 +148,74 @@ class AsyncAdvertisingRepository:
             status_table = table_for(OzonAdvertisingSourceRecord)
             await connection.execute(upsert(connection, status_table, self._values(state), self._keys()))
             await advance_store_revision(connection, snapshot.store_slug)
+
+    async def reconcile(
+        self,
+        before: AdvertisingSnapshot,
+        after: AdvertisingSnapshot,
+        days: frozenset[date],
+        *,
+        apply_daily: Callable[[], Awaitable[bool]] | None = None,
+    ) -> bool:
+        if (
+            not days
+            or min(days) < before.period.start
+            or max(days) > before.period.end
+            or len(before.facts) != len(after.facts)
+            or before.model_copy(update={"facts": after.facts}) != after
+        ):
+            return False
+        positions = tuple(i for i, old in enumerate(before.facts) if old != after.facts[i])
+        for position in positions:
+            old, new = before.facts[position], after.facts[position]
+            if (
+                old.day not in days
+                or old.article
+                or not new.article
+                or old.model_copy(update={"article": new.article, "allocation": new.allocation}) != new
+            ):
+                return False
+        facts = table_for(OzonAdvertisingFactRecord)
+        windows = table_for(OzonAdvertisingSourceRecord)
+        async with self.database.transaction(write=True) as connection:
+            accepted = await _accepted_window(connection, before, days)
+            if accepted is None or not await _matching_details(connection, before, positions):
+                return False
+            if apply_daily is not None and not await apply_daily():
+                return False
+            if not positions:
+                return True
+            await connection.execute(
+                update(facts)
+                .where(
+                    facts.c.store_slug == before.store_slug,
+                    facts.c.source == before.source,
+                    facts.c.day == bindparam("fact_day"),
+                    facts.c.position == bindparam("fact_position"),
+                )
+                .values(payload=bindparam("value")),
+                [
+                    {
+                        "fact_day": after.facts[i].day.isoformat(),
+                        "fact_position": i,
+                        "value": after.facts[i].model_dump_json(),
+                    }
+                    for i in positions
+                ],
+            )
+            revised = accepted.model_copy(update={"snapshot": after})
+            await connection.execute(
+                update(windows)
+                .filter_by(
+                    store_slug=before.store_slug,
+                    source=before.source,
+                    period_from=before.period.start.isoformat(),
+                    period_to=before.period.end.isoformat(),
+                )
+                .values(payload=revised.model_dump_json())
+            )
+            await advance_store_revision(connection, before.store_slug)
+        return True
 
     @staticmethod
     def _keys() -> tuple[str, ...]:

@@ -1,4 +1,8 @@
+from dataclasses import dataclass
 from datetime import date, timedelta
+from functools import partial
+
+from pydantic import ValidationError
 
 from app.core.constants import (
     OZON_ADVERTISING,
@@ -16,11 +20,122 @@ from app.dto.ozon_advertising import (
     AllProductsOrdersReport,
     PerformanceReportRequest,
 )
+from app.economics.ozon_advertising_articles import AdvertisingArticleResolver
 from app.infrastructure.async_advertising_repository import AsyncAdvertisingRepository
 from app.infrastructure.ozon_article_daily_repository import ArticleDailyRepository
-from app.ozon.advertising_article_days import article_days, attach_report_articles
-from app.ozon.advertising_normalizer import period_days
+from app.ozon.advertising_article_days import ARTICLE_SOURCES, article_days, attach_report_articles
+from app.ozon.advertising_normalizer import kind_source, needs_article, period_days, source_days
 from app.ozon.async_performance import request_key
+
+
+async def saved_articles(
+    reports: AsyncAdvertisingRepository, snapshot: AdvertisingSnapshot
+) -> AdvertisingSnapshot:
+    if snapshot.source != AdvertisingSource.ALL_PRODUCTS or not any(
+        not fact.article and fact.advertised_sku and fact.advertised_sku == fact.purchased_sku
+        for fact in snapshot.facts
+    ):
+        return snapshot
+    request = PerformanceReportRequest(
+        method=HTTPMethod.GET,
+        path=OZON_ADVERTISING.all_products_path,
+        period=snapshot.period,
+        refresh_slot=snapshot.refresh_slot,
+    )
+    raw = await reports.response(snapshot.store_slug, request_key(request))
+    if raw is None:
+        return snapshot
+    try:
+        report = AllProductsOrdersReport.model_validate_json(raw)
+    except ValidationError:
+        return snapshot
+    return attach_report_articles(snapshot, report)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ArticleRetry:
+    snapshot: AdvertisingSnapshot
+    positions: tuple[int, ...]
+
+    async def reconcile(
+        self,
+        resolver: AdvertisingArticleResolver,
+        reports: AsyncAdvertisingRepository,
+        daily: ArticleDailyRepository | None,
+    ) -> bool:
+        before = self.snapshot
+        requested = tuple(before.facts[position] for position in self.positions)
+        mapped = await resolver.attach(before.model_copy(update={"facts": requested}))
+        fallback = (
+            await saved_articles(reports, before) if any(not row.article for row in mapped.facts) else before
+        )
+        facts = list(before.facts)
+        changed: set[date] = set()
+        for position, row in zip(self.positions, mapped.facts, strict=True):
+            replacement = row if row.article else fallback.facts[position]
+            if replacement.article:
+                facts[position] = replacement
+                changed.add(replacement.day)
+        if not changed:
+            return True
+
+        async def apply(current: AdvertisingSnapshot, days: frozenset[date]) -> AdvertisingSnapshot | None:
+            rows = tuple(facts[i] if row.day in days else row for i, row in enumerate(current.facts))
+            after = current.model_copy(update={"facts": rows})
+            apply_daily = (
+                partial(daily.reconcile, current, after, days)
+                if daily is not None and current.source in ARTICLE_SOURCES
+                else None
+            )
+            if await reports.reconcile(current, after, days, apply_daily=apply_daily):
+                return after
+            return None
+
+        if await apply(before, frozenset(changed)) is not None:
+            return True
+        if len(changed) == 1:
+            return False
+        complete = True
+        for day in sorted(changed):
+            updated = await apply(before, frozenset({day}))
+            if updated is None:
+                complete = False
+            else:
+                before = updated
+        return complete
+
+
+def article_retries(
+    statuses: tuple[AdvertisingSourceStatus, ...],
+    period: AdvertisingPeriod,
+    today: date,
+    close_through: date,
+    slot: str,
+) -> tuple[ArticleRetry, ...]:
+    versions = {
+        (item.source, item.day, snapshot.period, snapshot.synced_at)
+        for item in source_days(period, statuses)
+        if (snapshot := item.snapshot) is not None
+        and (
+            (item.day <= close_through and snapshot.finalized)
+            or (item.day == today and snapshot.refresh_slot == slot)
+        )
+    }
+    retries = []
+    for status in statuses:
+        snapshot = status.snapshot
+        if snapshot is None:
+            continue
+        positions = tuple(
+            position
+            for position, row in enumerate(snapshot.facts)
+            if needs_article(row)
+            and row.kind not in snapshot.unavailable_kinds
+            and (kind_source(row.kind), row.day, snapshot.period, snapshot.synced_at) in versions
+        )
+        if positions:
+            retries.append(ArticleRetry(snapshot=snapshot, positions=positions))
+    return tuple(retries)
 
 
 class ArticleDailyImport:
@@ -50,19 +165,7 @@ class ArticleDailyImport:
     async def save(self, snapshot: AdvertisingSnapshot, days: set[date]) -> bool:
         if not days:
             return True
-        if snapshot.source == AdvertisingSource.ALL_PRODUCTS and any(
-            not fact.article and fact.advertised_sku and fact.advertised_sku == fact.purchased_sku
-            for fact in snapshot.facts
-        ):
-            request = PerformanceReportRequest(
-                method=HTTPMethod.GET,
-                path=OZON_ADVERTISING.all_products_path,
-                period=snapshot.period,
-                refresh_slot=snapshot.refresh_slot,
-            )
-            raw = await self.reports.response(self.store, request_key(request))
-            if raw is not None:
-                snapshot = attach_report_articles(snapshot, AllProductsOrdersReport.model_validate_json(raw))
+        snapshot = await saved_articles(self.reports, snapshot)
         success = True
         try:
             by_day = article_days(snapshot)

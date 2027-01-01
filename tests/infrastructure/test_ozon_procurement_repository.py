@@ -71,6 +71,7 @@ from app.ozon.advertising_normalizer import source_days
 from app.ozon.async_performance import PerformanceApiFailure, response_error
 from app.ozon.drr import calculator
 from app.repositories import schema
+from tests.economics.ozon_margin_fixture import reports, result
 
 RUN = datetime(2026, 12, 16, 5, tzinfo=TIME.moscow_timezone)
 DAY = date(2026, 12, 15)
@@ -1562,6 +1563,55 @@ class ProcurementAdvertisingTests(ProcurementDatabaseCase):
         flow = await self.issue(spent=(TRIS,))
         # Then
         await flow.assert_published(7)
+
+    # Тест-кейс: Выгрузка снабжения при полной марже.
+    # allureid: 95b265ef-ce36-4064-8d49-8a4486a1538b
+    async def test_strict_cpc_with_known_margin(self):
+        """Тест-кейс: Выгрузка снабжения при полной марже.
+        Ожидается частичная выгрузка I–K и M при известной прибыли.
+        """
+        # Given
+        statuses = reports(DAY, TRIS)
+        for status in statuses:
+            if status.source != AdvertisingSource.CAMPAIGNS:
+                facts = tuple(
+                    f.model_copy(update={"article": CONTROL_ARTICLE}) if f.article else f
+                    for f in status.snapshot.facts
+                )
+                await self.advertising(store=TRIS, source=status.source, extra_facts=facts)
+        # When
+        day = result(day=DAY, store=TRIS, statuses=statuses)
+        flow = await self.issue(pending=(TRIS,))
+        # Then
+        await self.assert_reason(flow, TRIS, CPC, "unallocated")
+        self.assertIn("advertising_pending", (await flow.state()).error)
+        self.assertEqual(day.profit, Decimal("4547.12"))
+        self.assertFalse(day.missing or day.issues)
+
+    # Тест-кейс: Товар на паузе.
+    # allureid: f0887f9e-8533-415d-a74c-6138e74b5407
+    async def test_paused_without_own_spend(self):
+        """Тест-кейс: Товар на паузе.
+        Ожидается сохранение паузы до подтверждения полной неактивности.
+        """
+        # Given
+        await self.product(store=TRIS, article="Z", stock=0, sku="333")
+        await self.advertising(
+            store=TRIS,
+            extra_facts=(
+                AdvertisingFact(day=DAY, kind="cpc", amount="59.94", raw_type="SKU", advertised_sku="9001"),
+            ),
+        )
+        repo = OzonEconomicsRepository(self.db)
+        # When
+        working = await repo.catalog((TRIS,), stock_view=OzonStockView.WORKING, today=RUN.date())
+        all_items = await repo.catalog((TRIS,), stock_view=OzonStockView.ALL, today=RUN.date())
+        await self.advertising(store=TRIS, at=RUN + timedelta(seconds=1))
+        empty = await repo.catalog((TRIS,), stock_view=OzonStockView.ALL, today=RUN.date())
+        # Then
+        self.assertEqual([p.article for p in working.products], [CONTROL_ARTICLE])
+        self.assertEqual([p.article for p in all_items.products if p.stock_paused], ["Z"])
+        self.assertEqual([p.article for p in empty.products], [CONTROL_ARTICLE])
 
     # Тест-кейс: В итоговом CPC расход привязан к товару только частично.
     # allureid: 0d980953-7eb4-41b6-8c04-fbd792af6da3

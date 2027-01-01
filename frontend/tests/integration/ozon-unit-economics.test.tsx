@@ -7,6 +7,10 @@ import OzonEconomics from '../../src/ozon/OzonEconomics'
 import { resetOzon, updateResource } from '../../src/ozon/store'
 import { pending } from '../fixtures/yandex-economics'
 import { requestPath } from '../fixtures/request-path'
+import { day, marginProduct, prior, tableMetric } from '../fixtures/ozon-margin.mjs'
+import { storageApi } from '../fixtures/ozon-storage.mjs'
+import '../../../static/economics/ozon/history-bars.js'
+import '../../../static/economics/ozon/report-updates.js'
 
 const a = {store_slug:'north', store_name:'Север', article:'SKU-01', id:'1', name:'Лампа А',
   rating:4, reviews_count:7, is_new:true, sales_days:4, data_issues:[{detail:'Нет закупки'}],
@@ -25,7 +29,7 @@ const totals = () => document.querySelector('.ue1c-totals-row')!
 const field = () => document.querySelector('tbody textarea') as HTMLTextAreaElement
 const setUser = (id: number) => useSession.setState({session:{status:'authenticated', profile:{id,full_name:'Тест',first_store_slug:null}}})
 
-function open(override?: (path: string, init?: RequestInit) => Response | Promise<Response> | undefined) {
+function open(override?: (path: string, init?: RequestInit) => Response | Promise<Response> | undefined, route = '/') {
   setUser(42)
   vi.stubGlobal('OzonTableLayout',{anchorFilter:vi.fn()})
   vi.stubGlobal('OzonReportUpdates', {watch: vi.fn()})
@@ -41,7 +45,7 @@ function open(override?: (path: string, init?: RequestInit) => Response | Promis
     if (/\/(catalog|metrics)\?/.test(path)) return json([a,b])
     throw new Error(path)
   })
-  render(<MemoryRouter><OzonEconomics userId={42} /></MemoryRouter>)
+  render(<MemoryRouter initialEntries={[route]}><OzonEconomics userId={42} /></MemoryRouter>)
   return calls
 }
 
@@ -637,4 +641,149 @@ it.each([
   ['17.12.2026', '17.12.2026', ''],
 ])('проверяет диапазон %s — %s перед отправкой', async (from, to, error) => {
   await checkRange(delayedPeriod(), from, to, error, '&stock=in_stock')
+})
+
+const rowFor = (name: string) => within(body()).getByText(name).closest('tr')!
+const valueFor = (row: Element, id: number) => row.querySelector<HTMLElement>('[data-measure-id="' + id + '"] strong')!
+const values = (row: Element, ...ids: number[]) => ids.map(id => valueFor(row, id).textContent?.replace(/\s/g, ''))
+const updates = window.OzonReportUpdates
+
+async function openMargin(articles: string[], from = day, initial = {linked: false, missingCpo: false}) {
+  const drawer = storageApi()
+  const range = '?date_from=' + from + '&date_to=' + day
+  let state = initial
+  const products = () => articles.map(article => marginProduct(article, {twoDays: from !== day, ...state}))
+  const publication = () => state.linked || (from === prior && !state.missingCpo)
+    ? {version: 'v2', published_at: '2027-01-01T11:25:00Z'}
+    : {version: 'v1', published_at: '2027-01-01T11:00:00Z'}
+  let apply!: Parameters<typeof updates.watch>[2]
+  const calls = open((path, init) => {
+    if (path.endsWith('/context')) return Response.json({economics_preview: true,
+      stores: [{slug: 'S', name: 'Магазин S', marketplaces: ['OZON']}]})
+    if (path.includes('/catalog?')) return json(products().map(({article, name, id, store_slug, store_name}) =>
+      ({article, name, id, store_slug, store_name})))
+    if (path.includes('/metrics?')) return Response.json({products: products().map(tableMetric), period_from: from, period_to: day,
+      period_days: from === prior ? 2 : 1, period_mode: 'custom', last_complete_day: '2026-12-31', publication: publication()})
+    if (path.includes('/ozon?')) return Response.json({product: {...drawer.product, ...products()[0]}})
+    if (path.includes('/history?')) return Response.json({
+      today: '2027-01-01', period_from: '2026-12-19', period_to: '2027-01-01',
+      days: [{date: day, orders_count: 6, margin_rub: state.linked ? 4487.18 : 4547.12,
+        partial_fields: state.linked ? [] : ['ads'], stale_fields: []}],
+    })
+    if (path.includes('/ozon/')) return drawer.fetch(path, init)
+  }, '/sales/unit-economics-1c/ozon' + range)
+  vi.stubGlobal('OzonReportUpdates', {...updates, watch: (_url, _shown, refresh) => {
+    apply = refresh
+    return () => {}
+  }} satisfies typeof updates)
+  await waitFor(() => expect(apply).toBeTypeOf('function'))
+  expect(calls.some(path => path.includes('/metrics' + range + '&stock=in_stock'))).toBe(true)
+  fireEvent.change(screen.getByLabelText('Магазин'), {target: {value: 'S'}})
+  return async (linked = false) => {
+    state = {linked, missingCpo: false}
+    await act(() => apply(publication(), new AbortController().signal))
+  }
+}
+
+// allureid: c18c4394-872e-4ed2-85a7-836884fe39af
+it('показывает полную маржу и итог 10 000 при частичных расходах магазина', async () => {
+  // Given
+  await openMargin(['A', 'B'])
+  const search = screen.getByLabelText('Поиск по всем столбцам таблицы')
+  // When
+  const radio = rowFor('Рация')
+  const torch = rowFor('Фонарь')
+  // Then
+  expect(values(radio, 2, 3, 5, 6, 8)).toEqual(['1515,71', '151,57%', '4547,12', '151,57%', '2952,88*'])
+  expect(values(torch, 2, 3, 5, 6)).toEqual(['2726,44', '272,64%', '5452,88', '272,64%'])
+  for (const row of [radio, torch]) {
+    for (const id of [2, 3, 5, 6]) expect(valueFor(row, id).title).not.toMatch(/неполн|нет данных/i)
+  }
+  expect(body().rows).toHaveLength(2)
+  expect(values(totals(), 5, 6)).toEqual(['10000', '200%'])
+  fireEvent.change(search, {target: {value: 'Фонарь'}})
+  expect(values(totals(), 5, 6)).toEqual(['5452,88', '272,64%'])
+  fireEvent.change(search, {target: {value: ''}})
+  expect(values(totals(), 5, 6)).toEqual(['10000', '200%'])
+})
+
+// allureid: d12754ca-f2b4-45d9-a092-ac86e754861c
+it('снимает пометки у маржи и ROI после появления отчёта CPO за пропущенный день', async () => {
+  // Given
+  const refresh = await openMargin(['A'], prior, {missingCpo: true, linked: false})
+  const row = () => rowFor('Рация')
+  expect(values(row(), 5, 6)).toEqual(['4547,12*', '151,57%*'])
+  for (const id of [5, 6]) expect(valueFor(row(), id).title).toContain('Нет данных за ' + day)
+  // When
+  await refresh()
+  // Then
+  expect(values(row(), 5, 6, 8)).toEqual(['9094,24', '151,57%', '5905,76*'])
+  for (const id of [5, 6]) expect(valueFor(row(), id).title).toBe('Учтено 2 из 2 дней.')
+})
+
+// allureid: 81abe9ad-21cf-44cf-91d4-9b086e8bdfc8
+it('фильтры различают убыток без заказов, отсутствие цены и частичную рекламу', async () => {
+  // Given
+  await openMargin(['A', 'B', 'C', 'F'])
+  const filter = (value: string) => fireEvent.change(screen.getByLabelText('Фильтр товаров'), {target: {value}})
+  // When
+  filter('negative')
+  await screen.findByText('Итого · 1')
+  // Then
+  expect(values(rowFor('Наушники'), 5)).toEqual(['-40'])
+  filter('all')
+  await screen.findByText('Итого · 4')
+  filter('incomplete')
+  await screen.findByText('Итого · 1')
+  expect(values(rowFor('Бинокль'), 5)).toEqual(['—'])
+  filter('all')
+  await screen.findByText('Итого · 4')
+  expect(values(rowFor('Рация'), 5)).toEqual(['4547,12'])
+  expect(values(rowFor('Фонарь'), 5)).toEqual(['5452,88'])
+})
+
+// allureid: e3e97b33-c2d4-47a1-a6ee-7a16923659a2
+it('после привязки обновляет прибыль в таблице и истории ровно на 59,94 ₽', async () => {
+  // Given
+  const dialogs = HTMLDialogElement.prototype
+  const original = Object.getOwnPropertyDescriptors(dialogs)
+  const key = 'checkstock.unit-economics-ozon.chart.42'
+  dialogs.show = function () { this.open = true }
+  dialogs.close = function () { this.open = false }
+  localStorage.setItem(key, JSON.stringify({series: ['margin'], priceSeriesVersion: 1}))
+  const checkCard = async (profit: string) => {
+    fireEvent.click(within(body()).getByText('Рация'))
+    fireEvent.click(screen.getByRole('tab', {name: 'История'}))
+    const point = await screen.findByLabelText(day)
+    fireEvent.focus(point)
+    expect(screen.getByText('Прибыль · ' + profit + ' ₽')).toBeTruthy()
+  }
+  const checkTable = () => {
+    expect(values(rowFor('Рация'), 5, 8)).toEqual(['4487,18', '3012,82'])
+    expect(values(rowFor('Фонарь'), 5)).toEqual(['5452,88'])
+    expect(values(totals(), 5)).toEqual(['9940,06'])
+  }
+  try {
+    const refresh = await openMargin(['A', 'B'])
+    expect(values(totals(), 5)).toEqual(['10000'])
+    await checkCard('4 547,12')
+    // When
+    await refresh(true)
+    // Then
+    expect(screen.getByText('Прибыль · 4 487,18 ₽')).toBeTruthy()
+    fireEvent.click(screen.getByLabelText('Закрыть'))
+    checkTable()
+    await checkCard('4 487,18')
+    cleanup()
+    resetOzon()
+    await openMargin(['A', 'B'], day, {linked: true, missingCpo: false})
+    checkTable()
+  } finally {
+    cleanup()
+    localStorage.removeItem(key)
+    for (const method of ['show', 'close'] as const) {
+      if (original[method]) Object.defineProperty(dialogs, method, original[method])
+      else Reflect.deleteProperty(dialogs, method)
+    }
+  }
 })

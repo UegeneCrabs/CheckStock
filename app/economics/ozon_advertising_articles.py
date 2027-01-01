@@ -18,27 +18,25 @@ class AdvertisingArticleResolver:
     async def attach(self, snapshot: AdvertisingSnapshot) -> AdvertisingSnapshot:
         if snapshot.store_slug != self.store:
             raise ValueError("Advertising snapshot belongs to another store")
-        missing = tuple(
-            sorted(
-                {
-                    fact.advertised_sku
-                    for fact in snapshot.facts
-                    if fact.advertised_sku
-                    and fact.advertised_sku not in self.articles
-                    and fact.advertised_sku not in self.looked_up
-                }
-            )
-        )
+        missing = {
+            fact.advertised_sku
+            for fact in snapshot.facts
+            if fact.advertised_sku
+            and fact.advertised_sku not in self.articles
+            and fact.advertised_sku not in self.looked_up
+        }
         if missing and self.seller is not None:
             self.looked_up.update(missing)
             try:
-                index = await self.seller.product_articles(missing)
+                index = await self.seller.product_articles(tuple(sorted(missing)))
             except OzonApiError:
                 logger.warning(
                     "ozon_advertising_article_lookup_failed store=%s skus=%s", self.store, len(missing)
                 )
             else:
                 self.articles.update(
-                    (sku, next(iter(values))) for sku, values in index.by_sku.items() if len(values) == 1
+                    (sku, next(iter(values)))
+                    for sku, values in index.by_sku.items()
+                    if sku in missing and len(values) == 1
                 )
         return attach_articles(snapshot, self.articles)

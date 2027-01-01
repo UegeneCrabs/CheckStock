@@ -1004,7 +1004,7 @@ class OzonEconomicsRepository:
                         history.get((product.store_slug, product.article, value.day)),
                         turnover_data,
                         value,
-                        counts=counts,
+                        order_count=counts.get(value.day, 0),
                     )
                     for value in spending.days
                 )
@@ -1018,7 +1018,7 @@ class OzonEconomicsRepository:
                 saved,
                 turnover_data,
                 current_spend,
-                counts=counts,
+                order_count=counts.get(today, 0),
             )
             economics = {
                 "calculation_incomplete": bool(

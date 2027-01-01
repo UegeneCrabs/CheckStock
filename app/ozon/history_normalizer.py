@@ -137,7 +137,7 @@ def history_days(
                 stale.append(OzonHistoryField.MARGIN)
         margin_percent, profit = margin.margin_percent, margin.profit
         saved_margin = margins.get(day)
-        if saved_margin and (margin.orders is None or not expense.complete):
+        if saved_margin and (margin.orders is None or not expense.margin_available):
             if (
                 margin_percent is None
                 and margin.expected_buyouts != 0

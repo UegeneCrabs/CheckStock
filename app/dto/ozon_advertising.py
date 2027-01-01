@@ -322,6 +322,7 @@ class AdvertisingDailyExpense(DtoModel):
     state: AdvertisingState
     stale: bool = False
     raw_types: tuple[str, ...] = ()
+    available_for_margin: bool = Field(default=False, exclude=True)
 
 
 class AdvertisingSpendDay(DtoModel):
@@ -330,6 +331,17 @@ class AdvertisingSpendDay(DtoModel):
     breakdown: tuple[AdvertisingDailyExpense, ...]
     complete: bool
     stale: bool
+
+    @property
+    def margin_available(self) -> bool:
+        available = {expense.kind for expense in self.breakdown if expense.available_for_margin}
+        return available.issuperset(OZON_ADVERTISING.required_spend_kinds)
+
+    @property
+    def margin_spend(self) -> Decimal | None:
+        if not self.margin_available:
+            return None
+        return self.amount if self.amount is not None else Decimal(0)
 
 
 class AdvertisingSpendSummary(DtoModel):

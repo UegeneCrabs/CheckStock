@@ -1,4 +1,3 @@
-from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
@@ -103,14 +102,14 @@ def calculate_day(
     orders: OzonTurnoverData,
     advertising: AdvertisingSpendDay | None,
     *,
-    counts: Mapping[date, int] | None = None,
+    order_count: int | None = None,
 ) -> OzonMarginDay:
     known = day in orders.eligible_days.get(store, ()) or day in orders.confirmed_days.get(store, ())
     count = None
     if known:
         count = (
-            counts.get(day, 0)
-            if counts is not None
+            order_count
+            if order_count is not None
             else sum(
                 row.ordered + row.cancelled
                 for row in orders.products.get((store, article), ())
@@ -120,15 +119,10 @@ def calculate_day(
     issues = []
     if store in orders.stale_stores:
         issues.append(OZON_MARGIN.orders_partial)
-    if advertising and (not advertising.complete or advertising.stale):
+    spend = advertising.margin_spend if advertising else None
+    if advertising and (spend is None or advertising.stale):
         issues.append(OZON_MARGIN.advertising_partial)
-    return day_margin(
-        day,
-        saved,
-        count,
-        advertising.amount if advertising and advertising.complete else None,
-        issues=tuple(issues),
-    )
+    return day_margin(day, saved, count, spend, issues=tuple(issues))
 
 
 def current(
